@@ -25,6 +25,7 @@
   - [2.10 `dispatch` — Rule-based Routing](#210-dispatch--rule-based-routing)
   - [2.11 `notifications` (operator notification backends)](#211-notifications-operator-notification-backends)
   - [2.12 `comment_feed` (issue comment feed)](#212-comment_feed-issue-comment-feed)
+  - [2.13 `questions` (questions to an expert)](#213-questions-questions-to-an-expert)
 - [3. Environment Variable Overrides](#3-environment-variable-overrides)
   - [3.1 Source Precedence](#31-source-precedence)
   - [3.2 Curated Variable List](#32-curated-variable-list)
@@ -2015,6 +2016,37 @@ On top of the reads, `authors: members` on a forge costs one access lookup per a
 An absent, null, or empty `comment_feed` takes every default. An unknown key under `comment_feed` draws the unknown-field warning.
 
 A reload applies to runs that start after it. A run reads the block once, when it starts, so a reload never changes the feed's behavior inside one run (see [per-field reload behavior](#72-per-field-reload-behavior)).
+
+
+### 2.13 `questions` (questions to an expert)
+
+An agent that needs a decision only a person can make stops and leaves its question. With this block, Sortie mentions the expert in a comment on the issue, moves the issue to a waiting state, and continues the same session when the expert answers. Without it, such a run waits under the parking label.
+
+```yaml
+questions:
+  expert: Willian Cueva
+  state: Bloqueado
+```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `expert` | string | _(required)_ | Person to mention: the display name, ignoring letter case, or the email address. Exactly one person who can be assigned issues of the project must match. |
+| `state` | string | _(required)_ | State the issue waits in. It cannot be an active, terminal, handoff, or no-change state of the `tracker` block. |
+
+The agent asks by writing `blocked` on the first line of `.sortie/status` and the question below it, 1024 bytes in total. Tell it so in the prompt template:
+
+```
+If you need a business decision to continue, do not guess. Write `blocked` on
+the first line of .sortie/status and your question on the next lines, then stop.
+```
+
+- **Answer.** A comment by the expert after the question moves the issue back to the state it was asked from. Comments by anyone else do not. Any person can also move the issue by hand.
+- **Continuing.** The next poll dispatches the issue again in the session that asked, when the agent kind and template are unchanged. The answer reaches the agent through [`comment_feed`](#212-comment_feed-issue-comment-feed), or through `.park.comments` when the feed is off.
+- **Failures.** A step the tracker refuses is logged as a warning and tried again on the next poll. The issue is not dispatched meanwhile, and a question already posted is not posted again.
+- **Trackers.** Only Jira can mention a person today. On other trackers the block has no effect.
+- **Empty questions.** A `blocked` run without text below the first line waits under the parking label.
+
+A reload applies to the next step of every open question.
 
 ---
 

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -59,6 +60,7 @@ type OrchestratorStore interface {
 	storage.PostedCommentStore
 	storage.GivenCommentStore
 	storage.IssueSessionStore
+	storage.IssueQuestionStore
 }
 
 // Observer receives notifications when orchestrator state changes.
@@ -279,6 +281,7 @@ type Orchestrator struct {
 	agentAdapterByKind func(kind string) (domain.AgentAdapter, error)
 	workflowManager    WorkflowManager
 	store              OrchestratorStore
+	questionPass       sync.Mutex // held by the detached pass of advanceQuestions
 	runEventRetry      *RunEventRetry
 	metrics            domain.Metrics
 	blockerResolver    BlockerResolver
@@ -722,6 +725,7 @@ func (o *Orchestrator) handleWorkerExit(ctx context.Context, workerExit WorkerRe
 			ReleaseHeld:                       o.once != nil,
 			MaxConsecutiveAbsences:            cfg.Agent.MaxConsecutiveAbsences,
 			HandoffParkingLabel:               o.handoffParkingLabel,
+			Questions:                         cfg.Questions,
 			OnRetryFire:                       o.onRetryFire,
 			Ctx:                               ctx,
 			Logger:                            o.logger,
@@ -758,6 +762,7 @@ func (o *Orchestrator) handleWorkerExit(ctx context.Context, workerExit WorkerRe
 		}
 	}
 	o.wakeCapacityWaitingRetries(ctx, reservedByState)
+	o.advanceQuestions(ctx)
 	o.updateGauges(time.Now())
 	o.notifyObservers()
 }
@@ -1215,6 +1220,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 	o.rebuildBudgetExhausted(ctx, cfg, sorted)
 	o.fillRetryIdentity(sorted)
 	o.refreshParkedIssues(ctx, sorted, cfg.Tracker.TerminalStates)
+	o.advanceQuestions(ctx)
 	o.parkExhaustedAbsences(ctx, cfg, sorted)
 
 	activeSet := stateSet(cfg.Tracker.ActiveStates)

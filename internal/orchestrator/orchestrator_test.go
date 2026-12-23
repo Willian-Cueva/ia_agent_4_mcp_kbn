@@ -122,6 +122,7 @@ func stateChangeSignal() (Observer, <-chan struct{}) {
 
 type stubStore struct {
 	storage.IssueSessionStore
+	storage.IssueQuestionStore
 	storage.RunHistoryStore
 	storage.RunEventStore
 	storage.SessionMetadataStore

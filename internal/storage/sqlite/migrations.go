@@ -176,6 +176,9 @@ var migration054SQL string
 //go:embed sql/10001_issue_sessions.sql
 var migration10001SQL string
 
+//go:embed sql/10002_issue_questions.sql
+var migration10002SQL string
+
 // reactionActivityMigration is the version of the migration that creates the
 // reaction_activity table.
 const reactionActivityMigration = 38
@@ -239,4 +242,5 @@ var migrations = []Migration{
 	// Versions from 10001 belong to this fork and leave the lower range to
 	// the upstream project. A lower version added later still applies.
 	{Version: 10001, Description: "latest agent session of each issue", SQL: migration10001SQL},
+	{Version: 10002, Description: "latest question of each issue to its expert", SQL: migration10002SQL},
 }

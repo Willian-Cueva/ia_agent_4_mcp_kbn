@@ -38,6 +38,10 @@ The adapter reads `/status` once and adds the untranslated names behind the conf
 
 Transitions need none of this, because they match the displayed name in the issue's own transitions. Changing the account's language changes the displayed names, and the workflow file has to follow.
 
+## Mentions need an account, not a name
+
+Writing `@Name` as text notifies nobody. On Cloud a mention is its own ADF node carrying the account ID; on Server it is `[~username]` in the markup. The adapter finds the account among the people assignable in the project and refuses a name that several share. The body flattener drops mention nodes, so a comment read back does not show who was mentioned.
+
 ## The reconciliation queries ignore query_filter on purpose
 
 `tracker.query_filter` is a raw JQL fragment the adapter neither parses nor validates. It is ANDed into the candidate and by-states queries and deliberately left out of the batch state lookups: those issues already passed filtering at dispatch time, and re-applying the filter would make a running session invisible the moment an operator narrowed the fragment.

@@ -419,6 +419,17 @@ One row per comment per conversation it was given to. The orchestrator is the on
 
 Written only while `agent.resume_sessions` is on, by the event loop, once per session at the first event after the runtime reports it. A read-only review run writes nothing. A run that fails with a non-retryable error after its session started deletes the row when the row names that session; nothing else does.
 
+**`issue_questions`**: the latest question of each issue to its expert
+
+| Column       | Type    | Notes                                                                      |
+| ------------ | ------- | -------------------------------------------------------------------------- |
+| `issue_id`   | TEXT PK | Tracker-internal issue ID                                                  |
+| `parked_at`  | TEXT    | When the park the question belongs to was recorded: RFC 3339, in UTC       |
+| `expert_id`  | TEXT    | The expert's account identity on the tracker                               |
+| `comment_id` | TEXT    | Comment that asks the question; empty from before it is sent until it is recorded |
+
+Written only while `questions` is configured, by the detached question pass. The row is written before the comment is sent, so a pass that finds it without a `comment_id` looks for the comment on the issue before posting. A later question replaces the row; nothing deletes it.
+
 **`usage_limit_holds`**: the new sessions a provider usage limit stops until it resets
 
 | Column          | Type    | Notes                                                                                   |

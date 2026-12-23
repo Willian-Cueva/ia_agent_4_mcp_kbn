@@ -120,6 +120,12 @@ var knownFieldsRegistry = map[string]SectionSchema{
 			{Name: "reviewer", Type: FieldString},
 		},
 	},
+	"questions": {
+		Fields: []FieldDef{
+			{Name: "expert", Type: FieldString},
+			{Name: "state", Type: FieldString},
+		},
+	},
 	"comment_feed": {
 		Fields: []FieldDef{
 			{Name: "enabled", Type: FieldBool},

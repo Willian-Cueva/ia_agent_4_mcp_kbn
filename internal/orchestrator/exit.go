@@ -74,6 +74,10 @@ type HandleWorkerExitParams struct {
 	// falls back to "needs-human".
 	HandoffParkingLabel string
 
+	// Questions names the expert a blocked run's statement is addressed to.
+	// The zero value leaves such a run waiting under the parking label.
+	Questions config.QuestionsConfig
+
 	// OnRetryFire routes an expired retry timer back into the event loop.
 	OnRetryFire func(issueID string)
 
@@ -755,6 +759,10 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 				slog.String("reason", workerResult.SoftStopReason),
 			)
 			if drivesIssue {
+				label := params.HandoffParkingLabel
+				if asksExpert(params.Questions, params.TrackerAdapter, followedRun.HandOver.Statement) {
+					label = "" // the waiting state shows the park instead
+				}
 				parkIssue(state, parkIssueParams{
 					IssueID:        workerResult.IssueID,
 					Identifier:     workerResult.Identifier,
@@ -763,7 +771,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 					Run:            followedRun,
 					ObservedState:  observation,
 					Reason:         parkReasonAgentBlocked,
-					Label:          params.HandoffParkingLabel,
+					Label:          label,
 					Store:          params.Store,
 					TrackerAdapter: params.TrackerAdapter,
 					Metrics:        metrics,

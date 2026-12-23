@@ -46,6 +46,10 @@ type ServiceConfig struct {
 	// Zero-value (Enabled == false) means the feed is disabled.
 	CommentFeed CommentFeedConfig
 
+	// Questions names the expert who answers blocked agents.
+	// Zero-value (Expert == "") means the feature is off.
+	Questions QuestionsConfig
+
 	// Reactions maps reaction kind to its configuration. An empty map
 	// means no reactions are configured. Keys are lowercase kind strings
 	// (e.g. "review_comments"). The "ci_failure" key, if present in
@@ -598,6 +602,7 @@ var knownTopLevelKeys = map[string]bool{
 	"db_path":       true,
 	"self_review":   true,
 	"comment_feed":  true,
+	"questions":     true,
 	"reactions":     true,
 	"dispatch":      true,
 	"notifications": true,
@@ -756,6 +761,11 @@ func NewServiceConfig(raw map[string]any, opts ...ServiceConfigOption) (ServiceC
 		return ServiceConfig{}, err
 	}
 
+	questions, err := buildQuestionsConfig(raw, tracker)
+	if err != nil {
+		return ServiceConfig{}, err
+	}
+
 	commentFeed, err := buildCommentFeedConfig(raw)
 	if err != nil {
 		return ServiceConfig{}, err
@@ -802,6 +812,7 @@ func NewServiceConfig(raw map[string]any, opts ...ServiceConfigOption) (ServiceC
 		CIFeedback:              ciFeedback,
 		SelfReview:              selfReview,
 		CommentFeed:             commentFeed,
+		Questions:               questions,
 		Reactions:               reactions,
 		LabelCommands:           labelCommands,
 		DBPath:                  dbPath,

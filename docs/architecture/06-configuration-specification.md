@@ -248,6 +248,9 @@ This section is intentionally redundant so a coding agent can implement the conf
 - `comment_feed.authors`: string, default `members`; exactly `members` or `all`
 - `comment_feed.include_authors`: list of non-empty strings, default empty; author identities delivered without a kind or access check; exact, case-sensitive match
 - `comment_feed.exclude_authors`: list of non-empty strings, default empty; author identities never delivered; wins over `include_authors`
+- `questions`: map, optional; absent or null turns the feature off; any other value that is not a map is rejected; dynamically reloadable
+- `questions.expert`: non-empty string, required in the block; display name or email address of the person mentioned
+- `questions.state`: non-empty string, required in the block; state an issue waits in; rejected when it equals an active, terminal, handoff, or no-change state
 - `server.port` (extension): integer, optional; overrides the default server port (7678); `0` disables the HTTP server; CLI `--port` takes precedence
 - `server.host` (extension): string (IP address), optional; overrides the default bind address (`127.0.0.1`); must be a parseable IP; CLI `--host` takes precedence; restart required
 - `token_rates` (extension): map, optional; keys are agent kinds or model names, each entry a map of `input_per_mtok`, `output_per_mtok`, `cache_read_per_mtok`, and `cache_write_per_mtok` in USD per million tokens; a kind entry prices every model of its kind alike and keeps the input-rate fallback for an unset cache rate; a model entry for a model no table lists should set every rate, and one that does not draws a `sortie validate` warning and prices the classes it sets; applies on reload; see Section 13.5

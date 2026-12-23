@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `agent.resume_sessions` continues an issue's last agent session when the issue is dispatched again after a crash, a restart, or rework, instead of starting a new session.
 - `sortie publish <issue>` merges an issue's finished work into a shared branch, runs the configured checks on the result, pushes it, and only then comments on the issue and moves it. Settings live in the new `publish` block.
+- Jira: with the new `questions` block, an agent that stops on a business question mentions the configured expert in a comment and leaves the issue in a waiting state. The expert's answer returns the issue and continues the same session.
 
 ### Fixed
 
