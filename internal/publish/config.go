@@ -26,7 +26,7 @@ type Config struct {
 	TargetState string
 	Commands    []string
 	TimeoutMS   int
-	Exclude     []string // paths never committed besides Sortie's own, relative to the repository root
+	Exclude     []string // paths never committed besides Sortie's own, matched at any depth
 
 	commitMessage *template.Template
 	comment       *template.Template

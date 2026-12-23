@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/sortie-ai/sortie/internal/domain"
@@ -105,11 +107,11 @@ func (j *job) locate(ctx context.Context, identifier string) error {
 		return fmt.Errorf("%s is not in %q, the state issues are published from", identifier, j.Config.FromState)
 	}
 
-	path, err := workspace.ComputePath(j.WorkspaceRoot, j.issue.Identifier)
+	located, err := workspace.ComputePath(j.WorkspaceRoot, j.issue.Identifier)
 	if err != nil {
 		return err
 	}
-	j.dir = path.Path
+	j.dir = located.Path
 	// Git answers from an enclosing repository when the directory is not one.
 	top, err := git(ctx, j.dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -324,6 +326,17 @@ func (j *job) removeWorktree(ctx context.Context) error {
 	if left != "" || head != j.head {
 		return errors.New("it changed after the commit that was published")
 	}
+	ignored, err := git(ctx, j.dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return err
+	}
+	discarded := slices.DeleteFunc(strings.Split(ignored, "\n"), func(entry string) bool {
+		name := path.Base(entry)
+		return entry == "" || name == workspacekit.SortieDir || slices.Contains(j.Config.Exclude, name)
+	})
+	if len(discarded) != 0 {
+		j.say("discarding ignored files: %s", strings.Join(discarded, ", "))
+	}
 	if _, err := git(ctx, common, "worktree", "remove", "--force", j.dir); err != nil {
 		return err
 	}
@@ -340,11 +353,12 @@ func (j *job) facts() map[string]any {
 
 // excluded returns the pathspecs of the paths never published, each with the
 // given pathspec magic: Sortie's own directory, whatever the block says, and
-// the configured ones.
+// the configured ones, each at any depth with everything below it.
 func (j *job) excluded(magic string) []string {
-	specs := []string{":(" + magic + ")" + workspacekit.SortieDir}
-	for _, path := range j.Config.Exclude {
-		specs = append(specs, ":("+magic+")"+strings.TrimSuffix(path, "/"))
+	var specs []string
+	for _, name := range append([]string{workspacekit.SortieDir}, j.Config.Exclude...) {
+		spec := ":(" + magic + ",glob)**/" + strings.Trim(name, "/")
+		specs = append(specs, spec, spec+"/**")
 	}
 	return specs
 }

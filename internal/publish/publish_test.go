@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -234,10 +235,14 @@ func TestPublish_FinishesAfterTrackerFailure(t *testing.T) {
 	if err := s.publisher.Publish(t.Context(), "PROJ-1"); err == nil || !strings.Contains(err.Error(), "publish again to finish") {
 		t.Fatalf("Publish = %v, want it to say the push is done", err)
 	}
-	pushed := s.staging()
 	if _, err := os.Stat(s.worktree); err != nil {
 		t.Fatalf("worktree removed before the issue moved: %v", err)
 	}
+
+	s.git(s.repo, "pull", "--quiet", "--ff-only", "origin", "staging")
+	s.git(s.repo, "commit", "--quiet", "--allow-empty", "-m", "later work")
+	s.git(s.repo, "push", "--quiet", "origin", "staging")
+	pushed := s.staging()
 
 	s.tracker.transitionErr = nil
 	if err := s.publisher.Publish(t.Context(), "PROJ-1"); err != nil {
@@ -245,6 +250,39 @@ func TestPublish_FinishesAfterTrackerFailure(t *testing.T) {
 	}
 	if s.staging() != pushed || len(s.tracker.comments) != 1 || s.tracker.issue.State != "Revisión | BACKEND" {
 		t.Errorf("after the second run: moved = %v, comments = %+v, state = %q", s.staging() != pushed, s.tracker.comments, s.tracker.issue.State)
+	}
+}
+
+// TestPublish_NamesDiscardedIgnoredFiles covers files the repository ignores.
+// They go with the worktree, as with any Git worktree removal, so the person
+// is told which ones.
+func TestPublish_NamesDiscardedIgnoredFiles(t *testing.T) {
+	s := newScene(t)
+	s.write(s.worktree, ".gitignore", "*.log\ndeps/\n.atl/\n")
+	s.write(s.worktree, "debug.log", "x")
+	s.write(s.worktree, "deps/a/b.js", "x")
+	var lines []string
+	s.publisher.Progress = func(line string) { lines = append(lines, line) }
+
+	if err := s.publisher.Publish(t.Context(), "PROJ-1"); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if want := "discarding ignored files: debug.log, deps/"; !slices.Contains(lines, want) {
+		t.Errorf("progress = %q, want a line %q", lines, want)
+	}
+}
+
+func TestPublish_NestedPrivatePathsStayOut(t *testing.T) {
+	s := newScene(t)
+	s.write(s.worktree, "sub/.sortie/x.txt", "x")
+	s.write(s.worktree, "sub/deep/.atl/y.txt", "x")
+	s.write(s.worktree, "sub/kept.txt", "x")
+
+	if err := s.publisher.Publish(t.Context(), "PROJ-1"); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if got, want := s.files(), "app.txt new.txt sub/kept.txt"; got != want {
+		t.Errorf("published files = %q, want %q", got, want)
 	}
 }
 
@@ -259,6 +297,11 @@ func TestPublish_Refusals(t *testing.T) {
 			s.git(s.worktree, "add", "--force", ".sortie/status")
 			s.git(s.worktree, "commit", "--quiet", "-m", "agent commit")
 		}, ".sortie/status"},
+		{"committed nested private file", func(s *scene) {
+			s.write(s.worktree, "sub/.atl/x.txt", "x")
+			s.git(s.worktree, "add", "sub/.atl/x.txt")
+			s.git(s.worktree, "commit", "--quiet", "-m", "agent commit")
+		}, "sub/.atl/x.txt"},
 		{"on the shared branch", func(s *scene) {
 			s.git(s.repo, "checkout", "--quiet", "--detach")
 			s.git(s.worktree, "stash", "--quiet")

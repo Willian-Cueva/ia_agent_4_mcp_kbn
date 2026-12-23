@@ -5345,11 +5345,11 @@ publish:
 | `from_state` | string | `tracker.handoff_state` | State the issue must be in, before the publish and again before the push. It cannot be an active state. |
 | `remote` | string | `origin` | Git remote to fetch from and push to. |
 | `timeout_ms` | integer | `600000` (10m) | Limit of each command. |
-| `exclude` | list of strings | `[.atl]` | Paths never published, relative to the repository root. `.sortie` is always excluded. |
+| `exclude` | list of strings | `[.atl]` | Paths never published, matched at any depth together with everything below them. A list replaces the default, so repeat `.atl` to keep it. `.sortie` is always excluded. A file the shared branch already tracks stays there; the publish only never adds or changes it. |
 | `commit_message` | template | `feat: {{ .title }} ({{ .identifier }})` | Message of the commit that holds the worktree's uncommitted work. Variables: `.identifier`, `.title`, `.url`. |
 | `comment` | template | `Published to {{ .branch }} in commit {{ .merge }}.` | Comment left on the issue. It must include `.merge`. Also offers `.branch`, `.commit`, and the variables above. |
 
-**Steps.** The command commits the worktree, fetches `branch`, merges in a temporary worktree, runs `commands`, and pushes the merge without force. Then it comments, moves the issue, and removes the issue's worktree and its local branch.
+**Steps.** The command commits the worktree, fetches `branch`, merges in a temporary worktree, runs `commands`, and pushes the merge without force. Then it comments, moves the issue, and removes the issue's worktree and its local branch. Files the repository ignores, such as dependencies and build output, go with the worktree; the command names them.
 
 **Failures.** A conflict, a failed check, an excluded file in the task's commits, or a `branch` that moved during the checks ends the command with exit status `1`; the remote and the issue are unchanged and the work stays in its worktree. When the tracker fails after the push, the message says so, and running the command again finishes the remaining steps without a second merge or comment. A worktree that changed after its commit, or that is a clone rather than a linked worktree, is kept.
 

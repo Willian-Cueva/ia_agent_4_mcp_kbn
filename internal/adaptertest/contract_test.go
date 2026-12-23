@@ -2982,6 +2982,7 @@ func contractEnclosingFuncName(file *ast.File, pos token.Pos) string {
 var contractAnchorSortieDirSites = []contractSiteEntry{
 	{importPath: "github.com/sortie-ai/sortie/internal/workspace", name: "handoffEvidencePathspecs", reason: "Git pathspec"},
 	{importPath: "github.com/sortie-ai/sortie/internal/publish", name: "job.excluded", reason: "Git pathspec"},
+	{importPath: "github.com/sortie-ai/sortie/internal/publish", name: "job.removeWorktree", reason: "name comparison"},
 	{importPath: "github.com/sortie-ai/sortie/internal/orchestrator", name: "GenerateMCPConfig", reason: "returned path"},
 	{importPath: "github.com/sortie-ai/sortie/internal/agent/mcpconfig", name: "Parse", reason: "location check"},
 	{importPath: "github.com/sortie-ai/sortie/internal/orchestrator", name: "RunWorkerAttempt", reason: "exported summary path"},
