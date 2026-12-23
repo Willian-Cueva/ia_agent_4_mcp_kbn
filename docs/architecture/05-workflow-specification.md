@@ -281,6 +281,10 @@ Fields:
   - Overridable through `SORTIE_AGENT_MAX_CONSECUTIVE_ABSENCES`.
   - Changes are re-applied at runtime and affect every lane that evaluates the ceiling: future worker exits, retry timer evaluations, and the poll tick's park sweep.
   - The separate `max_sessions` governs the total per-issue session budget.
+- `resume_sessions` (boolean)
+  - Default: `false` (a poll-tick dispatch starts a new agent session, unless it follows a released park whose session can be resumed).
+  - When `true`, a poll-tick dispatch passes the session recorded in `issue_sessions` (Section 19.2) as the resume identifier, provided its agent kind and template are the ones in force. A released park's own session takes precedence.
+  - Overridable through `SORTIE_AGENT_RESUME_SESSIONS`. Changes are re-applied at runtime and affect later session records and dispatches.
 - `stop_grace_ms` (integer)
   - Default: `5000`.
   - The period an adapter waits, after sending a catchable termination signal, for the agent to exit on its own before it force-terminates the process group.

@@ -720,6 +720,11 @@ func TestValidateFrontMatter(t *testing.T) {
 		},
 
 		{
+			name:      "agent.resume_sessions known key produces no warning",
+			raw:       map[string]any{"agent": map[string]any{"resume_sessions": true}},
+			wantCount: 0,
+		},
+		{
 			name:      "agent.stop_grace_ms known key produces no warning",
 			raw:       map[string]any{"agent": map[string]any{"stop_grace_ms": 5000}},
 			wantCount: 0,

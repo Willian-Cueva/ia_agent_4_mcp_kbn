@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `agent.resume_sessions` continues an issue's last agent session when the issue is dispatched again after a crash, a restart, or rework, instead of starting a new session.
+
 ## [1.33.0] - 2026-12-17
 
 ### Added

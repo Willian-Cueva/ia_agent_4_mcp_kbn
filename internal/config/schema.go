@@ -106,6 +106,7 @@ var knownFieldsRegistry = map[string]SectionSchema{
 			{Name: "token_warning_percent", Type: FieldInt},
 			{Name: "max_consecutive_absences", Type: FieldInt},
 			{Name: "stop_grace_ms", Type: FieldInt},
+			{Name: "resume_sessions", Type: FieldBool},
 		},
 		AllowAdapterPassthrough: true,
 	},

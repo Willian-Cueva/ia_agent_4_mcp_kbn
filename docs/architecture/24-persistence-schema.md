@@ -407,6 +407,18 @@ One row per comment the `tracker_comment` destination posted, written after the 
 
 One row per comment per conversation it was given to. The orchestrator is the only writer: it records the comments a worker reports delivered in a turn, each write in one transaction, so a write that fails stores none of its comments. Recording a comment the conversation already holds replaces its `body_sha256`, `channel`, and `given_at`, which is how an edit to a delivered comment is recorded. The reads are one conversation's rows and the rows of the issue's other conversations, which are the earlier group for a new conversation; a comment several conversations hold comes back once per conversation. Rows recorded under one `conversation_id` are one conversation, whatever agent session served them. Nothing deletes a row, because a reopen is a boundary and a later conversation receives what earlier ones were given, so the rows outlive restarts, failed runs, crashes, the terminal release, and a close followed by a reopen. The comment feed supplies `conversation_id` as the session identifier the worker accepted from the agent runtime, and the worker reports rows only under a non-empty one. A session that has no identifier yet holds its rows until it has one. A session that never reports an identifier cannot be resumed, so its rows are dropped and a later conversation receives those comments as new. The hash covers the body with each line ending normalized to a line feed and surrounding white space removed. The table holds no comment text or author; the text is read from the source when it is needed. The table starts empty on upgrade, since nothing recorded given comments before it, and stays empty while the comment feed is off.
 
+**`issue_sessions`**: the latest agent session of each issue
+
+| Column        | Type    | Notes                                                 |
+| ------------- | ------- | ----------------------------------------------------- |
+| `issue_id`    | TEXT PK | Tracker-internal issue ID                             |
+| `session_id`  | TEXT    | Session the runtime reported                          |
+| `agent_kind`  | TEXT    | Agent kind that created the session                   |
+| `template_id` | TEXT    | Template the run rendered; empty for the workflow body |
+| `updated_at`  | TEXT    | When the record was written: RFC 3339, in UTC         |
+
+Written only while `agent.resume_sessions` is on, by the event loop, once per session at the first event after the runtime reports it. A read-only review run writes nothing. Nothing deletes a row.
+
 **`usage_limit_holds`**: the new sessions a provider usage limit stops until it resets
 
 | Column          | Type    | Notes                                                                                   |
@@ -505,7 +517,7 @@ Every write of `run_events` updates `bytes` in its own transaction, so the figur
 
 ### 19.3 Migration Strategy
 
-- Migrations belong to each store. They are written in that store's SQL dialect, ship inside it, are numbered sequentially, and are applied in order at startup by the place that opens the database. Every store carries the same tables. The storage contracts define no table and no migration.
+- Migrations belong to each store. They are written in that store's SQL dialect, ship inside it, are numbered sequentially (versions from 10001 are reserved for this fork, so upstream migrations keep their own range), and are applied in order at startup by the place that opens the database. Every store carries the same tables. The storage contracts define no table and no migration.
 - Applied migrations are tracked in a `schema_migrations` table. The `applied_at` of the migration that creates `reaction_activity` marks the start of the passes whose reaction activity is recorded (Section 19.2).
 - Migrations are additive (new columns/tables) where possible; destructive migrations require explicit versioning.
 - The migration that adds the recorded cost leaves the pricing of the rows written before it to the first start that applies it, which prices them once under the rates in force at that start and never again (Section 19.2).

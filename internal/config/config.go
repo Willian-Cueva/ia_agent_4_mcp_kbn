@@ -336,6 +336,11 @@ type AgentConfig struct {
 	// deployment that wants no absence checking sets
 	// tracker.handoff_evidence to off instead.
 	MaxConsecutiveAbsences int
+
+	// ResumeSessions makes a poll-tick dispatch continue the issue's last
+	// agent session, when the agent kind and template still match, instead
+	// of starting a new one. Defaults to false.
+	ResumeSessions bool
 }
 
 // TurnLimit returns the most turns a session runs: MaxTurns, or 1 when
@@ -1368,6 +1373,7 @@ func buildAgentConfig(m map[string]any) (AgentConfig, error) {
 		MaxMonthlyCostUSD:      maxMonthlyCostUSD,
 		TokenWarningPercent:    tokenWarningPercent,
 		MaxConsecutiveAbsences: maxConsecutiveAbsences,
+		ResumeSessions:         coerceBool(m, "resume_sessions"),
 	}, nil
 }
 

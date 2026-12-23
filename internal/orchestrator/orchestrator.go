@@ -58,6 +58,7 @@ type OrchestratorStore interface {
 	storage.AttentionAcknowledgementStore
 	storage.PostedCommentStore
 	storage.GivenCommentStore
+	storage.IssueSessionStore
 }
 
 // Observer receives notifications when orchestrator state changes.
@@ -591,6 +592,7 @@ func (o *Orchestrator) applyAgentEvent(ctx context.Context, msg agentEventMsg, e
 		return
 	}
 	HandleAgentEvent(o.state, msg.IssueID, msg.Event, o.logger, o.metrics)
+	o.recordIssueSession(ctx, msg.IssueID)
 	if enforceCeiling {
 		evaluateTokenWarning(o.state, msg.IssueID, msg.Event, o.logger)
 	}
@@ -1406,6 +1408,9 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 			resumeSessionID = resumeSessionFor(release.SessionID,
 				DispatchResolution{AgentKind: release.AgentKind, TemplateID: release.TemplateID},
 				DispatchResolution{AgentKind: resolution.AgentKind, TemplateID: resolution.TemplateID})
+		}
+		if resumeSessionID == "" && cfg.Agent.ResumeSessions {
+			resumeSessionID = o.issueSessionFor(ctx, issue.ID, resolution, issueLog)
 		}
 		// A park released on this tick reaches the dispatch with no refresh
 		// in between, so a person's answer to a standing escalation is

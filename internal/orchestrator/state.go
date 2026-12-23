@@ -297,6 +297,10 @@ type RunningEntry struct {
 	// Empty selects the WORKFLOW.md body template.
 	TemplateID string
 
+	// recordedSessionID is the session last stored as the issue's, which
+	// keeps every later event of the session from writing it again.
+	recordedSessionID string
+
 	// LastMetadataWrite throttles in-session metadata writes. Zero means
 	// none yet, so the first token_usage event writes immediately.
 	LastMetadataWrite time.Time

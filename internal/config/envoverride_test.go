@@ -570,6 +570,20 @@ func TestApplyEnvOverrides(t *testing.T) {
 		assertEnvOverrideError(t, err, "agent.turn_timeout_ms", "must be greater than 0")
 	})
 
+	t.Run("agent resume sessions defaults to off and takes the override", func(t *testing.T) {
+		for value, want := range map[string]bool{"": false, "true": true} {
+			t.Setenv("SORTIE_AGENT_RESUME_SESSIONS", value)
+
+			cfg, err := NewServiceConfig(map[string]any{})
+			if err != nil {
+				t.Fatalf("NewServiceConfig: unexpected error: %v", err)
+			}
+			if cfg.Agent.ResumeSessions != want {
+				t.Errorf("Agent.ResumeSessions with override %q = %v, want %v", value, cfg.Agent.ResumeSessions, want)
+			}
+		}
+	})
+
 	t.Run("agent max consecutive absences override reaches config with no YAML key", func(t *testing.T) {
 		t.Setenv("SORTIE_AGENT_MAX_CONSECUTIVE_ABSENCES", "7")
 
