@@ -47,3 +47,18 @@ func (o *Orchestrator) issueSessionFor(ctx context.Context, issueID string, inFo
 	}
 	return resumeSessionFor(session.SessionID, DispatchResolution{AgentKind: session.AgentKind, TemplateID: session.TemplateID}, inForce)
 }
+
+// forgetRefusedIssueSession drops the issue's record when result shows that
+// its conversation failed in a way no retry can pass, so the next dispatch
+// starts a new session instead of failing on the same one again. A run whose
+// session never started leaves the record, since the conversation took no part
+// in the failure.
+func (o *Orchestrator) forgetRefusedIssueSession(ctx context.Context, result WorkerResult) {
+	if result.ExitKind != WorkerExitError || result.StartupError != nil || result.SessionID == "" ||
+		classifyWorkerError(result.Error).Retryable {
+		return
+	}
+	if err := o.store.ForgetIssueSession(ctx, result.IssueID, result.SessionID); err != nil {
+		o.logger.Error("failed to forget refused issue session", slog.String("issue_id", result.IssueID), slog.Any("error", err))
+	}
+}

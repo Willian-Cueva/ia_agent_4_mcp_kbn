@@ -746,6 +746,9 @@ func (o *Orchestrator) handleWorkerExit(ctx context.Context, workerExit WorkerRe
 			LabelFixReactionConfigured:        o.labelFixReactionConfigured,
 			MergeCompletionReactionConfigured: o.mergeCompletionReactionConfigured,
 		})
+		if cfg.Agent.ResumeSessions {
+			o.forgetRefusedIssueSession(ctx, result)
+		}
 		o.recordOutcome(result, outcome)
 	}
 	reservedByState := make(map[string]int)
@@ -2577,6 +2580,9 @@ func (o *Orchestrator) drainRunningWorkers() {
 				LabelFixReactionConfigured:        o.labelFixReactionConfigured,
 				MergeCompletionReactionConfigured: o.mergeCompletionReactionConfigured,
 			})
+			if cfg.Agent.ResumeSessions {
+				o.forgetRefusedIssueSession(drainCtx, workerExit)
+			}
 			o.recordOutcome(workerExit, outcome)
 			o.updateGauges(time.Now())
 			o.notifyObservers()

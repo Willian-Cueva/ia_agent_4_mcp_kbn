@@ -417,7 +417,7 @@ One row per comment per conversation it was given to. The orchestrator is the on
 | `template_id` | TEXT    | Template the run rendered; empty for the workflow body |
 | `updated_at`  | TEXT    | When the record was written: RFC 3339, in UTC         |
 
-Written only while `agent.resume_sessions` is on, by the event loop, once per session at the first event after the runtime reports it. A read-only review run writes nothing. Nothing deletes a row.
+Written only while `agent.resume_sessions` is on, by the event loop, once per session at the first event after the runtime reports it. A read-only review run writes nothing. A run that fails with a non-retryable error after its session started deletes the row when the row names that session; nothing else does.
 
 **`usage_limit_holds`**: the new sessions a provider usage limit stops until it resets
 

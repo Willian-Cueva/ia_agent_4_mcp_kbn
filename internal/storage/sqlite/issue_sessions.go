@@ -30,6 +30,17 @@ func (s *Store) RecordIssueSession(ctx context.Context, session storage.IssueSes
 	return nil
 }
 
+// ForgetIssueSession deletes the issue's record when it names sessionID. It is
+// a no-op when the issue has no record or its record names another session.
+func (s *Store) ForgetIssueSession(ctx context.Context, issueID, sessionID string) error {
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM issue_sessions WHERE issue_id = ? AND session_id = ?`, issueID, sessionID)
+	if err != nil {
+		return fmt.Errorf("forget issue session %q: %w", issueID, err)
+	}
+	return nil
+}
+
 // IssueSession returns the issue's latest session, or false when none is
 // recorded.
 func (s *Store) IssueSession(ctx context.Context, issueID string) (storage.IssueSession, bool, error) {
