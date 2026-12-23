@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"slices"
 	"strings"
 
@@ -331,8 +330,9 @@ func (j *job) removeWorktree(ctx context.Context) error {
 		return err
 	}
 	discarded := slices.DeleteFunc(strings.Split(ignored, "\n"), func(entry string) bool {
-		name := path.Base(entry)
-		return entry == "" || name == workspacekit.SortieDir || slices.Contains(j.Config.Exclude, name)
+		return entry == "" || slices.ContainsFunc(strings.Split(entry, "/"), func(name string) bool {
+			return name == workspacekit.SortieDir || slices.Contains(j.Config.Exclude, name)
+		})
 	})
 	if len(discarded) != 0 {
 		j.say("discarding ignored files: %s", strings.Join(discarded, ", "))

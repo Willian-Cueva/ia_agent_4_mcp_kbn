@@ -260,6 +260,8 @@ func TestPublish_NamesDiscardedIgnoredFiles(t *testing.T) {
 	s := newScene(t)
 	s.write(s.worktree, ".gitignore", "*.log\ndeps/\n.atl/\n")
 	s.write(s.worktree, "debug.log", "x")
+	s.write(s.worktree, ".sortie/.gitignore", "*\n")
+	s.write(s.worktree, ".sortie/state.json", "{}")
 	s.write(s.worktree, "deps/a/b.js", "x")
 	var lines []string
 	s.publisher.Progress = func(line string) { lines = append(lines, line) }
