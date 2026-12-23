@@ -16,6 +16,7 @@ Usage:
 Commands:
   validate                  Validate a workflow file without running it
   stats                     Summarize past runs: outcomes, duration, and cost
+  publish                   Merge, check, and push an issue's finished work
   mcp-server                Start the MCP stdio server for agent-to-orchestrator communication
 
 Flags:
@@ -122,6 +123,28 @@ Examples:
 `)
 }
 
+func printPublishHelp(w io.Writer) {
+	fmt.Fprint(w, //nolint:errcheck // help output write failure is unrecoverable
+		`Publish an issue's finished work. Running this command is the approval.
+
+Commits the issue's worktree, merges it into publish.branch in a temporary
+worktree, runs publish.commands on the result, and pushes it. Only after the
+push does it comment on the issue, move it to publish.target_state, and
+remove the worktree. A failure before the push changes neither the remote nor
+the issue. After a later failure, run it again to finish.
+
+Usage:
+  sortie publish <issue> [workflow-path]
+
+Global flags:
+  -h, --help        Print this help message and quit
+
+Examples:
+  sortie publish PROJ-123
+  sortie publish PROJ-123 WORKFLOW.md
+`)
+}
+
 func printMCPServerHelp(w io.Writer) {
 	fmt.Fprint(w, //nolint:errcheck // help output write failure is unrecoverable
 		`Start the MCP stdio server for agent-to-orchestrator communication.
@@ -149,7 +172,7 @@ Global flags:
 // tokens and the POSIX "--" terminator stop the scan immediately.
 func interceptShortFlags(args []string) string {
 	for _, arg := range args {
-		if arg == "validate" || arg == "stats" || arg == "mcp-server" {
+		if arg == "validate" || arg == "stats" || arg == "publish" || arg == "mcp-server" {
 			return ""
 		}
 		if arg == "--" {

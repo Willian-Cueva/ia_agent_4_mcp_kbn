@@ -18,6 +18,7 @@ import (
 	"github.com/sortie-ai/sortie/internal/notify/route"
 	"github.com/sortie-ai/sortie/internal/orchestrator"
 	"github.com/sortie-ai/sortie/internal/prompt"
+	"github.com/sortie-ai/sortie/internal/publish"
 	"github.com/sortie-ai/sortie/internal/registry"
 	"github.com/sortie-ai/sortie/internal/workflow"
 )
@@ -177,6 +178,11 @@ func runValidate(_ context.Context, args []string, stdout io.Writer, stderr io.W
 		forgeDiags = append(forgeDiags, validateDiag{Severity: rd.Severity, Check: rd.Check, Message: rd.Message})
 	}
 	forgeDiags = append(forgeDiags, activationChecks(cfg)...)
+	if raw, ok := wf.Config["publish"]; ok {
+		if _, err := publish.ParseConfig(raw, trackerStates(cfg)); err != nil {
+			forgeDiags = append(forgeDiags, validateDiag{Severity: "error", Check: "publish", Message: err.Error()})
+		}
+	}
 
 	var forgeErrors []validateDiag
 	for _, fd := range forgeDiags {

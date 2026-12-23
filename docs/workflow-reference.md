@@ -39,6 +39,7 @@
   - [4.3 `worker` — SSH Worker Extension](#43-worker--ssh-worker-extension)
   - [4.4 `token_rates` — Cost Estimation](#44-token_rates--cost-estimation)
   - [4.5 Adapter-Specific Pass-Through Config](#45-adapter-specific-pass-through-config)
+  - [4.6 `publish` — Publish Finished Work](#46-publish--publish-finished-work)
 - [5. Prompt Template Reference](#5-prompt-template-reference)
   - [5.1 Template Engine](#51-template-engine)
   - [5.2 Template Input Variables](#52-template-input-variables)
@@ -5320,6 +5321,39 @@ my-custom-adapter:
 The orchestrator forwards the entire sub-object to the matching adapter without interpretation. Any adapter you register can read its fields from this block.
 
 ---
+
+### 4.6 `publish` — Publish finished work
+
+Settings of `sortie publish <issue> [workflow-path]`, which delivers an issue's finished work to a shared branch. The orchestrator never publishes on its own: a person approves by running the command. `sortie validate` checks the block.
+
+```yaml
+publish:
+  branch: staging
+  from_state: Por aprobar
+  target_state: "Revisión | BACKEND"
+  commands:
+    - npm ci
+    - npm test
+  comment: "Publicado en {{ .branch }}: {{ .merge }}"
+```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `branch` | string | _(required)_ | Shared branch the work is merged into. It must exist on the remote. |
+| `target_state` | string | _(required)_ | State the issue moves to after the push. It cannot be an active or a terminal state: closing an issue stays a person's decision. |
+| `commands` | list of strings | _(required)_ | Checks, each run with the hook shell and environment ([Section 6](#6-hook-lifecycle-reference)) in the merged tree. The tree is a fresh checkout, so install dependencies first. Any failure stops the publish. |
+| `from_state` | string | `tracker.handoff_state` | State the issue must be in, before the publish and again before the push. It cannot be an active state. |
+| `remote` | string | `origin` | Git remote to fetch from and push to. |
+| `timeout_ms` | integer | `600000` (10m) | Limit of each command. |
+| `exclude` | list of strings | `[.atl]` | Paths never published, relative to the repository root. `.sortie` is always excluded. |
+| `commit_message` | template | `feat: {{ .title }} ({{ .identifier }})` | Message of the commit that holds the worktree's uncommitted work. Variables: `.identifier`, `.title`, `.url`. |
+| `comment` | template | `Published to {{ .branch }} in commit {{ .merge }}.` | Comment left on the issue. It must include `.merge`. Also offers `.branch`, `.commit`, and the variables above. |
+
+**Steps.** The command commits the worktree, fetches `branch`, merges in a temporary worktree, runs `commands`, and pushes the merge without force. Then it comments, moves the issue, and removes the issue's worktree and its local branch.
+
+**Failures.** A conflict, a failed check, an excluded file in the task's commits, or a `branch` that moved during the checks ends the command with exit status `1`; the remote and the issue are unchanged and the work stays in its worktree. When the tracker fails after the push, the message says so, and running the command again finishes the remaining steps without a second merge or comment. A worktree that changed after its commit, or that is a clone rather than a linked worktree, is kept.
+
+The workspace must be a local Git worktree with a branch of its own, for example one a `hooks.after_create` script made with `git worktree add -b`. Workspaces on SSH hosts are not supported.
 
 ## 5. Prompt Template Reference
 

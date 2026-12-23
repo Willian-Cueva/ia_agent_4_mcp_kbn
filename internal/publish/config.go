@@ -1,0 +1,173 @@
+package publish
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"text/template"
+
+	"github.com/sortie-ai/sortie/internal/domain"
+)
+
+const (
+	defaultRemote        = "origin"
+	defaultTimeoutMS     = 600000
+	defaultCommitMessage = "feat: {{ .title }} ({{ .identifier }})"
+	defaultComment       = "Published to {{ .branch }} in commit {{ .merge }}."
+)
+
+// Config is the validated publish block of a workflow.
+type Config struct {
+	Remote      string
+	Branch      string
+	FromState   string
+	TargetState string
+	Commands    []string
+	TimeoutMS   int
+	Exclude     []string // paths never committed besides Sortie's own, relative to the repository root
+
+	commitMessage *template.Template
+	comment       *template.Template
+}
+
+// ParseConfig validates raw, the value of the publish block, against the
+// tracker states of the same workflow. The handoff state is the default of
+// from_state.
+func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
+	m, ok := raw.(map[string]any)
+	if !ok || len(m) == 0 {
+		return Config{}, errors.New("publish: block is missing, empty, or not a mapping")
+	}
+	cfg := Config{Remote: defaultRemote, FromState: states.Handoff, TimeoutMS: defaultTimeoutMS, Exclude: []string{".atl"}}
+	commitMessage, comment := defaultCommitMessage, defaultComment
+
+	for key, value := range m {
+		var err error
+		switch key {
+		case "remote":
+			cfg.Remote, err = stringValue(value)
+		case "branch":
+			cfg.Branch, err = stringValue(value)
+		case "from_state":
+			cfg.FromState, err = stringValue(value)
+		case "target_state":
+			cfg.TargetState, err = stringValue(value)
+		case "commit_message":
+			commitMessage, err = stringValue(value)
+		case "comment":
+			comment, err = stringValue(value)
+		case "commands":
+			cfg.Commands, err = stringList(value)
+		case "exclude":
+			cfg.Exclude, err = stringList(value)
+		case "timeout_ms":
+			cfg.TimeoutMS, err = positiveInt(value)
+		default:
+			err = errors.New("unknown key")
+		}
+		if err != nil {
+			return Config{}, fmt.Errorf("publish.%s: %w", key, err)
+		}
+	}
+
+	for _, name := range []struct{ key, value string }{{"remote", cfg.Remote}, {"branch", cfg.Branch}} {
+		if name.value == "" || strings.HasPrefix(name.value, "-") || strings.ContainsAny(name.value, " \t\n:+*?[\\^~") {
+			return Config{}, fmt.Errorf("publish.%s: %q is not a usable name", name.key, name.value)
+		}
+	}
+	if len(cfg.Commands) == 0 {
+		return Config{}, errors.New("publish.commands: at least one check is required")
+	}
+	if cfg.FromState == "" {
+		return Config{}, errors.New("publish.from_state: required when tracker.handoff_state is not set")
+	}
+	if cfg.TargetState == "" {
+		return Config{}, errors.New("publish.target_state: required")
+	}
+	if strings.EqualFold(cfg.FromState, cfg.TargetState) {
+		return Config{}, errors.New("publish.target_state: must differ from the state an issue is published from")
+	}
+	if containsState(states.Terminal, cfg.TargetState) {
+		return Config{}, fmt.Errorf("publish.target_state: %q is a terminal state; closing an issue is a person's decision", cfg.TargetState)
+	}
+	for _, state := range []struct{ key, value string }{{"from_state", cfg.FromState}, {"target_state", cfg.TargetState}} {
+		if containsState(states.Active, state.value) {
+			return Config{}, fmt.Errorf("publish.%s: %q is an active state, in which an agent may be working", state.key, state.value)
+		}
+	}
+
+	var err error
+	if cfg.commitMessage, err = parseTemplate(commitMessage); err != nil {
+		return Config{}, fmt.Errorf("publish.commit_message: %w", err)
+	}
+	if cfg.comment, err = parseTemplate(comment); err != nil {
+		return Config{}, fmt.Errorf("publish.comment: %w", err)
+	}
+	// A rerun finds the comment it already posted by the commit it names.
+	const sample = "0123456789ab"
+	text, err := render(cfg.comment, map[string]any{"identifier": "i", "title": "t", "url": "u", "branch": "b", "commit": "c", "merge": sample})
+	if err != nil {
+		return Config{}, fmt.Errorf("publish.comment: %w", err)
+	}
+	if !strings.Contains(text, sample) {
+		return Config{}, errors.New("publish.comment: must include {{ .merge }}")
+	}
+	if _, err := render(cfg.commitMessage, map[string]any{"identifier": "i", "title": "t", "url": "u"}); err != nil {
+		return Config{}, fmt.Errorf("publish.commit_message: %w", err)
+	}
+	return cfg, nil
+}
+
+func parseTemplate(text string) (*template.Template, error) {
+	return template.New("publish").Option("missingkey=error").Parse(text)
+}
+
+func render(t *template.Template, data map[string]any) (string, error) {
+	var b strings.Builder
+	if err := t.Execute(&b, data); err != nil {
+		return "", err
+	}
+	text := strings.TrimSpace(b.String())
+	if text == "" {
+		return "", errors.New("renders an empty text")
+	}
+	return text, nil
+}
+
+func containsState(states []string, state string) bool {
+	return slices.ContainsFunc(states, func(s string) bool { return strings.EqualFold(s, state) })
+}
+
+func stringValue(v any) (string, error) {
+	s, ok := v.(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return "", errors.New("must be a non-empty text")
+	}
+	return strings.TrimSpace(s), nil
+}
+
+func stringList(v any) ([]string, error) {
+	items, ok := v.([]any)
+	if !ok {
+		return nil, errors.New("must be a list of texts")
+	}
+	list := make([]string, 0, len(items))
+	for _, item := range items {
+		s, err := stringValue(item)
+		if err != nil {
+			return nil, errors.New("must be a list of non-empty texts")
+		}
+		list = append(list, s)
+	}
+	return list, nil
+}
+
+func positiveInt(v any) (int, error) {
+	n, ok := v.(int)
+	if !ok || n <= 0 || n > math.MaxInt32 {
+		return 0, errors.New("must be a positive integer")
+	}
+	return n, nil
+}
