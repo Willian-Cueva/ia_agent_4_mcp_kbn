@@ -72,6 +72,7 @@ type JiraAdapter struct {
 	queryFilter string
 	apiVersion  string
 	basePath    string
+	statuses    statusNames
 	metrics     domain.Metrics // nil-safe: check before calling
 }
 
@@ -351,8 +352,7 @@ func (a *JiraAdapter) FetchCandidateIssues(ctx context.Context) ([]domain.Issue,
 	issues := make([]domain.Issue, 0)
 	err := trackermetrics.Track(a.metrics, "fetch_candidates", func() error {
 		var fetchErr error
-		jql := buildCandidateJQL(a.project, active, a.queryFilter)
-		issues, fetchErr = a.paginatedSearch(ctx, jql, searchFields)
+		issues, fetchErr = a.searchByStates(ctx, active, buildCandidateJQL)
 		return fetchErr
 	})
 	return issues, err
@@ -408,8 +408,7 @@ func (a *JiraAdapter) FetchIssuesByStates(ctx context.Context, states []string) 
 	issues := make([]domain.Issue, 0)
 	err := trackermetrics.Track(a.metrics, "fetch_by_states", func() error {
 		var fetchErr error
-		jql := buildStatesFetchJQL(a.project, states, a.queryFilter)
-		issues, fetchErr = a.paginatedSearch(ctx, jql, searchFields)
+		issues, fetchErr = a.searchByStates(ctx, states, buildStatesFetchJQL)
 		return fetchErr
 	})
 	return issues, err

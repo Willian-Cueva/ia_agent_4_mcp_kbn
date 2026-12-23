@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `agent.resume_sessions` continues an issue's last agent session when the issue is dispatched again after a crash, a restart, or rework, instead of starting a new session.
 - `sortie publish <issue>` merges an issue's finished work into a shared branch, runs the configured checks on the result, pushes it, and only then comments on the issue and moves it. Settings live in the new `publish` block.
 
+### Fixed
+
+- Jira: states configured under the names a non-English account sees, such as `Tareas por hacer`, now find their issues. Jira searches built-in states only by their English name and reported no error, so those issues were never picked up.
+
 ## [1.33.0] - 2026-12-17
 
 ### Added

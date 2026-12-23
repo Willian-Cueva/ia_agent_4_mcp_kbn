@@ -510,7 +510,7 @@ func TestPaginatedSearchV2_MultiPage(t *testing.T) {
 		callCount   atomic.Int32
 		seenStartAt []string
 	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(withoutStatusReads(func(w http.ResponseWriter, r *http.Request) {
 		n := callCount.Add(1)
 		seenStartAt = append(seenStartAt, r.URL.Query().Get("startAt"))
 		if r.URL.Path != "/rest/api/2/search" {
@@ -556,7 +556,7 @@ func TestPaginatedSearchV2_FinalFullPageTerminates(t *testing.T) {
 
 	// total == 2 and the single page returns 2 issues: startAt(0)+2 >= 2.
 	var callCount atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(withoutStatusReads(func(w http.ResponseWriter, r *http.Request) {
 		callCount.Add(1)
 		w.Write(loadFixture(t, "search_v2_single_page.json")) //nolint:errcheck // test helper
 	}))

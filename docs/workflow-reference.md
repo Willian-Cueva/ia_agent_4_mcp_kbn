@@ -195,6 +195,7 @@ tracker:
 **`active_states` / `terminal_states` validation rules:**
 
 - Neither list has a default, on any tracker. At startup, if **both** lists are empty, validation fails with an error, because at least one of the two must be configured.
+- Write each state as the tracker shows it. For Jira that is the name in the language of the account that owns the API key, for example `Tareas por hacer`; every state field follows this rule.
 - An issue is dispatch-eligible only if its tracker state appears in `active_states`. With an empty `active_states` list no issues will be dispatched even if other configuration is valid, and `sortie validate` warns under check `tracker.active_states.empty`.
 - The `github`, `gitea`, and `gitlab` trackers require a non-empty `terminal_states`, because a closed issue reads as its first entry. An empty list fails the load under check `config.tracker.terminal_states`.
 - An entry that is empty or only white space fails the load on every tracker, under check `config.tracker.active_states[<i>]` or `config.tracker.terminal_states[<i>]`.

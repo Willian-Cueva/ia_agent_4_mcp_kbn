@@ -237,7 +237,7 @@ func TestFetchCandidateIssues_SinglePage(t *testing.T) {
 	fixture := loadFixture(t, "search_single_page.json")
 	var receivedJQL string
 	var requestCount atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(withoutStatusReads(func(w http.ResponseWriter, r *http.Request) {
 		requestCount.Add(1)
 		receivedJQL = r.URL.Query().Get("jql")
 		w.WriteHeader(http.StatusOK)
@@ -293,7 +293,7 @@ func TestFetchCandidateIssues_MultiPage(t *testing.T) {
 	page2 := loadFixture(t, "search_multi_page_2.json")
 
 	var callCount atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(withoutStatusReads(func(w http.ResponseWriter, r *http.Request) {
 		n := callCount.Add(1)
 		if n == 1 {
 			w.Write(page1) //nolint:errcheck // test helper

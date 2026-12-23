@@ -30,6 +30,14 @@ Both batch lookups chunk their `IN` clauses on every call, not only for large se
 
 Every interpolated project key, state name, and issue key passes through a quote stripper first. JQL delimits string literals with double quotes and offers no backslash escape for them, so there is no escaping to get right here, only deletion.
 
+## Status names come in two languages
+
+Jira returns a status name in the language of the credential's account, and that is the name operators see on the board and put in the workflow file. JQL knows a built-in status only by its untranslated name: on a Spanish account the issue reads "Tareas por hacer", while `status IN ("Tareas por hacer")` matches nothing and only "To Do" does. An unknown name is not an error on Cloud, it is an empty result, so a poll that quietly finds no candidates is the symptom.
+
+The adapter reads `/status` once and adds the untranslated names behind the configured states to the candidate and by-states queries. It reads again only when a configured state is missing from what it holds. The added name can also be the displayed name of another status, so when names were added the results are filtered by displayed state. If the read fails, the search runs with the configured names and a warning is logged.
+
+Transitions need none of this, because they match the displayed name in the issue's own transitions. Changing the account's language changes the displayed names, and the workflow file has to follow.
+
 ## The reconciliation queries ignore query_filter on purpose
 
 `tracker.query_filter` is a raw JQL fragment the adapter neither parses nor validates. It is ANDed into the candidate and by-states queries and deliberately left out of the batch state lookups: those issues already passed filtering at dispatch time, and re-applying the filter would make a running session invisible the moment an operator narrowed the fragment.
