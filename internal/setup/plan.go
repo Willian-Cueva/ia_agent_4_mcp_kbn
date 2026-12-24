@@ -74,6 +74,7 @@ var roleWords = []struct {
 	{RolePublished, []string{"staging", "published", "publicad"}},
 	{RoleReview, []string{"review", "revis", "approv", "aprob"}},
 	{RoleWorking, []string{"progress", "doing", "development", "curso", "progreso", "desarrollo"}},
+	{RoleDone, []string{"done", "complete", "closed", "finaliz", "terminad", "hecho", "hecha", "cerrad"}},
 	{RoleStart, []string{"to do", "todo", "por hacer", "ready", "priorit", "reparaci"}},
 }
 
@@ -90,6 +91,9 @@ func Suggest(states []domain.BoardState) []StateRole {
 			role = RoleDone
 		} else {
 			for _, hint := range roleWords {
+				if hint.role == RoleDone && state.Category != "" {
+					continue // the tracker says it is not done
+				}
 				if slices.ContainsFunc(hint.words, func(word string) bool { return strings.Contains(name, word) }) {
 					role = hint.role
 					break

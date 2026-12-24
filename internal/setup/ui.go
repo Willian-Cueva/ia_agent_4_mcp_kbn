@@ -16,17 +16,24 @@ import (
 	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/sortie-ai/sortie/internal/registry"
 )
 
 // Setting is a value known before the assistant starts. One with a Value is
 // shown with its Source and cannot be edited.
 type Setting struct{ Value, Source string }
 
+// Tracker is a tracker kind the assistant offers.
+type Tracker struct {
+	Kind string
+	registry.TrackerSetup
+}
+
 // Options configures the assistant.
 type Options struct {
-	Kind                     string
-	Endpoint, Project, Token Setting
-	Comment                  string // initial publish comment
+	Trackers                       []Tracker // offered in this order
+	Kind, Endpoint, Project, Token Setting
+	Comment                        string // initial publish comment
 
 	// Connect builds the tracker adapter for the plan's connection.
 	Connect func(Plan) (domain.TrackerAdapter, error)
@@ -58,6 +65,7 @@ const (
 )
 
 const (
+	keyKind       = "kind"
 	keyEndpoint   = "endpoint"
 	keyProject    = "project"
 	keyToken      = "token"
@@ -76,7 +84,7 @@ type field struct {
 	source           string // where a fixed value comes from
 	secret           bool
 	optional         bool
-	toggle           bool // value is "yes" or "no"
+	choices          []string // when set, value is one of them
 }
 
 type form struct {
@@ -123,13 +131,15 @@ func (f *form) edit(msg tea.Msg) {
 		text = msg.Content
 	case tea.KeyPressMsg:
 		switch key := msg.String(); {
-		case field.toggle && (key == "left" || key == "right" || key == "space"):
-			field.value = map[string]string{"yes": "no", "no": "yes"}[field.value]
+		case len(field.choices) > 0:
+			step := map[string]int{"left": -1, "right": 1, "space": 1}[key]
+			at := slices.Index(field.choices, field.value) + step + len(field.choices)
+			field.value = field.choices[at%len(field.choices)]
 			return
-		case key == "ctrl+u" && !field.toggle:
+		case key == "ctrl+u":
 			field.value = ""
 			return
-		case key == "backspace" && !field.toggle:
+		case key == "backspace":
 			if runes := []rune(field.value); len(runes) > 0 {
 				field.value = string(runes[:len(runes)-1])
 			}
@@ -137,7 +147,7 @@ func (f *form) edit(msg tea.Msg) {
 		}
 		text = msg.Text
 	}
-	if !field.toggle {
+	if len(field.choices) == 0 {
 		field.value += strings.Map(func(r rune) rune {
 			if r < ' ' || r == 0x7f {
 				return -1
@@ -182,23 +192,59 @@ type checkedMsg struct {
 type writtenMsg struct{ err error }
 
 func newModel(ctx context.Context, opts Options) model {
-	fixed := func(key, label, help string, setting Setting) field {
-		f := field{key: key, label: label, help: help, value: setting.Value}
+	fixed := func(key, label string, setting Setting) field {
+		f := field{key: key, label: label, value: setting.Value}
 		if setting.Value != "" {
 			f.source = setting.Source
 		}
 		return f
 	}
 	m := model{ctx: ctx, opts: opts, connection: form{fields: []field{
-		fixed(keyEndpoint, "Site", "Address of the tracker, for example https://your-team.atlassian.net", opts.Endpoint),
-		fixed(keyProject, "Project", "Project key, the part before the dash in an issue number.", opts.Project),
-		fixed(keyToken, "Token", "Jira Cloud: your email, a colon, and an API token. It is saved outside the workflow file.", opts.Token),
+		fixed(keyKind, "Tracker", opts.Kind),
+		fixed(keyEndpoint, "Site", opts.Endpoint),
+		fixed(keyProject, "Project", opts.Project),
+		fixed(keyToken, "Token", opts.Token),
 	}}}
-	m.connection.fields[2].secret = true
-	if m.connection.fields[0].source != "" {
+	kind := &m.connection.fields[0]
+	kind.help = "Where your board is."
+	for _, tracker := range opts.Trackers {
+		kind.choices = append(kind.choices, tracker.Kind)
+	}
+	if kind.value == "" && len(kind.choices) > 0 {
+		kind.value = kind.choices[0]
+	}
+	m.connection.fields[3].secret = true
+	if kind.source != "" {
 		m.connection.move(1)
 	}
+	m.describeTracker()
 	return m
+}
+
+// describeTracker fits the connection questions to the chosen tracker. An
+// address the person typed stays.
+func (m *model) describeTracker() {
+	var chosen Tracker
+	untouched := []string{""}
+	for _, tracker := range m.opts.Trackers {
+		untouched = append(untouched, tracker.Endpoint)
+		if tracker.Kind == m.connection.value(keyKind) {
+			chosen = tracker
+		}
+	}
+	for i := range m.connection.fields {
+		switch f := &m.connection.fields[i]; f.key {
+		case keyEndpoint:
+			f.help = chosen.EndpointHelp
+			if f.source == "" && slices.Contains(untouched, f.value) {
+				f.value = chosen.Endpoint
+			}
+		case keyProject:
+			f.help = chosen.ProjectHelp
+		case keyToken:
+			f.help = strings.TrimSpace(chosen.TokenHelp + " It is saved outside the workflow file.")
+		}
+	}
 }
 
 func (m model) Init() tea.Cmd { return nil }
@@ -215,7 +261,7 @@ func (m *model) openDetails() {
 		m.form.fields = append(m.form.fields, f)
 	}
 	if stateFor(m.states, RoleQuestion) != "" {
-		add(field{key: keyExpert, label: "Expert", help: "Full name or email of the person who answers the agents' questions."})
+		add(field{key: keyExpert, label: "Expert", help: "Full name of the person who answers the agents' questions, or their email or username."})
 	}
 	add(field{key: keyRepository, label: "Repository", help: "Folder of your local clone. Each issue gets its own worktree of it."})
 	add(field{key: keyBranch, label: "Shared branch", help: "Branch on origin that work starts from and is published to, for example staging."})
@@ -224,7 +270,7 @@ func (m *model) openDetails() {
 		add(field{key: keyComment, label: "Publish comment", help: "Comment left on the issue after a publish. Keep {{ .merge }}, the commit.", value: m.opts.Comment})
 	}
 	if m.board != nil && m.board.OwnIssuesFilter() != "" {
-		add(field{key: keyOnlyMine, label: "Only my issues", help: "Work only on issues assigned to the owner of the token.", value: "yes", toggle: true})
+		add(field{key: keyOnlyMine, label: "Only my issues", help: "Work only on issues assigned to the owner of the token.", value: "yes", choices: []string{"yes", "no"}})
 	}
 	add(field{key: keyModel, label: "Model", help: "Model id for OpenCode, for example anthropic/claude-sonnet-5. Empty uses its default.", optional: true})
 	m.screen = screenDetails
@@ -232,7 +278,7 @@ func (m *model) openDetails() {
 
 func (m model) plan() Plan {
 	plan := Plan{
-		Kind:       m.opts.Kind,
+		Kind:       m.connection.value(keyKind),
 		Endpoint:   strings.TrimRight(m.connection.value(keyEndpoint), "/"),
 		Project:    m.connection.value(keyProject),
 		Token:      m.connection.value(keyToken),
@@ -327,6 +373,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			form.move(1)
 		default:
 			form.edit(msg)
+			if m.screen == screenConnection {
+				m.describeTracker()
+			}
 		}
 		return m, nil
 	}
@@ -439,7 +488,7 @@ func (m model) View() tea.View {
 	var title, body, help, keys string
 	switch m.screen {
 	case screenConnection:
-		title, keys = "1 of 4: Connect to your board", "up/down move, enter continue, ctrl+c quit"
+		title, keys = "1 of 4: Connect to your board", "up/down move, left/right change the tracker, enter continue, ctrl+c quit"
 		body, help = m.connection.view()
 		if slices.ContainsFunc(m.connection.fields, func(f field) bool { return f.source != "" }) {
 			help = strings.TrimSpace(help + "\nA value marked \"from\" overrides the workflow. Change it in your environment or in the file SORTIE_ENV_FILE names.")
@@ -481,7 +530,7 @@ func (f form) view() (body, help string) {
 			style = dimStyle
 		case i == f.at:
 			marker, style, help = "> ", selectedStyle, field.help
-			if field.toggle {
+			if len(field.choices) > 0 {
 				value = "< " + value + " >"
 			} else {
 				value += "_"

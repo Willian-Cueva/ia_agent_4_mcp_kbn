@@ -170,3 +170,13 @@ func TestRolesProblem(t *testing.T) {
 		})
 	}
 }
+
+func TestSuggestDoneWithoutCategories(t *testing.T) {
+	t.Parallel()
+
+	got := Suggest([]domain.BoardState{{Name: "Por hacer"}, {Name: "Finalizada"}, {Name: "Done"}, {Name: "Casi terminado", Category: domain.BoardStarted}})
+	want := []StateRole{{"Por hacer", RoleStart}, {"Finalizada", RoleDone}, {"Done", RoleDone}, {"Casi terminado", RoleNone}}
+	if !slices.Equal(got, want) {
+		t.Errorf("Suggest = %v, want %v", got, want)
+	}
+}

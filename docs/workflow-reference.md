@@ -5415,7 +5415,7 @@ The workspace must be a local Git worktree with a branch of its own, for example
 
 ### 4.7 `sortie setup` — Write a Workflow for Your Board
 
-`sortie setup [workflow-path]` is a terminal assistant that writes a first workflow. It reads the states of your board, suggests a use for each one from its name and category, and lets you change it with the arrow keys. It only reads the tracker. Today only the Jira adapter can list its states.
+`sortie setup [workflow-path]` is a terminal assistant that writes a first workflow. It reads the states of your board, suggests a use for each one from its name and category, and lets you change it with the arrow keys. It only reads the tracker. It offers the trackers whose adapter can list the states of a board.
 
 | Use | What the workflow does with the state |
 | --- | --- |

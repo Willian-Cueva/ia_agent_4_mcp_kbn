@@ -69,9 +69,11 @@ func runAssistant(ctx context.Context, path string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	kind := known.Tracker.Kind
-	if kind == "" {
-		kind = "jira"
+	var trackers []setup.Tracker
+	for _, kind := range registry.Trackers.Kinds() {
+		if meta, _ := registry.Trackers.Meta(kind); meta.Setup != nil {
+			trackers = append(trackers, setup.Tracker{Kind: kind, TrackerSetup: *meta.Setup})
+		}
 	}
 
 	// A log line would break the screen.
@@ -79,7 +81,8 @@ func runAssistant(ctx context.Context, path string, stdout io.Writer) error {
 
 	var envFile string
 	done, err := setup.Run(ctx, setup.Options{
-		Kind:     kind,
+		Trackers: trackers,
+		Kind:     setup.Setting{Value: known.Tracker.Kind, Source: "SORTIE_TRACKER_KIND"},
 		Endpoint: setup.Setting{Value: known.Tracker.Endpoint, Source: "SORTIE_TRACKER_ENDPOINT"},
 		Project:  setup.Setting{Value: known.Tracker.Project, Source: "SORTIE_TRACKER_PROJECT"},
 		Token:    setup.Setting{Value: known.Tracker.APIKey, Source: tokenVariable},

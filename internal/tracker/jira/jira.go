@@ -37,6 +37,11 @@ func init() {
 		RequiresAPIKey:        true,
 		ValidateTrackerConfig: validateConfig,
 		BlockerSource:         registry.BlockersFromCandidates,
+		Setup: &registry.TrackerSetup{
+			EndpointHelp: "Address of your Jira site, for example https://your-team.atlassian.net",
+			ProjectHelp:  "Project key, the part before the dash in an issue number.",
+			TokenHelp:    "Jira Cloud: your email, a colon, and an API token.",
+		},
 	})
 }
 

@@ -155,6 +155,18 @@ type TrackerMeta struct {
 	// BlockerSource declares where this adapter's blocker data comes
 	// from. The empty value is read as BlockersFromCandidates.
 	BlockerSource BlockerSource
+
+	// Setup tells a person how to connect to this tracker. Nil means
+	// the adapter does not implement domain.BoardReader.
+	Setup *TrackerSetup
+}
+
+// TrackerSetup is what "sortie setup" shows for a tracker kind.
+type TrackerSetup struct {
+	Endpoint     string // address most accounts use, or empty
+	EndpointHelp string
+	ProjectHelp  string
+	TokenHelp    string
 }
 
 // BlockerSource declares where a tracker adapter's blocker data comes

@@ -133,7 +133,7 @@ use each one for, and writes the workflow you accept. It only reads the
 tracker. It never replaces a file, and it saves a token you type in a
 separate file that only you can read. SORTIE_TRACKER_KIND,
 SORTIE_TRACKER_ENDPOINT, SORTIE_TRACKER_PROJECT, and
-SORTIE_TRACKER_API_KEY, when set, answer the connection questions. Only Jira can list its states today.
+SORTIE_TRACKER_API_KEY, when set, answer the connection questions.
 
 With --check, compares the state names and the expert of an existing
 workflow with the board, and exits with status 1 when one is not there.

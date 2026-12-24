@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/internal/registry"
 )
 
 type driver struct {
@@ -75,7 +76,7 @@ func TestAssistant(t *testing.T) {
 	var written Plan
 	repository := testRepository(t)
 	d := &driver{t: t, m: newModel(t.Context(), Options{
-		Kind:     "jira",
+		Trackers: []Tracker{{Kind: "jira"}},
 		Endpoint: Setting{Value: "https://x.example.com", Source: "SORTIE_TRACKER_ENDPOINT"},
 		Comment:  "Published {{ .merge }}",
 		Connect: func(plan Plan) (domain.TrackerAdapter, error) {
@@ -91,6 +92,7 @@ func TestAssistant(t *testing.T) {
 	d.shows("https://x.example.com", "SORTIE_TRACKER_ENDPOINT", "SORTIE_ENV_FILE")
 	d.press(tea.KeyEnter)
 	d.shows("Project: fill in this field")
+	d.press(tea.KeyDown)
 	d.enter("KAN")
 	d.press(tea.KeyDown)
 	d.enter("wrong")
@@ -139,6 +141,41 @@ func TestAssistant(t *testing.T) {
 	d.press(tea.KeyEsc, tea.KeyEnter, tea.KeyEnter)
 	if written.Project != "KAN" || written.QueryFilter != "mine" || written.Branch != "staging" || written.Repository != repository || !d.m.(model).done {
 		t.Errorf("written = %+v, done = %v", written, d.m.(model).done)
+	}
+}
+
+func TestAssistantOffersEachTracker(t *testing.T) {
+	t.Parallel()
+
+	opts := Options{Trackers: []Tracker{
+		{Kind: "one", TrackerSetup: registry.TrackerSetup{Endpoint: "https://one.example.com", ProjectHelp: "First project"}},
+		{Kind: "two", TrackerSetup: registry.TrackerSetup{Endpoint: "https://two.example.com", ProjectHelp: "Second project", TokenHelp: "Second token"}},
+		{Kind: "three", TrackerSetup: registry.TrackerSetup{EndpointHelp: "Your own address"}},
+	}}
+	d := &driver{t: t, m: newModel(t.Context(), opts)}
+	d.shows("one", "https://one.example.com")
+	d.press(tea.KeyRight)
+	d.shows("two", "https://two.example.com")
+	d.press(tea.KeyDown, tea.KeyDown)
+	d.shows("Second project")
+	d.press(tea.KeyDown)
+	d.shows("Second token")
+	d.press(tea.KeyDown, tea.KeyRight)
+	if plan := d.m.(model).plan(); plan.Kind != "three" || plan.Endpoint != "" {
+		t.Errorf("plan = %q at %q, want three with no address", plan.Kind, plan.Endpoint)
+	}
+	d.press(tea.KeyDown)
+	d.shows("Your own address")
+	d.enter("https://mine.example.com")
+	d.press(tea.KeyUp, tea.KeyLeft)
+	if plan := d.m.(model).plan(); plan.Kind != "two" || plan.Endpoint != "https://mine.example.com" {
+		t.Errorf("plan = %q at %q, want two at the typed address", plan.Kind, plan.Endpoint)
+	}
+
+	opts.Kind = Setting{Value: "two", Source: "SORTIE_TRACKER_KIND"}
+	fixed := newModel(t.Context(), opts)
+	if plan := fixed.plan(); plan.Kind != "two" || plan.Endpoint != "https://two.example.com" || fixed.connection.at == 0 {
+		t.Errorf("plan = %+v, field %d, want a fixed kind two with its own address", plan, fixed.connection.at)
 	}
 }
 
