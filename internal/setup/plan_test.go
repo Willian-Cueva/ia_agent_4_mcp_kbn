@@ -158,7 +158,7 @@ func TestRolesProblem(t *testing.T) {
 		{"complete", fullPlan().States, ""},
 		{"missing", []StateRole{{Name: "A", Role: RoleWorking}, {Name: "B", Role: RoleDone}}, `"Start work" needs a state; "Hand off for review" needs a state`},
 		{"repeated", append(fullPlan().States, StateRole{Name: "Z", Role: RoleReview}), `"Hand off for review" takes one state`},
-		{"read as a variable", []StateRole{{Name: "$A", Role: RoleStart}, {Name: "$B", Role: RoleReview}, {Name: "C", Role: RoleDone}}, `"$B" cannot be used for "Hand off for review", because Sortie would read it as an environment variable`},
+		{"read as a variable", []StateRole{{Name: "$A", Role: RoleStart}, {Name: " $B", Role: RoleReview}, {Name: "C", Role: RoleDone}}, `" $B" cannot be used for "Hand off for review", because Sortie would read it as an environment variable`},
 		{"several to start and to end", append(fullPlan().States, StateRole{Name: "Y", Role: RoleStart}, StateRole{Name: "Z", Role: RoleDone}), ""},
 	}
 	for _, tt := range tests {
