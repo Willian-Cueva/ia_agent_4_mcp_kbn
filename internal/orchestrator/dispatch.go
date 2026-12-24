@@ -203,7 +203,9 @@ func IsBlockedByNonTerminal(issue domain.Issue, terminalStates []string) bool {
 
 // isBlockedByNonTerminalSet is the pre-built-set variant of
 // [IsBlockedByNonTerminal]. [ShouldDispatch] calls this directly to
-// avoid rebuilding the terminal set that it already constructed.
+// avoid rebuilding the terminal set that it already constructed. The
+// poll and the retry lane pass the terminal states together with the
+// configured unblock states.
 //
 // An issue whose BlockersUnresolved is true is treated as blocked,
 // because BlockedBy is not authoritative for it. This is the one
@@ -444,7 +446,8 @@ func firstNonTerminalBlocker(blockers []domain.BlockerRef, terminalSet map[strin
 // candidate, resolving its blockers first when, and only when, every
 // cheaper gate has already passed and this pass still has both a
 // read budget and no halting failure. Capacity is the caller's
-// business, as it is today.
+// business, as it is today. terminalSet also holds the unblock states: no
+// active state is one, so they change only which blockers hold the issue.
 func EvaluateCandidate(ctx context.Context, issue domain.Issue, state *State,
 	activeSet, terminalSet map[string]struct{}, resolver BlockerResolver,
 	pass *TickResolution,

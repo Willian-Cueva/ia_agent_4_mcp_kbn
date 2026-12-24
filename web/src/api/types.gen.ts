@@ -940,6 +940,7 @@ export interface ShapeTracker {
   handoff_state?: string;
   no_change_state?: string;
   terminal_states: string[] | null;
+  unblock_states?: string[];
 }
 
 export interface ShapeWorker {

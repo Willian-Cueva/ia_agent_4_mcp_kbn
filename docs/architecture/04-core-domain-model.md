@@ -39,7 +39,7 @@ Fields:
     - `state` (string)
     - `display_id` (string)
       - Qualified form of `identifier`, by the same rule the issue's own `display_id` follows. Empty means `identifier` is already display-ready. A blocker ref's identifier fields follow the same rule the issue's own do on every adapter: an adapter that qualifies its issues qualifies its blockers the same way.
-  - If `blocker.state` is null or unknown, treat it as non-terminal (conservative).
+  - If `blocker.state` is null or unknown, treat it as open (conservative).
 - `created_at` (timestamp or null)
 - `updated_at` (timestamp or null)
 

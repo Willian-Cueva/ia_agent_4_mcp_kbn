@@ -33,6 +33,7 @@ type ShapeTracker struct {
 	HandoffState    string   `json:"handoff_state,omitempty"`
 	NoChangeState   string   `json:"no_change_state,omitempty"`
 	TerminalStates  []string `json:"terminal_states"`
+	UnblockStates   []string `json:"unblock_states,omitempty"`
 }
 
 // ShapePolling reports the tracker poll interval.
@@ -198,6 +199,7 @@ func (o *Orchestrator) WorkflowShape() WorkflowShape {
 			HandoffState:    cfg.Tracker.HandoffState,
 			NoChangeState:   cfg.Tracker.NoChangeState,
 			TerminalStates:  copyStrings(cfg.Tracker.TerminalStates),
+			UnblockStates:   slices.Clone(cfg.Tracker.UnblockStates),
 		},
 		Polling: ShapePolling{IntervalMS: cfg.Polling.IntervalMS},
 		Agent: ShapeAgent{

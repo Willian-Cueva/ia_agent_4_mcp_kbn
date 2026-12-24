@@ -52,6 +52,10 @@ type HandleRetryTimerParams struct {
 
 	TerminalStates []string
 
+	// UnblockStates are the states besides the terminal ones in which a
+	// blocker no longer holds the issue.
+	UnblockStates []string
+
 	// Dispatch is the dispatch configuration in force, read to compute the
 	// stage render of a dispatch.
 	Dispatch config.DispatchConfig
@@ -698,7 +702,7 @@ func HandleRetryTimer(state *State, issueID string, params HandleRetryTimerParam
 	}
 
 	if isActive {
-		if isBlockedByNonTerminalSet(issue, terminalSet) {
+		if isBlockedByNonTerminalSet(issue, stateSet(slices.Concat(params.TerminalStates, params.UnblockStates))) {
 			if isKnownReaction {
 				nextAttempt, delayMS := putBackSchedule(popped, popped.Attempt+1, params.MaxRetryBackoffMS)
 

@@ -841,6 +841,7 @@ func (o *Orchestrator) Run(ctx context.Context) {
 				Router:                 o.router,
 				ActiveStates:           cfg.Tracker.ActiveStates,
 				TerminalStates:         cfg.Tracker.TerminalStates,
+				UnblockStates:          cfg.Tracker.UnblockStates,
 				Dispatch:               cfg.Dispatch,
 				HandoffState:           cfg.Tracker.HandoffState,
 				MaxRetryBackoffMS:      cfg.Agent.MaxRetryBackoffMS,
@@ -1225,6 +1226,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 
 	activeSet := stateSet(cfg.Tracker.ActiveStates)
 	terminalSet := stateSet(cfg.Tracker.TerminalStates)
+	unblockSet := stateSet(slices.Concat(cfg.Tracker.TerminalStates, cfg.Tracker.UnblockStates))
 
 	// Break only on exhausted global capacity; skip individual issues whose
 	// per-state limit is full so other states can still dispatch.
@@ -1271,7 +1273,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 			continue
 		}
 
-		decision := EvaluateCandidate(ctx, issue, o.state, activeSet, terminalSet, o.blockerResolver, pass)
+		decision := EvaluateCandidate(ctx, issue, o.state, activeSet, unblockSet, o.blockerResolver, pass)
 		if decision.Dispatch && spendHold != SkipNone {
 			decision = CandidateDecision{Reason: spendHold, Issue: decision.Issue}
 		}
@@ -1279,8 +1281,8 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 			if decision.Err != nil {
 				readFailures++
 			}
-			held.holdDecision(decision, terminalSet)
-			o.recordCandidateHold(decision, pass, terminalSet)
+			held.holdDecision(decision, unblockSet)
+			o.recordCandidateHold(decision, pass, unblockSet)
 			switch decision.Reason {
 			case SkipBlockedBy:
 				heldByBlockers++

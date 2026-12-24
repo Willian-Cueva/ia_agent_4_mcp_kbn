@@ -78,7 +78,7 @@ An issue is dispatch-eligible only if all are true:
 - No instance spend ceiling window holds dispatch (Section 8.4). A candidate that fails any other rule keeps that rule's reason, and the spend reason marks exactly the candidates the hold alone keeps from starting.
 - Global concurrency slots are available.
 - Per-state concurrency slots are available.
-- Blocker rule passes: for issues in any non-running active state, do not dispatch when any blocker is non-terminal. The blocker-gating states are the configured active states, not a hardcoded state name.
+- Blocker rule passes: for issues in any non-running active state, do not dispatch when any blocker is open: its state is unknown, or neither terminal nor listed in `tracker.unblock_states`. An unblock state releases dependents only; it ends nothing for the blocker itself. The blocker-gating states are the configured active states, not a hardcoded state name.
 - Its blockers could be resolved this tick: an issue whose blocker list could not be resolved, whether because its own read failed, the read budget or rotating window excluded it, or its producer declared the list incomplete, is not dispatched. The next tick retries.
 
 An adapter derives a blocker's state from the state lists in force when its operation starts (Section 6.2), while the orchestrator rebuilds its own terminal set from the tick's reloaded configuration (step 2 above), so the two vocabularies can disagree for the one tick that straddles a `WORKFLOW.md` edit that changes those lists. The divergence exists on the retry lane (§8.4) as well as on the poll lane's blocker resolution.

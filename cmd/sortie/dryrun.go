@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/sortie-ai/sortie/internal/config"
@@ -45,7 +46,7 @@ func runDryRun(ctx context.Context, cfg config.ServiceConfig, logger *slog.Logge
 	state.MaxCostUSD = cfg.Agent.MaxCostUSD
 
 	activeSet := dryRunStateSet(cfg.Tracker.ActiveStates)
-	terminalSet := dryRunStateSet(cfg.Tracker.TerminalStates)
+	unblockSet := dryRunStateSet(slices.Concat(cfg.Tracker.TerminalStates, cfg.Tracker.UnblockStates))
 
 	pass := &orchestrator.TickResolution{}
 
@@ -77,7 +78,7 @@ func runDryRun(ctx context.Context, cfg config.ServiceConfig, logger *slog.Logge
 		wouldDispatch := false
 		skipReason := ""
 		if globalAvail > 0 && stateAvail > 0 {
-			decision := orchestrator.EvaluateCandidate(ctx, issue, state, activeSet, terminalSet, resolver, pass)
+			decision := orchestrator.EvaluateCandidate(ctx, issue, state, activeSet, unblockSet, resolver, pass)
 			issue = decision.Issue
 			wouldDispatch = decision.Dispatch
 			if isBlockerSkipReason(decision.Reason) {

@@ -199,6 +199,7 @@ type TrackerConfig struct {
 	Project         string
 	ActiveStates    []string
 	TerminalStates  []string
+	UnblockStates   []string // states besides the terminal ones in which a blocker no longer holds the issues it blocks
 	QueryFilter     string
 	IssueTypes      []string
 	HandoffState    string
@@ -690,6 +691,10 @@ func NewServiceConfig(raw map[string]any, opts ...ServiceConfigOption) (ServiceC
 		return ServiceConfig{}, err
 	}
 
+	if err := validateUnblockStates(tracker.UnblockStates, tracker.ActiveStates); err != nil {
+		return ServiceConfig{}, err
+	}
+
 	if rawVal, ok := rawTracker["no_change_state"]; ok && rawVal != nil && tracker.NoChangeState == "" {
 		return ServiceConfig{}, &ConfigError{
 			Field:   "tracker.no_change_state",
@@ -979,6 +984,11 @@ func buildTrackerConfig(m map[string]any, envKeys map[string]bool) (TrackerConfi
 		return TrackerConfig{}, &ConfigError{Field: "tracker.kind", Message: fault.Reason()}
 	}
 
+	unblockStates, err := buildUnblockStates(m)
+	if err != nil {
+		return TrackerConfig{}, err
+	}
+
 	return TrackerConfig{
 		Kind:            kind,
 		Endpoint:        endpoint,
@@ -986,6 +996,7 @@ func buildTrackerConfig(m map[string]any, envKeys map[string]bool) (TrackerConfi
 		Project:         project,
 		ActiveStates:    extractStringSlice(mapVal(m, "active_states")),
 		TerminalStates:  extractStringSlice(mapVal(m, "terminal_states")),
+		UnblockStates:   unblockStates,
 		QueryFilter:     queryFilter,
 		IssueTypes:      extractStringSlice(mapVal(m, "issue_types")),
 		HandoffState:    handoffState,

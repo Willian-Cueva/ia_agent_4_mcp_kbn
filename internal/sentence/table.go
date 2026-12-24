@@ -53,7 +53,7 @@ const (
 
 // Fragments shared by the hold templates.
 const (
-	blockersTerminal = "{{if .Several}}every blocker reaches{{else}}the blocker reaches{{end}} a terminal state"
+	blockersTerminal = "{{if .Several}}every blocker reaches{{else}}the blocker reaches{{end}} a terminal state{{range .Unblock}} or {{.}}{{end}}"
 	resetsIn         = "{{if .HasReset}}, resets in {{duration .ResetsIn}}{{end}}"
 )
 

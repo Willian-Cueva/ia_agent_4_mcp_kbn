@@ -664,6 +664,15 @@ var holdTemplates = map[orchestrator.SkipReason]string{
 	orchestrator.SkipParkCommentsUnread:  "hold_park_comments",
 }
 
+// unblockStates returns the states besides the terminal ones in which a
+// blocker releases the issues it blocks.
+func unblockStates(shape *orchestrator.WorkflowShape) []string {
+	if shape == nil {
+		return nil
+	}
+	return shape.Tracker.UnblockStates
+}
+
 func selectHold(h *orchestrator.SnapshotHold, c Context) (string, map[string]any) {
 	blockers := make([]string, len(h.Blockers))
 	for i, blocker := range h.Blockers {
@@ -676,6 +685,7 @@ func selectHold(h *orchestrator.SnapshotHold, c Context) (string, map[string]any
 	data := map[string]any{
 		"Blockers":  blockers,
 		"Several":   len(blockers) > 1,
+		"Unblock":   unblockStates(c.Shape),
 		"State":     strings.TrimSpace(slot.State),
 		"Used":      slot.Used,
 		"Limit":     slot.Limit,

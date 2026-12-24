@@ -255,6 +255,19 @@ func TestFor(t *testing.T) {
 	}
 }
 
+func TestForNamesUnblockStates(t *testing.T) {
+	t.Parallel()
+
+	held := Entry{Held: &orchestrator.SnapshotHeldEntry{Hold: orchestrator.SnapshotHold{
+		Reason: orchestrator.SkipBlockedBy, Blockers: []orchestrator.SnapshotBlocker{{Identifier: "MT-9", State: "In Progress"}},
+	}}}
+	shape := &orchestrator.WorkflowShape{Tracker: orchestrator.ShapeTracker{UnblockStates: []string{"Staging"}}}
+	want := "Blocked by MT-9 (In Progress). Sortie dispatches the issue once the blocker reaches a terminal state or Staging."
+	if got := For(held, Context{Shape: shape}).Long; got != want {
+		t.Errorf("long sentence = %q, want %q", got, want)
+	}
+}
+
 func TestToolLine(t *testing.T) {
 	t.Parallel()
 

@@ -185,6 +185,7 @@ tracker:
 | `api_version`     | string          | No                        | `"3"`           | Requires restart                   | Jira REST API version selector: `"3"` (Cloud) or `"2"` (Server / Data Center). Supports `$VAR` indirection. Quote the value: a bare integer (`api_version: 2`) is coerced to its decimal string but emits a validation advisory. Adapters other than Jira ignore this field. `sortie validate` rejects a value other than `"2"` or `"3"`, and rejects `"2"` against an `.atlassian.net` endpoint. |
 | `active_states`   | list of strings | **Yes** (see rules below) | `[]` (empty)    | Future dispatch, reconciliation, and tracker operations | Issue states eligible for agent dispatch. An issue is eligible for dispatch only if its state appears in this list. An empty list dispatches nothing. No tracker supplies a default list, and an entry cannot be blank.                           |
 | `terminal_states` | list of strings | **Yes** (see rules below) | `[]` (empty)    | Future dispatch, reconciliation, and tracker operations | Issue states that release claims and trigger cleanup. Required and non-empty for `github`, `gitea`, and `gitlab`, where a closed issue reads as the first entry. No tracker supplies a default list, and an entry cannot be blank. |
+| `unblock_states`  | list of strings | No                        | `[]` (empty)    | Future dispatches                  | States, besides the terminal ones, in which an issue no longer holds the issues it blocks. See [Dependent issues](#dependent-issues) below. An entry cannot be blank or an active state. |
 | `query_filter`    | string          | No                        | `""` (empty)    | Requires restart                   | Adapter-defined query fragment that narrows the candidate issue query and, for adapters that apply it there, the terminal-state query. Each adapter interprets it in its own query language. For Jira: JQL fragment (e.g., `"labels = 'agent-ready'"`, or `"assignee = currentUser()"` for only the issues assigned to the account that owns the API key). For Linear: an `IssueFilter` JSON object, merged rather than appended (see the Linear note below). For Gitea: a URL query fragment for the repo issue-list route, merged into candidate polling only (see the Gitea note below). For GitLab: a URL query fragment for the project issue-list route, key-checked against an allowlist and merged into candidate polling only (see the GitLab note below). |
 | `issue_types`     | list of strings | No                        | `[issue]` on GitLab | Requires restart               | GitLab only: the work item types the adapter serves, from `issue`, `incident`, `test_case`, and `task` (see the GitLab note below). Other tracker kinds ignore it. |
 | `handoff_state`   | string          | No                        | _(absent)_      | Future worker exits                | Target tracker state for orchestrator-initiated handoff after successful worker run. When absent, no handoff transition is performed. The transition is suppressed when the issue has already reached a terminal state, and withheld when the run's frozen `handoff_evidence` policy does not permit the write ([architecture §11.5](architecture/11-issue-tracker-integration-contract.md#115-tracker-writes-important-boundary)). When the run's rule carries `next` and the hop is made, the exit adds the next rule's stage label in place of this transition, so the transition happens only when the hop is not made ([Stage chains](#stage-chains)). Required when any dispatch rule carries `next`. |
@@ -192,6 +193,26 @@ tracker:
 | `no_change_state` | string          | No                        | `handoff_state` | Future worker exits                | Target tracker state for a worker run whose agent declared, through `.sortie/status`, that the requested outcome already held and nothing needed changing. When absent, a declared run targets `handoff_state` instead, so a deployment that does not set this field sees no change in where its issues land. Is the one target-state field permitted to name a terminal state. A declared run on a rule that carries `next` hops like any other successful run, so this target applies to such a run only when the hop is not made. |
 | `in_progress_state` | string        | No                        | _(absent)_      | Future dispatches                  | Target tracker state for dispatch-time transition at the start of each worker attempt. When absent, no dispatch-time transition is performed. Must be in `active_states`. Must not collide with `terminal_states` or `handoff_state`. |
 | `comments`        | map of booleans | No                        | all `false`     | Future dispatches (`on_dispatch`); future worker exits (`on_completion`, `on_failure`) | **Deprecated.** Toggles for the comments Sortie posts at session lifecycle points. Keys: `on_dispatch`, `on_completion`, `on_failure`. Each is a boolean defaulting to `false`; non-boolean values are rejected with a configuration error. A key set to `true` subscribes the `tracker_comment` destination to events: `on_dispatch` to `session.started`, `on_completion` to `session.completed` and `session.stopped`, and `on_failure` to `session.failed`. The keys keep working and draw a deprecation warning that names the replacement: list those events in a `tracker_comment` entry of [`notifications`](#211-notifications-operator-notification-backends), then remove the key. See [Section 3.2](#32-curated-variable-list) for the matching `SORTIE_TRACKER_COMMENTS_*` env overrides, which are deprecated with them. |
+
+#### Dependent issues
+
+Sortie does not start an issue while an issue that blocks it is open. By default a blocker stops holding it in a terminal state. List in `unblock_states` the states where the blocker's work can already be built on, for example the state [`publish`](#46-publish-sortie-publish-command) moves an issue to once its work is on the shared branch:
+
+```yaml
+tracker:
+  active_states: [Tareas por hacer, En curso]
+  terminal_states: [Finalizada]
+  unblock_states: ["Revisión | BACKEND"]
+hooks:
+  after_create: |
+    git -C /srv/repo fetch origin staging
+    git -C /srv/repo worktree add --no-track -b "task/$SORTIE_ISSUE_IDENTIFIER" "$PWD" origin/staging
+```
+
+- Every blocker must be in an unblock or a terminal state. A blocker whose state is unknown holds the issue.
+- The state does not end the blocker: its session, workspace, and cleanup follow `terminal_states` alone.
+- Create the workspace from the remote branch, as above. A local branch does not move when `sortie publish` pushes, so the dependent issue would start without the work it waited for.
+- A tracker that keeps states in labels reads only the states the workflow names in `active_states`, `terminal_states`, and `handoff_state`. There, another state reads as unknown and holds the issue.
 
 **`active_states` / `terminal_states` validation rules:**
 
@@ -2083,6 +2104,7 @@ Each variable maps to exactly one config field. The naming convention is `SORTIE
 | `SORTIE_TRACKER_PROJECT`                   | `tracker.project`                | string |                                |
 | `SORTIE_TRACKER_ACTIVE_STATES`             | `tracker.active_states`          | csv    | Comma-separated list           |
 | `SORTIE_TRACKER_TERMINAL_STATES`           | `tracker.terminal_states`        | csv    | Comma-separated list           |
+| `SORTIE_TRACKER_UNBLOCK_STATES`            | `tracker.unblock_states`         | csv    | Comma-separated list           |
 | `SORTIE_TRACKER_QUERY_FILTER`              | `tracker.query_filter`           | string |                                |
 | `SORTIE_TRACKER_HANDOFF_STATE`             | `tracker.handoff_state`          | string |                                |
 | `SORTIE_TRACKER_NO_CHANGE_STATE`           | `tracker.no_change_state`        | string |                                |
@@ -3193,7 +3215,7 @@ The `hold` object of a held row and of a between-stages row has these members.
 | -------------- | ----------------- | ----------- |
 | `reason`       | string            | Why the pass held the issue, one of the values below, and the API's OpenAPI description enumerates them. A client MUST tolerate a `reason` its copy of the description does not list, one a newer version serves, and show `reason_text` and `release_text`. |
 | `held_since`   | string            | When a dispatch pass first held the issue, as an RFC 3339 timestamp in UTC. Never `null`. It does not change while later passes keep the issue held, whatever their reasons, nor across a candidate fetch that fails. It is new when a pass that runs the loop does not hold the issue and a later pass does, and after a restart. |
-| `blockers`     | array or `null`   | Non-null exactly for `blocked_by`: every blocker whose state is empty or not terminal, in the order the tracker returned them. Each has `issue_id`, `issue_identifier`, `display_identifier` (omitted when the tracker needs no qualified form), and `state` (omitted when the tracker returned none, masked). |
+| `blockers`     | array or `null`   | Non-null exactly for `blocked_by`: every blocker whose state is empty, or neither terminal nor in `tracker.unblock_states`, in the order the tracker returned them. Each has `issue_id`, `issue_identifier`, `display_identifier` (omitted when the tracker needs no qualified form), and `state` (omitted when the tracker returned none, masked). |
 | `slot`         | object or `null` | Non-null exactly for `agent_slots_full`. `scope` is `global` or `state`; `state` is the issue's tracker state as the pass read it, present exactly for `state` and masked; `used` is the sessions running against the limit; `limit` is the limit. |
 | `resets_at`    | string or `null`  | Non-null exactly for the spend reasons and `usage_limit`: when the holding window or usage limit resets, as an RFC 3339 timestamp in UTC. |
 | `agent_kind`   | string or absent  | Present exactly for `usage_limit`: the agent kind whose new sessions the hold stops. |
@@ -3204,7 +3226,7 @@ The `hold` object of a held row and of a between-stages row has these members.
 
 | `reason`                                                      | The pass held the issue because |
 | ------------------------------------------------------------- | ------------------------------- |
-| `blocked_by`                                                  | A blocker is in a non-terminal state or has none. |
+| `blocked_by`                                                  | A blocker has no state, or one that is neither terminal nor in `tracker.unblock_states`. |
 | `blockers_unresolved`                                         | Reading the blockers failed, or an earlier failure halted blocker reads for the pass. |
 | `blockers_not_read`                                           | The pass reads the blockers of a limited number of issues in turn and did not reach this one. |
 | `blockers_incomplete`                                         | The tracker declared the blocker list incomplete. |
@@ -6051,6 +6073,7 @@ Sortie watches `WORKFLOW.md` for filesystem changes and automatically re-reads a
 | `tracker.api_version`                  | Requires restart.                                                                              |
 | `tracker.active_states`                | Future dispatch and reconciliation, and every tracker operation that starts after the reload.  |
 | `tracker.terminal_states`              | Future dispatch and reconciliation, and every tracker operation that starts after the reload.  |
+| `tracker.unblock_states`               | Future dispatches.                                                                             |
 | `tracker.query_filter`                 | Requires restart.                                                                              |
 | `tracker.handoff_state`                | Future worker exits, not in-flight sessions.                                                   |
 | `tracker.no_change_state`              | Future worker exits, not in-flight sessions.                                                   |
@@ -6415,6 +6438,7 @@ A flat reference of every configuration field, for quick lookup. The "Env Overri
 | `tracker.project`                       | string           | _(required for `jira`, `github`, `linear`, `gitea`, `gitlab`)_        | `SORTIE_TRACKER_PROJECT`                 | `$VAR` supported                                                                       |
 | `tracker.active_states`                 | `[string]`       | `[]` (empty)                 | `SORTIE_TRACKER_ACTIVE_STATES`           | CSV; at least one of active/terminal required; no blank entry; no tracker default list |
 | `tracker.terminal_states`               | `[string]`       | `[]` (empty)                 | `SORTIE_TRACKER_TERMINAL_STATES`         | CSV; at least one of active/terminal required; required for `github`, `gitea`, `gitlab`; no blank entry |
+| `tracker.unblock_states`                | `[string]`       | `[]` (empty)                 | `SORTIE_TRACKER_UNBLOCK_STATES`          | CSV; no blank entry; no active state |
 | `tracker.query_filter`                  | string           | `""`                         | `SORTIE_TRACKER_QUERY_FILTER`            | Adapter-interpreted                                                                    |
 | `tracker.handoff_state`                 | string           | _(absent)_                   | `SORTIE_TRACKER_HANDOFF_STATE`           | Must not collide with active/terminal                                                  |
 | `tracker.no_change_state`               | string           | `handoff_state`               | `SORTIE_TRACKER_NO_CHANGE_STATE`         | Must equal `handoff_state` or name a member of `terminal_states`; requires `handoff_state` |

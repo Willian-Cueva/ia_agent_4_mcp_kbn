@@ -461,6 +461,27 @@ func TestRunDryRun_SkipReasonBlockedBy(t *testing.T) {
 	}
 }
 
+func TestRunDryRun_UnblockStateReleasesDependentIssue(t *testing.T) {
+	t.Parallel()
+
+	tracker := &dryRunFakeTracker{issues: []domain.Issue{
+		{
+			ID: "1", Identifier: "X-1", Title: "T", State: "To Do",
+			BlockedBy: []domain.BlockerRef{{ID: "b", State: "Staging"}},
+		},
+	}}
+	cfg := dryRunTestConfig(10)
+	cfg.Tracker.UnblockStates = []string{"staging"}
+
+	var stderr bytes.Buffer
+	if code := runDryRun(context.Background(), cfg, discardStdoutLogger(&stderr), tracker, nil); code != 0 {
+		t.Fatalf("runDryRun = %d, want 0", code)
+	}
+	if got := stderr.String(); !strings.Contains(got, "would_dispatch=true") {
+		t.Errorf("stderr missing would_dispatch=true: %s", got)
+	}
+}
+
 func TestRunDryRun_SkipReasonBlockersUnresolved(t *testing.T) {
 	t.Parallel()
 

@@ -5767,6 +5767,12 @@
                 "type": "null"
               }
             ]
+          },
+          "unblock_states": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
