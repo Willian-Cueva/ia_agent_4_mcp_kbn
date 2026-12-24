@@ -167,6 +167,7 @@ The following tracker adapters ship today:
 
 - Jira, over the Atlassian REST API.
 - Linear, over its GraphQL API.
+- ClickUp and Trello, each over its own REST API. The states are the statuses of one ClickUp List or the lists of one Trello board. Trello has no blocking relation between cards.
 - GitHub, Gitea, and GitLab, each over its own REST API. On a forge the tracker role and the source-control role share one integration, so the same credential and host serve both. See ADR-0016.
 
 Every orchestrator comment reaches an adapter through `comment_issue`, as the public rendering of an event delivered to the `tracker_comment` destination (§11.5). The per-adapter `comment_issue` notes below describe how that text is posted.

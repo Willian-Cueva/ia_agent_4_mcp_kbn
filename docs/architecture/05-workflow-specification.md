@@ -65,7 +65,7 @@ Fields:
 
 - `kind` (string)
   - Required for dispatch. No default; must be explicitly specified.
-  - Supported values: `jira`, `github`, `linear`; additional adapters registered separately.
+  - Supported values: `jira`, `github`, `gitea`, `gitlab`, `linear`, `clickup`, `trello`, `file`; additional adapters registered separately.
 - `endpoint` (string)
   - Tracker API endpoint. Interpretation is adapter-defined.
 - `api_key` (string)
@@ -812,6 +812,8 @@ An entry in either list matches the author identity the tracker reports, exactly
 | GitLab | The account username |
 | Jira | The account ID; on Jira Data Center, which reports none, the user name |
 | Linear | The ID of the user, or of the external user or bot actor when no user wrote the comment |
+| ClickUp | The numeric user ID |
+| Trello | The member ID |
 | File | The comment's author string |
 
 **Validation.** The block is validated whether or not the feed is enabled, so `sortie validate` checks it offline. A value that is not a map, an `enabled` that is not a boolean, an `authors` other than `members` or `all`, and an author list that is not a list or holds an item that is not a non-empty string each abort config construction with an error on that key. An unknown key under `comment_feed` draws the unknown-field warning. An absent, null, or empty block takes every default.

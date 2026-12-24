@@ -179,15 +179,15 @@ tracker:
 
 | Field             | Type            | Required                  | Default         | Dynamic Reload                     | Description                                                                                                                                                                                     |
 | ----------------- | --------------- | ------------------------- | --------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`            | string          | **Yes** (for dispatch)    | _(none)_        | Requires restart                   | Adapter identifier. Supported: `jira`, `github`, `linear`, `gitea`, `gitlab`, `file`. Additional adapters are registered separately.                                                            |
+| `kind`            | string          | **Yes** (for dispatch)    | _(none)_        | Requires restart                   | Adapter identifier. Supported: `jira`, `github`, `linear`, `gitea`, `gitlab`, `clickup`, `trello`, `file`. Additional adapters are registered separately.                                                            |
 | `endpoint`        | string          | Adapter-defined           | Adapter-defined | Requires restart                   | Tracker API endpoint URL. Supports `$VAR` indirection: if the value starts with `$`, it is expanded via `os.ExpandEnv`.                                                                         |
-| `api_key`         | string          | When adapter requires it  | _(none)_        | Requires restart                   | API authentication token. May be a literal or `$VAR_NAME`. If `$VAR_NAME` resolves to empty, treated as missing. The `jira`, `github`, `linear`, `gitea`, and `gitlab` adapters require this field; `file` does not. Full env expansion applied (`$VAR` at any position). |
-| `project`         | string          | When adapter requires it  | _(none)_        | Requires restart                   | Project identifier. Interpretation is adapter-defined: Jira project key, GitHub or Gitea `owner/repo`, GitLab namespace path (`group/project`) or numeric project ID, or Linear team key (e.g., `ENG`). Supports `$VAR` indirection: if the value starts with `$`, it is expanded via `os.ExpandEnv`. |
+| `api_key`         | string          | When adapter requires it  | _(none)_        | Requires restart                   | API authentication token. May be a literal or `$VAR_NAME`. If `$VAR_NAME` resolves to empty, treated as missing. The `jira`, `github`, `linear`, `gitea`, `gitlab`, `clickup`, and `trello` adapters require this field; `file` does not. Full env expansion applied (`$VAR` at any position). |
+| `project`         | string          | When adapter requires it  | _(none)_        | Requires restart                   | Project identifier. Interpretation is adapter-defined: Jira project key, GitHub or Gitea `owner/repo`, GitLab namespace path (`group/project`) or numeric project ID, Linear team key (e.g., `ENG`), ClickUp List id, or Trello board id, short link, or address. Supports `$VAR` indirection: if the value starts with `$`, it is expanded via `os.ExpandEnv`. |
 | `api_version`     | string          | No                        | `"3"`           | Requires restart                   | Jira REST API version selector: `"3"` (Cloud) or `"2"` (Server / Data Center). Supports `$VAR` indirection. Quote the value: a bare integer (`api_version: 2`) is coerced to its decimal string but emits a validation advisory. Adapters other than Jira ignore this field. `sortie validate` rejects a value other than `"2"` or `"3"`, and rejects `"2"` against an `.atlassian.net` endpoint. |
 | `active_states`   | list of strings | **Yes** (see rules below) | `[]` (empty)    | Future dispatch, reconciliation, and tracker operations | Issue states eligible for agent dispatch. An issue is eligible for dispatch only if its state appears in this list. An empty list dispatches nothing. No tracker supplies a default list, and an entry cannot be blank.                           |
 | `terminal_states` | list of strings | **Yes** (see rules below) | `[]` (empty)    | Future dispatch, reconciliation, and tracker operations | Issue states that release claims and trigger cleanup. Required and non-empty for `github`, `gitea`, and `gitlab`, where a closed issue reads as the first entry. No tracker supplies a default list, and an entry cannot be blank. |
 | `unblock_states`  | list of strings | No                        | `[]` (empty)    | Future dispatches                  | States, besides the terminal ones, in which an issue no longer holds the issues it blocks. See [Dependent issues](#dependent-issues) below. An entry cannot be blank or an active state. |
-| `query_filter`    | string          | No                        | `""` (empty)    | Requires restart                   | Adapter-defined query fragment that narrows the candidate issue query and, for adapters that apply it there, the terminal-state query. Each adapter interprets it in its own query language. For Jira: JQL fragment (e.g., `"labels = 'agent-ready'"`, or `"assignee = currentUser()"` for only the issues assigned to the account that owns the API key). For Linear: an `IssueFilter` JSON object, merged rather than appended (see the Linear note below). For Gitea: a URL query fragment for the repo issue-list route, merged into candidate polling only (see the Gitea note below). For GitLab: a URL query fragment for the project issue-list route, key-checked against an allowlist and merged into candidate polling only (see the GitLab note below). |
+| `query_filter`    | string          | No                        | `""` (empty)    | Requires restart                   | Adapter-defined query fragment that narrows the candidate issue query and, for adapters that apply it there, the terminal-state query. Each adapter interprets it in its own query language. For Jira: JQL fragment (e.g., `"labels = 'agent-ready'"`, or `"assignee = currentUser()"` for only the issues assigned to the account that owns the API key). For Linear: an `IssueFilter` JSON object, merged rather than appended (see the Linear note below). For Gitea: a URL query fragment for the repo issue-list route, merged into candidate polling only (see the Gitea note below). For GitLab: a URL query fragment for the project issue-list route, key-checked against an allowlist and merged into candidate polling only (see the GitLab note below). For ClickUp and Trello: a URL query fragment of `assignee` and `label` keys, applied to candidate polling only (see their notes below). |
 | `issue_types`     | list of strings | No                        | `[issue]` on GitLab | Requires restart               | GitLab only: the work item types the adapter serves, from `issue`, `incident`, `test_case`, and `task` (see the GitLab note below). Other tracker kinds ignore it. |
 | `handoff_state`   | string          | No                        | _(absent)_      | Future worker exits                | Target tracker state for orchestrator-initiated handoff after successful worker run. When absent, no handoff transition is performed. The transition is suppressed when the issue has already reached a terminal state, and withheld when the run's frozen `handoff_evidence` policy does not permit the write ([architecture §11.5](architecture/11-issue-tracker-integration-contract.md#115-tracker-writes-important-boundary)). When the run's rule carries `next` and the hop is made, the exit adds the next rule's stage label in place of this transition, so the transition happens only when the hop is not made ([Stage chains](#stage-chains)). Required when any dispatch rule carries `next`. |
 | `handoff_evidence` | string         | No                        | `observed`      | Future worker attempts             | Policy governing the evidence condition on an otherwise-eligible handoff. `observed` withholds only when absence of work is positively observed and allows an undeterminable verdict; `strict` also withholds an undeterminable verdict; `off` restores the prior four-condition decision and performs no baseline capture, exit-time workspace inspection, or evidence logging. Values outside `observed`, `strict`, and `off` are rejected as a closed set while configuration is parsed, without contacting the tracker, so startup, reload, and `sortie validate` all reject the same value. See [architecture §6.4](architecture/06-configuration-specification.md#64-config-fields-summary-cheat-sheet) for the verdict's derivation. |
@@ -321,6 +321,46 @@ tracker:
 ---
 
 Fix {{ .issue.identifier }}: {{ .issue.title }}
+```
+
+**ClickUp tracker (`kind: clickup`):**
+
+- `project` is the numeric List id, the number after `/li/` in the List's address. The List's status names are the states.
+- `api_key` is a personal token (it starts with `pk_`), sent verbatim in the `Authorization` header.
+- `endpoint` defaults to `https://api.clickup.com/api`.
+- `query_filter` is a URL query fragment of two keys. `assignee=me` keeps the tasks assigned to the token's account, and `assignee=<numeric user id>` those of another person. `label=<tag>` may repeat, and a task must carry every tag named. Any other key is a configuration error. When the account cannot be read, the poll fails and dispatches nothing.
+- A task that waits on another is blocked by it until that one reaches a terminal state or one of `unblock_states`.
+- `clickup.workspace_id`, in a top-level `clickup` block, is needed only when tasks have custom ids and the token sees several workspaces.
+
+```yaml
+tracker:
+  kind: clickup
+  api_key: $SORTIE_CLICKUP_API_KEY
+  project: "901234567"
+  query_filter: "assignee=me&label=agent"
+  active_states: [to do, in progress]
+  terminal_states: [complete]
+clickup:
+  workspace_id: "9001234"
+```
+
+**Trello tracker (`kind: trello`):**
+
+- `project` is the board's id, its short link (the code after `/b/` in the address), or the address itself. The names of the board's lists are the states. An archived card, or a card in an archived list, is never dispatched, and one archived while an agent works on it stops the agent.
+- `api_key` is `<key>:<token>`: the API key, a colon, and a token for that key. Both travel only in the `Authorization` header.
+- `endpoint` defaults to `https://api.trello.com/1`.
+- `query_filter` follows the ClickUp rules, except that `assignee` takes `me` or a member's username.
+- Moving a card to a name that two open lists share fails, because either could be meant. Rename one of them.
+- Trello has no blocking relation between cards, so no card waits for another.
+
+```yaml
+tracker:
+  kind: trello
+  api_key: $SORTIE_TRELLO_API_KEY # <key>:<token>
+  project: https://trello.com/b/AbCd1234/my-board
+  query_filter: "assignee=me"
+  active_states: [To Do, In Progress]
+  terminal_states: [Done]
 ```
 
 **Gitea tracker (`kind: gitea`):**
@@ -1921,6 +1961,8 @@ An entry in `include_authors` or `exclude_authors` matches the identity the trac
 | GitLab | The account username |
 | Jira | The account ID; on Jira Data Center, which reports none, the user name |
 | Linear | The ID of the user, or of the external user or bot actor when no user wrote the comment |
+| ClickUp | The numeric user ID |
+| Trello | The member ID |
 | File | The comment's author string |
 
 #### Who counts as a member
@@ -2023,6 +2065,7 @@ Each turn makes at most one comment read, one request per page of comments. A fi
 - Gitea sends a server-side `since` filter.
 - Linear filters by update time on the server.
 - Jira reads newest-first pages and compares comments by content. An edit to a comment older than every comment a read reaches is not seen.
+- ClickUp and Trello read every comment of the issue each time. ClickUp adds one request for each comment that has replies.
 
 On top of the reads, `authors: members` on a forge costs one access lookup per author until the author is granted, and one more for each new comment from an author who was refused. GitLab also looks up the kind of an author whose comment arrived in a full read, at most two requests per distinct author for the life of the process. A run that uses self-review makes one more read for each review and fix turn.
 
@@ -3408,7 +3451,7 @@ A session whose `usage_arrival` is `none` contributes nothing to the token total
 | ----- | ---- | ----------- |
 | `tracker.kind` | string | The tracker adapter kind the process started with. A reload that edits `tracker.kind` does not change it. |
 | `tracker.project` | string or absent | The `tracker.project` the tracker adapter was built with, after environment resolution and unmasked: a Jira project key, a GitHub or Gitea `owner/repo`, a GitLab namespace path or numeric project ID, or a Linear team key. Omitted when unset. A reload that edits `tracker.project` does not change it. |
-| `tracker.project_url` | string or absent | The address of the project's page in the tracker, served for the `github`, `gitea`, `gitlab`, `linear` and `jira` trackers. Omitted when the tracker has no web page, as the `file` tracker has none, or when the address is not an absolute http(s) URL. Credentials, query and fragment are never part of it. |
+| `tracker.project_url` | string or absent | The address of the project's page in the tracker, served for the `github`, `gitea`, `gitlab`, `linear`, `jira`, `clickup` (with `clickup.workspace_id` set) and `trello` trackers. Omitted when the tracker has no web page, as the `file` tracker has none, or when the address is not an absolute http(s) URL. Credentials, query and fragment are never part of it. |
 | `tracker.active_states` | array of strings | `tracker.active_states` as written. |
 | `tracker.in_progress_state` | string or absent | The state Sortie writes at dispatch. Omitted when unset. |
 | `tracker.handoff_state` | string or absent | The state Sortie writes after a successful run. Omitted when unset. |
@@ -6457,8 +6500,8 @@ A flat reference of every configuration field, for quick lookup. The "Env Overri
 | --------------------------------------- | ---------------- | ---------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------- |
 | `tracker.kind`                          | string           | _(required)_                 | `SORTIE_TRACKER_KIND`                    | e.g., `jira`                                                                           |
 | `tracker.endpoint`                      | string           | adapter-defined              | `SORTIE_TRACKER_ENDPOINT`                | `$VAR` supported                                                                       |
-| `tracker.api_key`                       | string or `$VAR` | _(required for `jira`, `github`, `linear`, `gitea`, `gitlab`)_        | `SORTIE_TRACKER_API_KEY`                 | Full env expansion                                                                     |
-| `tracker.project`                       | string           | _(required for `jira`, `github`, `linear`, `gitea`, `gitlab`)_        | `SORTIE_TRACKER_PROJECT`                 | `$VAR` supported                                                                       |
+| `tracker.api_key`                       | string or `$VAR` | _(required for `jira`, `github`, `linear`, `gitea`, `gitlab`, `clickup`, `trello`)_        | `SORTIE_TRACKER_API_KEY`                 | Full env expansion                                                                     |
+| `tracker.project`                       | string           | _(required for `jira`, `github`, `linear`, `gitea`, `gitlab`, `clickup`, `trello`)_        | `SORTIE_TRACKER_PROJECT`                 | `$VAR` supported                                                                       |
 | `tracker.active_states`                 | `[string]`       | `[]` (empty)                 | `SORTIE_TRACKER_ACTIVE_STATES`           | CSV; at least one of active/terminal required; no blank entry; no tracker default list |
 | `tracker.terminal_states`               | `[string]`       | `[]` (empty)                 | `SORTIE_TRACKER_TERMINAL_STATES`         | CSV; at least one of active/terminal required; required for `github`, `gitea`, `gitlab`; no blank entry |
 | `tracker.unblock_states`                | `[string]`       | `[]` (empty)                 | `SORTIE_TRACKER_UNBLOCK_STATES`          | CSV; no blank entry; no active state |
