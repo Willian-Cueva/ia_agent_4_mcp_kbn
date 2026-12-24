@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/sortie-ai/sortie/internal/domain"
@@ -109,5 +110,29 @@ func TestValidateConfigRejectsBadProject(t *testing.T) {
 	diags := validateConfig(registry.TrackerConfigFields{Project: "not a board", APIKey: testAPIKey})
 	if len(diags) == 0 || diags[0].Check != "tracker.project.trello_format" {
 		t.Errorf("diags = %+v, want the project reported", diags)
+	}
+}
+
+func TestEndpointErrorsNeverCarryItsText(t *testing.T) {
+	t.Parallel()
+	for _, endpoint := range []string{"https://user:SECRET@api.trello.com/1?tok=SECRET", "://bad SECRET"} {
+		if _, err := NewTrelloAdapter(validTrelloConfig(endpoint)); err == nil || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("err = %v, want an error without the endpoint text", err)
+		}
+		diags := validateConfig(registry.TrackerConfigFields{Endpoint: endpoint})
+		if len(diags) == 0 || strings.Contains(diags[0].Message, "SECRET") {
+			t.Errorf("diags = %+v, want the endpoint reported without its text", diags)
+		}
+	}
+}
+
+func TestTransitionLeavesCardsOfOtherBoards(t *testing.T) {
+	t.Parallel()
+	f, endpoint := newFakeServer(t)
+	f.cardLocked(hexID(0x18)).IDList = hexID(0x98) // a list of the other board
+	err := mustTrelloAdapter(t, validTrelloConfig(endpoint)).TransitionIssue(t.Context(), hexID(0x18), "To Do")
+	assertKind(t, err, domain.ErrTrackerPayload)
+	if n := f.countRequests("PUT", ""); n != 0 {
+		t.Errorf("sent %d PUT requests, want none", n)
 	}
 }

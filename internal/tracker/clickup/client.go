@@ -1,9 +1,11 @@
 package clickup
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -29,13 +31,22 @@ func newClickUpClient(baseURL, apiKey, userAgent string) *httpkit.Client {
 
 const maxErrorBody = 512
 
+var errorCode = regexp.MustCompile(`^[A-Z]+_[0-9]+$`)
+
 // classifyHTTPError maps a non-success HTTP response to a
 // [domain.TrackerError]. A 429 carries the rate-limit reset the API
-// reports.
+// reports. Of the body only the ClickUp error code is kept, because the
+// rest is free text that could repeat the token.
 func classifyHTTPError(resp *http.Response, method, path string) error {
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	_, _ = io.Copy(io.Discard, resp.Body)
-	detail := string(snippet)
+	var reply struct {
+		Code string `json:"ECODE"`
+	}
+	detail := "no error code"
+	if json.Unmarshal(snippet, &reply) == nil && errorCode.MatchString(reply.Code) {
+		detail = reply.Code
+	}
 
 	switch {
 	case resp.StatusCode == http.StatusBadRequest:

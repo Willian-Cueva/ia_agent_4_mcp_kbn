@@ -65,7 +65,8 @@ construction, never silently ignored.
 All requests go through the shared HTTP client with the token in
 `Authorization`. Error mapping: 401/403 → auth, 404 → not found,
 400 → payload, 429 → API (the `X-RateLimit-Reset` value is included
-in the message), 5xx → transport, any other status → API.
+in the message), 5xx → transport, any other status → API. Of an error
+body only `ECODE` reaches the message; the rest could repeat the token.
 
 ## Mapping
 
@@ -187,8 +188,8 @@ remembered.
   `last_page` ends the walk); comment reads page 25 at a time.
 - The list schema documents `assignees`/`tags` loosely (string items
   in one place, objects elsewhere); the adapter decodes the object
-  shapes. Payloads that use the string shapes would decode empty
-  names rather than fail.
+  shapes. A payload with the string shapes fails the read, so nothing
+  is dispatched. Only a real List settles which one is sent.
 - The `custom` status `type` semantics are inferred (a
   user-defined in-progress-style status) and grouped with `active`.
 - The create-comment reference documents only `comment_text`; the

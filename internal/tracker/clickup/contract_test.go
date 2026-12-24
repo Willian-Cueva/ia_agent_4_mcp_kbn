@@ -146,3 +146,36 @@ func TestProjectURLNeedsTheWorkspace(t *testing.T) {
 		t.Errorf("ProjectURL = %q, want none without a workspace", got)
 	}
 }
+
+func TestErrorsNeverCarryTheToken(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{400, 401, 409, 500} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			io.WriteString(w, `{"err":"failed for pk_SECRET","ECODE":"ITEM_013"}`) //nolint:errcheck // test helper
+		}))
+		cfg := validConfig(srv.URL)
+		cfg["api_key"] = "pk_SECRET"
+		_, err := mustAdapter(t, cfg).FetchCandidateIssues(t.Context())
+		srv.Close()
+		if err == nil || strings.Contains(err.Error(), "pk_SECRET") {
+			t.Errorf("status %d: err = %v, want an error without the token", status, err)
+		}
+		if status != 401 && (err == nil || !strings.Contains(err.Error(), "ITEM_013")) {
+			t.Errorf("status %d: err = %v, want the ClickUp error code", status, err)
+		}
+	}
+	cfg := validConfig("://bad pk_SECRET")
+	if _, err := NewClickUpAdapter(cfg); err == nil || strings.Contains(err.Error(), "pk_SECRET") {
+		t.Errorf("err = %v, want an error without the endpoint text", err)
+	}
+	diags := validateConfig(fieldsFromConfig(cfg))
+	if len(diags) == 0 {
+		t.Error("want the endpoint reported")
+	}
+	for _, d := range diags {
+		if strings.Contains(d.Message, "pk_SECRET") {
+			t.Errorf("diagnostic carries the token: %+v", d)
+		}
+	}
+}

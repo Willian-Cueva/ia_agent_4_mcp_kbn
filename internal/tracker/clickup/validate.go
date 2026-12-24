@@ -38,11 +38,10 @@ func validateConfig(fields registry.TrackerConfigFields) []registry.ValidationDi
 
 	if strings.TrimSpace(fields.Endpoint) != "" {
 		if _, ok := httpkit.ParseEndpoint(fields.Endpoint); !ok {
-			ep, _ := httpkit.ParseEndpoint(fields.Endpoint)
 			diags = append(diags, registry.ValidationDiag{
 				Severity: string(registry.SeverityError),
 				Check:    "tracker.endpoint.invalid",
-				Message:  fmt.Sprintf("tracker.endpoint %q must be a URL with a scheme and host", ep.Redacted),
+				Message:  "tracker.endpoint must be a URL with a scheme and host",
 			})
 		}
 	}

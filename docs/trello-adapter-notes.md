@@ -14,7 +14,7 @@ The REST surface is the whole contract. Every read is composed from the board, l
 
 - `project` is the board id or the short link in the board URL. A full board URL (`https://trello.com/b/<shortLink>/...`) is accepted and reduced to its short link. Anything else — whitespace, slashes, query or fragment characters — is a construction error naming `tracker.project`.
 - `api_key` is `<key>:<token>`. Both halves must be non-empty. The credential is sent only in the `Authorization` header, in the form `OAuth oauth_consumer_key="<key>", oauth_token="<token>"`; it never appears in a URL, query parameter, or request body. Config errors name the field and never print the credential — including the endpoint check below.
-- `endpoint` defaults to `https://api.trello.com/1`. An endpoint carrying userinfo is rejected at construction (with the redacted form in the message), and an endpoint with a query or fragment is rejected by the shared endpoint parser. This matters because the adapter suffixes API paths onto the endpoint: a token smuggled into the endpoint would ride in request URLs and in diagnostics.
+- `endpoint` defaults to `https://api.trello.com/1`. An endpoint carrying userinfo is rejected at construction, and an endpoint with a query or fragment is rejected by the shared endpoint parser. Neither message repeats the endpoint. This matters because the adapter suffixes API paths onto the endpoint: a token smuggled into the endpoint would ride in request URLs and in diagnostics.
 - The offline validate hook mirrors the constructor — api_key format, endpoint shape, and query_filter grammar — so the offline verdict cannot drift from the construction verdict.
 
 ## query_filter
@@ -49,7 +49,7 @@ The filter applies to candidate reads only. State reads, by-states reads, fetch-
 
 ## Writes
 
-Writes happen only through `TransitionIssue`, `CommentIssue`, `CommentMentioning`, `AddLabel`, and `RemoveLabel`. A transition moves the card with one `PUT /1/cards/{id}` carrying the target `idList`; a card already in the target list sends no write. An archived card, or a card in an archived list, cannot transition.
+Writes happen only through `TransitionIssue`, `CommentIssue`, `CommentMentioning`, `AddLabel`, and `RemoveLabel`. A transition moves the card with one `PUT /1/cards/{id}` carrying the target `idList`; a card already in the target list sends no write. An archived card, a card in an archived list, or a card moved to another board cannot transition.
 
 `CommentIssue` sends exactly one create request and returns the created action's id from that response — no read-back, no search. A create response without an id is a payload error. A failed write returns its classified error directly and is never retried inside the call, so a comment can never be posted twice by this adapter.
 

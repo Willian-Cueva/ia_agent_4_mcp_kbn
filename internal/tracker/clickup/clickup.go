@@ -106,9 +106,10 @@ func NewClickUpAdapter(config map[string]any) (domain.TrackerAdapter, error) {
 	if fault != nil {
 		return nil, &domain.TrackerError{Kind: domain.ErrTrackerPayload, Message: fault.Error()}
 	}
+	// The rejected text is not repeated: it may hold a misplaced token.
 	endpoint, ok := httpkit.ResolveEndpoint(endpointRaw, defaultEndpoint)
 	if !ok {
-		return nil, &domain.TrackerError{Kind: domain.ErrTrackerPayload, Message: fmt.Sprintf("endpoint %q is not a valid absolute http(s) url", endpoint.Redacted)}
+		return nil, &domain.TrackerError{Kind: domain.ErrTrackerPayload, Message: "tracker.endpoint must be a URL with a scheme and host"}
 	}
 
 	workspaceID, fault := typeutil.StringField(config, "workspace_id")

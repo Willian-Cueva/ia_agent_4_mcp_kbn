@@ -116,13 +116,13 @@ func NewTrelloAdapter(config map[string]any) (domain.TrackerAdapter, error) {
 	}
 	// An endpoint carrying userinfo or a query/fragment can smuggle a
 	// credential into a URL the adapter would log; reject it outright
-	// and name only the redacted form.
+	// without repeating its text.
 	if endpointRaw != "" && strings.Contains(endpointRaw, "@") && strings.Contains(endpointRaw, "://") {
 		parsed, perr := url.Parse(strings.TrimSpace(endpointRaw))
 		if perr == nil && parsed.User != nil {
 			return nil, &domain.TrackerError{
 				Kind:    domain.ErrTrackerPayload,
-				Message: fmt.Sprintf("tracker.endpoint must not carry credentials in the URL, got %q", httpkit.RedactURLUserinfo(strings.TrimSpace(endpointRaw))),
+				Message: "tracker.endpoint must not carry credentials in the URL",
 			}
 		}
 	}
@@ -130,7 +130,7 @@ func NewTrelloAdapter(config map[string]any) (domain.TrackerAdapter, error) {
 	if !ok {
 		return nil, &domain.TrackerError{
 			Kind:    domain.ErrTrackerPayload,
-			Message: fmt.Sprintf("tracker.endpoint must be a URL with a scheme and host, got %q", ep.Redacted),
+			Message: "tracker.endpoint must be a URL with a scheme and host",
 		}
 	}
 
@@ -446,8 +446,8 @@ func (a *TrelloAdapter) cardState(lists []list, c card) string {
 // TransitionIssue moves the card to the open list named targetState,
 // matched ignoring letter case. Two open lists with the same name make
 // the transition fail with a payload error naming the state. An
-// archived card, a card in an archived list, or a target with no open
-// list also fails with a payload error.
+// archived card, a card in an archived list or on another board, or a
+// target with no open list also fails with a payload error.
 func (a *TrelloAdapter) TransitionIssue(ctx context.Context, issueID string, targetState string) error {
 	return trackermetrics.Track(a.metrics, "transition", func() error {
 		c, err := a.fetchCard(ctx, issueID)
@@ -470,7 +470,14 @@ func (a *TrelloAdapter) TransitionIssue(ctx context.Context, issueID string, tar
 				Message: fmt.Sprintf("issue %s is archived and cannot be transitioned", issueID),
 			}
 		}
-		if cur, ok := listByID(lists, c.IDList); ok && cur.Closed {
+		cur, ok := listByID(lists, c.IDList)
+		if !ok {
+			return &domain.TrackerError{
+				Kind:    domain.ErrTrackerPayload,
+				Message: fmt.Sprintf("issue %s is not on the configured board and cannot be transitioned", issueID),
+			}
+		}
+		if cur.Closed {
 			return &domain.TrackerError{
 				Kind:    domain.ErrTrackerPayload,
 				Message: fmt.Sprintf("issue %s is in an archived list and cannot be transitioned", issueID),
@@ -737,7 +744,7 @@ func (a *TrelloAdapter) fetchLists(ctx context.Context) ([]list, error) {
 
 // fetchBoardCards reads every open card on the board, newest first, because
 // the before cursor works on creation time. Cards on other boards never appear here
-// because the route is board-scoped; the caller still checks idBoard.
+// because the route is board-scoped.
 func (a *TrelloAdapter) fetchBoardCards(ctx context.Context) ([]card, error) {
 	var cards []card
 	before := ""
