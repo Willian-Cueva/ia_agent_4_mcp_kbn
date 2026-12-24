@@ -5,6 +5,7 @@ Usage:
   sortie <command> [flags]
 
 Commands:
+  setup                     Write a workflow for your board, step by step
   validate                  Validate a workflow file without running it
   stats                     Summarize past runs: outcomes, duration, and cost
   publish                   Merge, check, and push an issue's finished work

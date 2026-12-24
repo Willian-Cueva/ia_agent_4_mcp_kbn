@@ -14,6 +14,7 @@ Usage:
   sortie <command> [flags]
 
 Commands:
+  setup                     Write a workflow for your board, step by step
   validate                  Validate a workflow file without running it
   stats                     Summarize past runs: outcomes, duration, and cost
   publish                   Merge, check, and push an issue's finished work
@@ -123,6 +124,36 @@ Examples:
 `)
 }
 
+func printSetupHelp(w io.Writer) {
+	fmt.Fprint(w, //nolint:errcheck // help output write failure is unrecoverable
+		`Write a workflow for your board, step by step.
+
+Connects to the tracker, reads the states of your board, suggests what to
+use each one for, and writes the workflow you accept. It only reads the
+tracker. It never replaces a file, and it saves a token you type in a
+separate file that only you can read. SORTIE_TRACKER_ENDPOINT,
+SORTIE_TRACKER_PROJECT, and SORTIE_TRACKER_API_KEY, when set, answer the
+connection questions. Only Jira can list its states today.
+
+With --check, compares the state names and the expert of an existing
+workflow with the board, and exits with status 1 when one is not there.
+
+Usage:
+  sortie setup [flags] [workflow-path]
+
+Flags:
+  --check           Check an existing workflow instead of writing one
+
+Global flags:
+  -h, --help        Print this help message and quit
+
+Examples:
+  sortie setup
+  sortie setup teams/billing/WORKFLOW.md
+  sortie setup --check WORKFLOW.md
+`)
+}
+
 func printPublishHelp(w io.Writer) {
 	fmt.Fprint(w, //nolint:errcheck // help output write failure is unrecoverable
 		`Publish an issue's finished work. Running this command is the approval.
@@ -172,7 +203,7 @@ Global flags:
 // tokens and the POSIX "--" terminator stop the scan immediately.
 func interceptShortFlags(args []string) string {
 	for _, arg := range args {
-		if arg == "validate" || arg == "stats" || arg == "publish" || arg == "mcp-server" {
+		if arg == "setup" || arg == "validate" || arg == "stats" || arg == "publish" || arg == "mcp-server" {
 			return ""
 		}
 		if arg == "--" {

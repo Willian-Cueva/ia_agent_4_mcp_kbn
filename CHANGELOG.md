@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `sortie publish <issue>` merges an issue's finished work into a shared branch, runs the configured checks on the result, pushes it, and only then comments on the issue and moves it. Settings live in the new `publish` block.
 - Jira: with the new `questions` block, an agent that stops on a business question mentions the configured expert in a comment and leaves the issue in a waiting state. The expert's answer returns the issue and continues the same session.
 - `tracker.unblock_states` lists states in which a blocking issue releases the issues that depend on it before it is closed, for example once `sortie publish` has put its work on the shared branch.
+- `sortie setup` writes a workflow for your board in a visual terminal assistant: it reads the board's states, suggests a use for each one, and saves the file you accept. `sortie setup --check` reports the state names and the expert of an existing workflow that the board does not have. Jira only for now.
 
 ### Fixed
 

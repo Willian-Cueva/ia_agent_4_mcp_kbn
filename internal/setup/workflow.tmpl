@@ -1,0 +1,79 @@
+---
+tracker:
+  kind: [[yaml .Plan.Kind]]
+  endpoint: [[yaml .Plan.Endpoint]]
+  api_key: $SORTIE_TRACKER_API_KEY
+  project: [[yaml .Plan.Project]]
+[[- if .Plan.QueryFilter]]
+  query_filter: [[yaml .Plan.QueryFilter]]
+[[- end]]
+  active_states: [[yaml .Active]]
+[[- if .Working]]
+  in_progress_state: [[yaml .Working]]
+[[- end]]
+  handoff_state: [[yaml .Review]]
+  terminal_states: [[yaml .Terminal]]
+[[- if .Published]]
+  unblock_states: [ [[- yaml .Published -]] ]
+[[- end]]
+
+workspace:
+  root: ~/.sortie/workspaces/[[.Plan.Name]]
+
+hooks:
+  # Every issue works in its own worktree, on top of what is already published.
+  after_create: |
+    git -C [[sh .Plan.Repository]] fetch -q origin [[sh .Plan.Branch]] &&
+    git -C [[sh .Plan.Repository]] worktree add -q --no-track -b "task/$SORTIE_ISSUE_IDENTIFIER" "$PWD" origin/[[sh .Plan.Branch]]
+  timeout_ms: 120000
+
+notifications:
+  - kind: tracker_comment
+    events: [budget.held]
+
+agent:
+  kind: agent-client-protocol
+  command: opencode acp
+  max_turns: 10
+  max_concurrent_agents: 3
+  max_sessions: 10
+  resume_sessions: true
+  turn_timeout_ms: 1800000
+  stall_timeout_ms: 300000
+
+agent-client-protocol:
+[[- if .Plan.Model]]
+  model: [[yaml .Plan.Model]]
+[[- end]]
+  # The agent runs commands without asking. git push is denied; publishing is a person's step.
+  permissions: approve-all
+  env:
+    OPENCODE_CONFIG_CONTENT: |-
+      {"share":"disabled","permission":{"bash":{"*":"allow","git push*":"deny"},"external_directory":"deny","question":"deny"}}
+[[- if .Question]]
+
+questions:
+  expert: [[yaml .Plan.Expert]]
+  state: [[yaml .Question]]
+[[- end]]
+[[- if .Published]]
+
+publish:
+  branch: [[yaml .Plan.Branch]]
+  target_state: [[yaml .Published]]
+  commands:
+    - [[yaml .Plan.Checks]]
+  comment: [[yaml .Plan.Comment]]
+[[- end]]
+---
+You are working alone on issue {{ .issue.identifier }}: {{ .issue.title }}
+
+{{ .issue.description }}
+
+Work only in the current directory. Read the repository's own instructions first, make the smallest change that completes the issue, and run its tests. Do not commit or push.
+
+When everything is done, run: mkdir -p .sortie && echo needs-human-review > .sortie/status
+[[- if .Question]]
+
+If you need a business decision to continue, do not guess. Instead run mkdir -p .sortie, write `blocked` on the first line of .sortie/status and your question on the next lines, in the language of the issue, then stop.
+[[- end]]

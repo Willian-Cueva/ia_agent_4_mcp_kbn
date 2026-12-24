@@ -41,6 +41,7 @@
   - [4.4 `token_rates` — Cost Estimation](#44-token_rates--cost-estimation)
   - [4.5 Adapter-Specific Pass-Through Config](#45-adapter-specific-pass-through-config)
   - [4.6 `publish` — Publish Finished Work](#46-publish--publish-finished-work)
+  - [4.7 `sortie setup` — Write a Workflow for Your Board](#47-sortie-setup--write-a-workflow-for-your-board)
 - [5. Prompt Template Reference](#5-prompt-template-reference)
   - [5.1 Template Engine](#51-template-engine)
   - [5.2 Template Input Variables](#52-template-input-variables)
@@ -5409,6 +5410,28 @@ publish:
 **Failures.** A conflict, a failed check, an excluded file in the task's commits, or a `branch` that moved during the checks ends the command with exit status `1`; the remote and the issue are unchanged and the work stays in its worktree. When the tracker fails after the push, the message says so, and running the command again finishes the remaining steps without a second merge or comment. A worktree that changed after its commit, or that is a clone rather than a linked worktree, is kept.
 
 The workspace must be a local Git worktree with a branch of its own, for example one a `hooks.after_create` script made with `git worktree add -b`. Workspaces on SSH hosts are not supported.
+
+---
+
+### 4.7 `sortie setup` — Write a Workflow for Your Board
+
+`sortie setup [workflow-path]` is a terminal assistant that writes a first workflow. It reads the states of your board, suggests a use for each one from its name and category, and lets you change it with the arrow keys. It only reads the tracker. Today only the Jira adapter can list its states.
+
+| Use | What the workflow does with the state |
+| --- | --- |
+| Start work | `tracker.active_states`. At least one state. |
+| In progress | `tracker.in_progress_state`, and also active. |
+| Waiting for an answer | `questions.state`. The assistant asks who the expert is. |
+| Hand off for review | `tracker.handoff_state`. Exactly one state. |
+| Published | `publish.target_state` and `tracker.unblock_states`. The assistant asks for the checks and the comment. |
+| Closed | `tracker.terminal_states`. At least one state. |
+| Leave alone | Nothing. The workflow does not mention the state. |
+
+Without a state for *Waiting for an answer* or *Published*, the workflow has no `questions` or `publish` block. The rest of the file sets up OpenCode through `agent-client-protocol`, with a Git worktree per issue created from the shared branch on `origin`. Edit it afterwards like any other workflow.
+
+`SORTIE_TRACKER_KIND`, `SORTIE_TRACKER_ENDPOINT`, `SORTIE_TRACKER_PROJECT`, and `SORTIE_TRACKER_API_KEY`, from the environment or from the file `SORTIE_ENV_FILE` names, answer the connection questions. A token you type is saved in `sortie/<site>-<project>.env` under your user configuration directory (`~/.config` on Linux), readable only by you, and never in the workflow. The assistant does not replace an existing workflow or saved token.
+
+`sortie setup --check [workflow-path]` compares an existing workflow with the board. It prints each state name the board does not have, and an expert it cannot find, then exits with status `1`. A misspelled state is otherwise silent, because a tracker answers a search for an unknown state with no issues. `sortie validate` stays offline and does not check this.
 
 ## 5. Prompt Template Reference
 
