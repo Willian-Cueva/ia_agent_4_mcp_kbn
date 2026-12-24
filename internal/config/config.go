@@ -641,7 +641,9 @@ func NewServiceConfig(raw map[string]any, opts ...ServiceConfigOption) (ServiceC
 
 	extensions := make(map[string]any)
 	for k, v := range raw {
-		if !knownTopLevelKeys[k] {
+		// The publish block holds shell commands, whose variables are the
+		// shell's to expand. Its own command reads it from raw.
+		if !knownTopLevelKeys[k] && k != "publish" {
 			extensions[k] = v
 		}
 	}

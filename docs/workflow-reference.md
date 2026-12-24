@@ -5397,7 +5397,7 @@ publish:
 | --- | --- | --- | --- |
 | `branch` | string | _(required)_ | Shared branch the work is merged into. It must exist on the remote. |
 | `target_state` | string | _(required)_ | State the issue moves to after the push. It cannot be an active or a terminal state: closing an issue stays a person's decision. |
-| `commands` | list of strings | _(required)_ | Checks, each run with the hook shell and environment ([Section 6](#6-hook-lifecycle-reference)) in the merged tree. The tree is a fresh checkout, so install dependencies first. Any failure stops the publish. |
+| `commands` | list of strings | _(required)_ | Checks, each run with the hook shell and environment ([Section 6](#6-hook-lifecycle-reference)) in the merged tree. The tree is a fresh checkout, so install dependencies first. Any failure stops the publish. The shell expands `$VAR`; Sortie changes nothing in this block. |
 | `from_state` | string | `tracker.handoff_state` | State the issue must be in, before the publish and again before the push. It cannot be an active state. |
 | `remote` | string | `origin` | Git remote to fetch from and push to. |
 | `timeout_ms` | integer | `600000` (10m) | Limit of each command. |

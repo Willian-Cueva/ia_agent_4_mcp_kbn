@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/setup"
 )
 
@@ -55,6 +57,8 @@ func TestSetupWritesAValidWorkflow(t *testing.T) {
 	clearTrackerEnv(t)
 	path := filepath.Join(t.TempDir(), "WORKFLOW.md")
 	plan := setupPlan(setupBoard(t).URL)
+	plan.Token = `"me@example.com:top-secret"`
+	plan.Checks = `for f in *.sh; do sh "$f"; done`
 
 	envFile, err := writeSetup(plan, path, true)
 	if err != nil {
@@ -75,6 +79,13 @@ func TestSetupWritesAValidWorkflow(t *testing.T) {
 		if code := run(t.Context(), args, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
 			t.Errorf("sortie %v = %d, %s", args, code, stderr.String())
 		}
+	}
+
+	if entries := config.DotEnvEntries(); !slices.Contains(entries, tokenVariable+"="+plan.Token) {
+		t.Error("the saved token does not read back as typed")
+	}
+	if _, _, settings, err := loadForSetup(path); err != nil || !slices.Equal(settings.Commands, []string{plan.Checks}) {
+		t.Errorf("publish.commands = %q, %v, want %q", settings.Commands, err, plan.Checks)
 	}
 
 	misspelled := filepath.Join(t.TempDir(), "WORKFLOW.md")

@@ -125,6 +125,12 @@ func rolesProblem(states []StateRole) string {
 			problems = append(problems, fmt.Sprintf("%q takes one state", role))
 		}
 	}
+	// These two settings accept a $VAR reference, and have no way to escape it.
+	for _, state := range states {
+		if strings.HasPrefix(state.Name, "$") && (state.Role == RoleWorking || state.Role == RoleReview) {
+			problems = append(problems, fmt.Sprintf("%q cannot be used for %q, because Sortie would read it as an environment variable", state.Name, state.Role))
+		}
+	}
 	return strings.Join(problems, "; ")
 }
 

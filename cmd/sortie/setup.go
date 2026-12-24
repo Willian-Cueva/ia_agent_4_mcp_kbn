@@ -155,7 +155,8 @@ func writeSetup(plan setup.Plan, path string, saveToken bool) (envFile string, e
 		if err := os.MkdirAll(filepath.Dir(envFile), 0o700); err != nil {
 			return "", err
 		}
-		entry := tokenVariable + "=" + plan.Token + "\n"
+		// The reader strips one pair of quotes and nothing else.
+		entry := tokenVariable + `="` + plan.Token + "\"\n"
 		err = writeNew(envFile, entry)
 		if errors.Is(err, os.ErrExist) {
 			saved, readErr := os.ReadFile(envFile) //nolint:gosec // the path is derived from the operator's own configuration directory
