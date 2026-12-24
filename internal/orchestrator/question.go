@@ -85,7 +85,7 @@ func (o *Orchestrator) advanceQuestions(ctx context.Context) {
 }
 
 // askExpert posts the question unless this park already did, and moves the
-// issue to the waiting state.
+// issue to the waiting state. An issue a person moved meanwhile is left alone.
 func (o *Orchestrator) askExpert(ctx context.Context, questions config.QuestionsConfig, question openQuestion) error {
 	record, found, err := o.store.IssueQuestion(ctx, question.issueID)
 	if err != nil {
@@ -96,6 +96,13 @@ func (o *Orchestrator) askExpert(ctx context.Context, questions config.Questions
 		if err := o.postQuestion(ctx, questions, question, interrupted); err != nil {
 			return err
 		}
+	}
+	states, err := o.trackerAdapter.FetchIssueStatesByIDs(ctx, []string{question.issueID})
+	if err != nil {
+		return fmt.Errorf("read the state: %w", err)
+	}
+	if !strings.EqualFold(states[question.issueID], question.fromState) {
+		return nil
 	}
 	if err := o.trackerAdapter.TransitionIssue(ctx, question.issueID, questions.State); err != nil {
 		return fmt.Errorf("move to %q: %w", questions.State, err)

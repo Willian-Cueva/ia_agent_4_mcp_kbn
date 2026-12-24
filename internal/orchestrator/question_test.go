@@ -25,6 +25,7 @@ type boardTracker struct {
 	comments []domain.Comment
 	labels   []string
 	moveErr  error
+	asked    func() // runs after a question is posted
 }
 
 const boardIssueID = "ASK-1"
@@ -78,7 +79,11 @@ func (b *boardTracker) FindUser(_ context.Context, name string) (domain.TrackerU
 }
 
 func (b *boardTracker) CommentMentioning(_ context.Context, _ string, user domain.TrackerUser, text string) (string, error) {
-	return b.say("sortie-id", "@"+user.Name+"\n"+text), nil
+	id := b.say("sortie-id", "@"+user.Name+"\n"+text)
+	if b.asked != nil {
+		b.asked()
+	}
+	return id, nil
 }
 
 func (b *boardTracker) say(authorID, body string) string {
@@ -231,6 +236,21 @@ func TestBlockedIssueMovedByHandIsLeftAlone(t *testing.T) {
 	s.board.state = "Canceled"
 	s.tick()
 	s.board.want(t, "after a person moved it", "Canceled", 2)
+}
+
+func TestIssueMovedByHandWhileAskingIsLeftAlone(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, askWillian)
+	s.board.asked = func() {
+		s.board.mu.Lock()
+		defer s.board.mu.Unlock()
+		s.board.state = "Canceled"
+	}
+	s.exitBlocked("Is VAT included?")
+	s.board.want(t, "after a person moved it", "Canceled", 1)
+	s.tick()
+	s.board.want(t, "on the next poll", "Canceled", 1)
 }
 
 func TestBlockedRunWithoutQuestionKeepsParkingLabel(t *testing.T) {
