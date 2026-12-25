@@ -41,6 +41,7 @@ type Publisher struct {
 type job struct {
 	Publisher
 	issue  domain.Issue
+	from   string // the state the issue must still be in when its work is pushed
 	dir    string // the issue's worktree
 	branch string
 	base   string // tracking ref of the shared branch
@@ -52,8 +53,14 @@ type job struct {
 // asks nothing. An error returned after the push says that the work is already
 // published.
 func (p Publisher) Publish(ctx context.Context, identifier string) error {
-	j := &job{Publisher: p, base: "refs/remotes/" + p.Config.Remote + "/" + p.Config.Branch}
-	if err := j.locate(ctx, identifier); err != nil {
+	if p.Config.Automatic != nil {
+		return errors.New("publish.automatic is set: Sortie publishes finished issues itself")
+	}
+	j := p.newJob(domain.Issue{}, p.Config.FromState)
+	if err := j.find(ctx, identifier); err != nil {
+		return err
+	}
+	if err := j.locate(ctx); err != nil {
 		return err
 	}
 	if err := j.commit(ctx); err != nil {
@@ -84,28 +91,36 @@ func (p Publisher) Publish(ctx context.Context, identifier string) error {
 	return nil
 }
 
+func (p Publisher) newJob(issue domain.Issue, from string) *job {
+	return &job{Publisher: p, issue: issue, from: from, base: "refs/remotes/" + p.Config.Remote + "/" + p.Config.Branch}
+}
+
 func (j *job) say(format string, args ...any) {
 	if j.Progress != nil {
 		j.Progress(fmt.Sprintf(format, args...))
 	}
 }
 
-// locate finds the issue in the state it is published from, and its worktree.
-func (j *job) locate(ctx context.Context, identifier string) error {
-	issues, err := j.Tracker.FetchIssuesByStates(ctx, []string{j.Config.FromState})
+// find reads the issue in the state it is published from.
+func (j *job) find(ctx context.Context, identifier string) error {
+	issues, err := j.Tracker.FetchIssuesByStates(ctx, []string{j.from})
 	if err != nil {
-		return fmt.Errorf("read issues in %q: %w", j.Config.FromState, err)
+		return fmt.Errorf("read issues in %q: %w", j.from, err)
 	}
 	for _, issue := range issues {
-		if strings.EqualFold(issue.Identifier, identifier) && strings.EqualFold(issue.State, j.Config.FromState) {
+		if strings.EqualFold(issue.Identifier, identifier) && strings.EqualFold(issue.State, j.from) {
 			j.issue = issue
 			break
 		}
 	}
 	if j.issue.ID == "" {
-		return fmt.Errorf("%s is not in %q, the state issues are published from", identifier, j.Config.FromState)
+		return fmt.Errorf("%s is not in %q, the state issues are published from", identifier, j.from)
 	}
+	return nil
+}
 
+// locate finds the issue's worktree and its branch.
+func (j *job) locate(ctx context.Context) error {
 	located, err := workspace.ComputePath(j.WorkspaceRoot, j.issue.Identifier)
 	if err != nil {
 		return err
@@ -135,7 +150,7 @@ func (j *job) commit(ctx context.Context) error {
 		return err
 	}
 	if unmerged != "" {
-		return errors.New("the worktree holds an unfinished merge")
+		return &Rejection{Summary: "the worktree holds an unfinished merge"}
 	}
 	// The exclusions are unstaged afterwards, not kept from the add: Git
 	// refuses an add that names an ignored path, even to exclude it.
@@ -149,13 +164,15 @@ func (j *job) commit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if staged != "" {
+	// A resolved merge can equal one of its sides, and is still to be recorded.
+	_, noMerge := git(ctx, j.dir, "rev-parse", "--quiet", "--verify", "MERGE_HEAD")
+	if staged != "" || noMerge == nil {
 		message, err := render(j.Config.commitMessage, j.facts())
 		if err != nil {
 			return fmt.Errorf("publish.commit_message: %w", err)
 		}
 		if _, err := git(ctx, j.dir, "commit", "--quiet", "-m", message); err != nil {
-			return err
+			return &Rejection{Summary: "the work could not be committed", Output: err.Error()}
 		}
 	}
 	if j.head, err = git(ctx, j.dir, "rev-parse", "HEAD"); err != nil {
@@ -195,14 +212,14 @@ func (j *job) mergeCheckPush(ctx context.Context) error {
 		return err
 	}
 	if ahead == "0" {
-		return fmt.Errorf("nothing to publish: %s has no work %s lacks", j.branch, j.Config.Branch)
+		return fmt.Errorf("%w: %s has no work %s lacks", errNothing, j.branch, j.Config.Branch)
 	}
 	leaked, err := git(ctx, j.dir, append([]string{"diff", "--name-only", j.base + "..." + j.head, "--"}, j.excluded("top")...)...)
 	if err != nil {
 		return err
 	}
 	if leaked != "" {
-		return fmt.Errorf("commits on %s hold files that must not be published: %s", j.branch, strings.Join(strings.Split(leaked, "\n"), ", "))
+		return &Rejection{Summary: fmt.Sprintf("commits on %s hold files that must not be published: %s", j.branch, strings.Join(strings.Split(leaked, "\n"), ", "))}
 	}
 
 	parent, err := os.MkdirTemp("", "sortie-publish-")
@@ -223,7 +240,7 @@ func (j *job) mergeCheckPush(ctx context.Context) error {
 	if _, err := git(ctx, tree, "merge", "--quiet", "--no-ff", "-m", message, j.head); err != nil {
 		conflicts, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U") //nolint:errcheck // only adds detail to the merge error
 		if conflicts != "" {
-			return fmt.Errorf("%s conflicts with %s in %s", j.branch, j.Config.Branch, strings.Join(strings.Split(conflicts, "\n"), ", "))
+			return &Rejection{Summary: fmt.Sprintf("%s conflicts with %s in %s", j.branch, j.Config.Branch, strings.Join(strings.Split(conflicts, "\n"), ", "))}
 		}
 		return err
 	}
@@ -244,8 +261,8 @@ func (j *job) mergeCheckPush(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the issue's state before the push: %w", err)
 	}
-	if !strings.EqualFold(states[j.issue.ID], j.Config.FromState) {
-		return fmt.Errorf("%s left %q during the checks; nothing was pushed", j.issue.Identifier, j.Config.FromState)
+	if !strings.EqualFold(states[j.issue.ID], j.from) {
+		return fmt.Errorf("%s left %q during the checks; nothing was pushed", j.issue.Identifier, j.from)
 	}
 	if _, err := git(ctx, tree, "push", "--quiet", j.Config.Remote, j.merge+":refs/heads/"+j.Config.Branch); err != nil {
 		return err
@@ -264,10 +281,13 @@ func (j *job) check(ctx context.Context, dir, command string) error {
 	if err == nil {
 		return nil
 	}
-	if hookErr, ok := errors.AsType[*workspace.HookError](err); ok && hookErr.Output != "" {
-		return fmt.Errorf("check %q failed: %w\n%s", command, hookErr.Err, strings.TrimSpace(hookErr.Output))
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	return fmt.Errorf("check %q failed: %w", command, err)
+	if hookErr, ok := errors.AsType[*workspace.HookError](err); ok && hookErr.Output != "" {
+		return &Rejection{Summary: fmt.Sprintf("check %q failed: %s", command, hookErr.Err), Output: strings.TrimSpace(hookErr.Output)}
+	}
+	return &Rejection{Summary: fmt.Sprintf("check %q failed: %s", command, err)}
 }
 
 // tell comments on the issue, unless an earlier run already did, and moves it.
