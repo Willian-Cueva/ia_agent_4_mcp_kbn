@@ -192,6 +192,15 @@ var table = map[string]parts{
 		long:  "Parked: the issue's runs ended without evidence of work as many times in a row as the limit allows. " + parkingLabel,
 	},
 
+	"parked_publishing": {
+		short: "Publishing",
+		long:  "The work is finished. Sortie publishes it and hands the issue off once CI passes.",
+	},
+	"parked_publish_failed": {
+		short: "Parked: not published",
+		long:  "Parked: Sortie could not publish the finished work and needs a person. " + parkingLabel,
+	},
+
 	"held_escalated_ci": {
 		short: "CI escalated on #{{.PR}}",
 		long:  "Sortie escalated failing CI on PR #{{.PR}}; it keeps watching the pull request." + usedCount,
@@ -266,6 +275,12 @@ var table = map[string]parts{
 		reason: "Parked: no evidence of work",
 		why: "The issue's runs ended without evidence of work as many times in a row as `agent.max_consecutive_absences` allows, " +
 			"so Sortie parked it under the label `{{.Label}}`" + parkedSeen + ".",
+		clears: parkedClears,
+	},
+	"attn_parked_publish_failed": {
+		reason: "Parked: not published",
+		why: "The work is finished, but Sortie could not publish it, so it parked the issue under the label `{{.Label}}`" + parkedSeen + ". " +
+			"A comment on the issue says why.",
 		clears: parkedClears,
 	},
 	"attn_budget_tokens": {

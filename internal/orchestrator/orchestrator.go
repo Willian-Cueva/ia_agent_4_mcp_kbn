@@ -61,6 +61,7 @@ type OrchestratorStore interface {
 	storage.GivenCommentStore
 	storage.IssueSessionStore
 	storage.IssueQuestionStore
+	storage.IssuePublishStore
 }
 
 // Observer receives notifications when orchestrator state changes.
@@ -249,6 +250,10 @@ type OrchestratorParams struct {
 	// as empty. The production binary always populates this.
 	BlockerResolver BlockerResolver
 
+	// Publish holds a finished issue back until its work is published. The
+	// zero value moves it to the handoff state right away.
+	Publish AutomaticPublish
+
 	// AbandonCh, once closed, ends every in-flight shutdown wait at once. A
 	// nil channel means no abort is wired; a receive on nil blocks forever,
 	// which is what an unwired abort needs. Read only during shutdown.
@@ -282,6 +287,7 @@ type Orchestrator struct {
 	workflowManager    WorkflowManager
 	store              OrchestratorStore
 	questionPass       sync.Mutex // held by the detached pass of advanceQuestions
+	publishing         publishing
 	runEventRetry      *RunEventRetry
 	metrics            domain.Metrics
 	blockerResolver    BlockerResolver
@@ -536,6 +542,8 @@ func NewOrchestrator(params OrchestratorParams) *Orchestrator {
 	if params.Once {
 		o.once = newOnceState()
 	}
+	o.publishing.AutomaticPublish = params.Publish
+	o.publishing.trouble = make(map[publishKey]time.Time)
 	if params.SCMAdapter != nil || params.CIProvider != nil {
 		o.scmHealth = &healthRecord{}
 		o.scmProvider = params.SCMProvider
@@ -726,6 +734,7 @@ func (o *Orchestrator) handleWorkerExit(ctx context.Context, workerExit WorkerRe
 			MaxConsecutiveAbsences:            cfg.Agent.MaxConsecutiveAbsences,
 			HandoffParkingLabel:               o.handoffParkingLabel,
 			Questions:                         cfg.Questions,
+			PublishFirst:                      o.publishing.enabled(),
 			OnRetryFire:                       o.onRetryFire,
 			Ctx:                               ctx,
 			Logger:                            o.logger,
@@ -763,6 +772,7 @@ func (o *Orchestrator) handleWorkerExit(ctx context.Context, workerExit WorkerRe
 	}
 	o.wakeCapacityWaitingRetries(ctx, reservedByState)
 	o.advanceQuestions(ctx)
+	o.advancePublishes(ctx)
 	o.updateGauges(time.Now())
 	o.notifyObservers()
 }
@@ -1198,6 +1208,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 		return
 	}
 
+	o.settlePublishes(ctx)
 	issues, err := o.trackerAdapter.FetchCandidateIssues(ctx)
 	if err != nil {
 		pollResult = outcomeError
@@ -1222,6 +1233,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 	o.fillRetryIdentity(sorted)
 	o.refreshParkedIssues(ctx, sorted, cfg.Tracker.TerminalStates)
 	o.advanceQuestions(ctx)
+	o.advancePublishes(ctx)
 	o.parkExhaustedAbsences(ctx, cfg, sorted)
 
 	activeSet := stateSet(cfg.Tracker.ActiveStates)
@@ -1893,6 +1905,10 @@ func (o *Orchestrator) refreshParkedIssues(ctx context.Context, candidates []dom
 			continue
 		}
 		seen[issue.ID] = struct{}{}
+		if entry.Reason == parkReasonPublishing {
+			o.observePublishing(ctx, issue.ID, entry, issue.State, terminalStates)
+			continue
+		}
 		if !observeParkedState(ctx, o.state, o.store, o.logger, entry, issue.ID, issue.State) {
 			o.recordParkReleaseOutcome(ctx, issue.ID, entry.Identifier, issue.State, terminalStates)
 			continue
@@ -1928,6 +1944,10 @@ func (o *Orchestrator) refreshParkedIssues(ctx context.Context, candidates []dom
 		}
 		read, found := reads[id]
 		if !found {
+			continue
+		}
+		if entry.Reason == parkReasonPublishing {
+			o.observePublishing(ctx, id, entry, read.State, terminalStates)
 			continue
 		}
 		if !observeParkedState(ctx, o.state, o.store, o.logger, entry, id, read.State) {
@@ -2564,6 +2584,7 @@ func (o *Orchestrator) drainRunningWorkers() {
 				MaxRetryBackoffMS:                 cfg.Agent.MaxRetryBackoffMS,
 				ReleaseHeld:                       o.once != nil,
 				MaxConsecutiveAbsences:            cfg.Agent.MaxConsecutiveAbsences,
+				PublishFirst:                      o.publishing.enabled(),
 				OnRetryFire:                       func(string) {}, // no-op: prevent retry fire events from reaching the event loop during drain
 				Ctx:                               drainCtx,
 				Logger:                            o.logger,

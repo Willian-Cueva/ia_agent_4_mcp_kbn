@@ -40,7 +40,9 @@ type AttentionCause struct {
 func AttentionCauses(snap RuntimeSnapshotResult, health *SnapshotHealth) []AttentionCause {
 	causes := make([]AttentionCause, 0, len(snap.Parked)+len(snap.BudgetExhausted)+len(snap.PendingReactions)+2)
 	for _, row := range snap.Parked {
-		causes = append(causes, parkedCause(row))
+		if row.Reason != parkReasonPublishing {
+			causes = append(causes, parkedCause(row))
+		}
 	}
 	for _, row := range snap.BudgetExhausted {
 		causes = append(causes, budgetCause(row))

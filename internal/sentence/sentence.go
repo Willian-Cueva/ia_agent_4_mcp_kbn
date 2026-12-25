@@ -474,8 +474,13 @@ func selectParked(e *orchestrator.SnapshotParkedEntry) (string, map[string]any) 
 		"Label":  strings.TrimSpace(e.Label),
 		"Unseen": !e.LabelApplied,
 	}
-	if e.Reason == "handoff_absence" {
+	switch e.Reason {
+	case parkReasonHandoffAbsence:
 		return "parked_handoff_absence", data
+	case parkReasonPublishing:
+		return "parked_publishing", data
+	case parkReasonPublishFailed:
+		return "parked_publish_failed", data
 	}
 	return "parked_agent_blocked", data
 }

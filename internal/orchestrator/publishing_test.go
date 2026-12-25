@@ -1,0 +1,422 @@
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/internal/notify/route"
+	"github.com/sortie-ai/sortie/internal/publish"
+	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/sortie-ai/sortie/internal/storage/sqlite"
+	"github.com/sortie-ai/sortie/internal/waittest"
+)
+
+const (
+	pubFirst  = "PUB-1"
+	pubSecond = "PUB-2"
+)
+
+// pubBoard is a tracker with the states and labels of several issues.
+type pubBoard struct {
+	*mockTrackerAdapter
+	mu     sync.Mutex
+	states map[string]string
+	labels map[string][]string
+}
+
+func (b *pubBoard) FetchCandidateIssues(context.Context) ([]domain.Issue, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var issues []domain.Issue
+	for id, state := range b.states {
+		if state == "To Do" || state == "In Progress" {
+			issues = append(issues, domain.Issue{ID: id, Identifier: id, Title: "t", State: state, Labels: slices.Clone(b.labels[id])})
+		}
+	}
+	return issues, nil
+}
+
+func (b *pubBoard) FetchIssueStatesByIDs(_ context.Context, ids []string) (map[string]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	states := make(map[string]string)
+	for _, id := range ids {
+		states[id] = b.states[id]
+	}
+	return states, nil
+}
+
+func (b *pubBoard) FetchIssueStatesAndLabelsByIDs(_ context.Context, ids []string) (map[string]domain.IssueStateAndLabels, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reads := make(map[string]domain.IssueStateAndLabels)
+	for _, id := range ids {
+		reads[id] = domain.IssueStateAndLabels{State: b.states[id], Labels: slices.Clone(b.labels[id])}
+	}
+	return reads, nil
+}
+
+func (b *pubBoard) AddLabel(_ context.Context, id, label string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.labels[id] = append(b.labels[id], label)
+	return nil
+}
+
+func (b *pubBoard) TransitionIssue(_ context.Context, id, target string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.states[id] = target
+	return nil
+}
+
+func (b *pubBoard) state(id string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.states[id]
+}
+
+// fakePublisher answers from its fields; only the pass calls it, and tests
+// change it between ticks.
+type fakePublisher struct {
+	board   *pubBoard
+	pushErr error
+	ciErr   error
+	passed  bool
+	noWork  bool
+
+	pushes []string // issue and the merge it was given as the last one
+	kept   []string
+	stops  []string
+}
+
+func (p *fakePublisher) Push(_ context.Context, issue domain.Issue, last string) (string, error) {
+	p.pushes = append(p.pushes, issue.ID+" "+last)
+	switch {
+	case p.pushErr != nil:
+		return "", p.pushErr
+	case p.noWork:
+		return last, nil
+	}
+	return "merge-of-" + issue.ID, nil
+}
+
+func (p *fakePublisher) CheckCI(context.Context, string) (bool, error) { return p.passed, p.ciErr }
+
+func (p *fakePublisher) Finish(ctx context.Context, issue domain.Issue, merge string) error {
+	target := "In Review"
+	if merge == "" {
+		target = "Nothing To Do"
+	}
+	return p.board.TransitionIssue(ctx, issue.ID, target)
+}
+
+func (p *fakePublisher) Stop(_ context.Context, issue domain.Issue, reason string) (string, error) {
+	p.stops = append(p.stops, issue.ID+": "+reason)
+	return "stop-comment", nil
+}
+
+func (p *fakePublisher) KeepOutput(_ context.Context, _ domain.Issue, output string) error {
+	p.kept = append(p.kept, output)
+	return nil
+}
+
+type publishScene struct {
+	*testing.T
+	board     *pubBoard
+	publisher *fakePublisher
+	settings  AutomaticPublish
+	store     *sqlite.Store
+	wm        *stubWorkflowManager
+	resumes   chan string
+	prompts   chan string
+	orch      *Orchestrator
+}
+
+// newPublishScene returns a scene in which an agent works on every issue.
+func newPublishScene(t *testing.T, issueIDs ...string) *publishScene {
+	t.Helper()
+	board := &pubBoard{mockTrackerAdapter: &mockTrackerAdapter{}, states: map[string]string{}, labels: map[string][]string{}}
+	publisher := &fakePublisher{board: board}
+	s := &publishScene{
+		T: t, board: board, publisher: publisher,
+		settings: AutomaticPublish{Publisher: publisher, TargetState: "In Review", NoChangeState: "Nothing To Do", CITimeout: time.Hour, MaxAttempts: 2},
+		store:    openParkStore(t),
+		wm: &stubWorkflowManager{config: defaultWorkerConfig(t.TempDir()),
+			template: mustParseTemplate(t, "{{ if .park }}{{ .park.reason }}: {{ .park.statement }}{{ else }}work{{ end }}")},
+		resumes: make(chan string, 8),
+		prompts: make(chan string, 8),
+	}
+	s.wm.config.Tracker.Kind, s.wm.config.Tracker.APIKey = "mock", "key"
+	s.wm.config.Tracker.HandoffState = "In Review"
+	s.wm.config.Agent.MaxTurns, s.wm.config.Agent.MaxConcurrentAgents = 1, 2
+	state := NewState(1000, 2, 0, nil, AgentTotals{})
+	for _, id := range issueIDs {
+		board.states[id] = "To Do"
+		for issueID, entry := range exitStateWithIssue(t, id, "To Do").Running {
+			state.Running[issueID], state.Claimed[issueID] = entry, struct{}{}
+		}
+	}
+	s.start(state)
+	return s
+}
+
+func (s *publishScene) start(state *State) {
+	regs := passingPreflightRegistries()
+	regs.ReloadWorkflow = func() error { return nil }
+	regs.ConfigFunc = s.wm.Config
+	agent := &mockAgentAdapter{
+		startSessionFn: func(_ context.Context, params domain.StartSessionParams) (domain.Session, error) {
+			s.resumes <- params.ResumeSessionID
+			return domain.Session{ID: "sess-next"}, nil
+		},
+		runTurnFn: func(_ context.Context, _ domain.Session, params domain.RunTurnParams) (domain.TurnResult, error) {
+			s.prompts <- params.Prompt
+			return domain.TurnResult{ExitReason: domain.EventTurnCompleted}, nil
+		},
+	}
+	s.orch = NewOrchestrator(OrchestratorParams{
+		State: state, Logger: discardLogger(), TrackerAdapter: s.board, Router: route.NewRouter(s.board, nil, nil, nil),
+		AgentAdapter: agent, WorkflowManager: s.wm, Store: s.store, PreflightParams: regs, Publish: s.settings,
+	})
+	s.Cleanup(state.WorkerWg.Wait)
+}
+
+// restart replaces the orchestrator with one that knows only what is stored.
+func (s *publishScene) restart() {
+	s.Helper()
+	parked, err := s.store.ListParkedIssues(s.Context())
+	if err != nil {
+		s.Fatal(err)
+	}
+	state := NewState(1000, 2, 0, nil, AgentTotals{})
+	PopulateParked(state, parked, discardLogger())
+	s.start(state)
+}
+
+func (s *publishScene) finishWork(issueID string) {
+	entry := s.orch.state.Running[issueID]
+	entry.SessionID = "sess-1"
+	entry.AgentKind = s.wm.config.Agent.Kind
+	s.orch.handleWorkerExit(s.Context(), WorkerResult{
+		IssueID: issueID, Identifier: issueID, ExitKind: WorkerExitNormal, AgentAdapter: "mock", SessionID: "sess-1",
+	})
+	s.orch.state.TrackerOpsWg.Wait()
+}
+
+func (s *publishScene) tick() {
+	s.orch.handleTick(s.Context())
+	s.orch.state.TrackerOpsWg.Wait()
+}
+
+// want checks the issue's state and the reason it is parked for, "" for none.
+func (s *publishScene) want(when, issueID, state, parked string) {
+	s.Helper()
+	reason := ""
+	if entry := s.orch.state.Parked[issueID]; entry != nil {
+		reason = entry.Reason
+	}
+	if got := s.board.state(issueID); got != state || reason != parked {
+		s.Fatalf("%s: %s is in %q parked for %q, want %q parked for %q", when, issueID, got, reason, state, parked)
+	}
+}
+
+func (s *publishScene) records() []storage.IssuePublish {
+	s.Helper()
+	records, err := s.store.ListIssuePublishes(s.Context())
+	if err != nil {
+		s.Fatal(err)
+	}
+	return records
+}
+
+func TestFinishedIssueMovesOnlyAfterCIPassed(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.finishWork(pubFirst)
+	s.want("while CI runs", pubFirst, "To Do", parkReasonPublishing)
+	if len(s.orch.state.Running) != 0 || len(s.orch.state.Claimed) != 0 {
+		t.Error("the wait for CI holds an agent slot")
+	}
+	if causes := AttentionCauses(s.orch.SnapshotFunc()(), nil); len(causes) != 0 {
+		t.Errorf("attention causes = %+v, want none while publishing", causes)
+	}
+
+	s.tick()
+	s.restart()
+	s.tick()
+	s.want("after a restart", pubFirst, "To Do", parkReasonPublishing)
+	if want := []string{pubFirst + " "}; !slices.Equal(s.publisher.pushes, want) {
+		t.Errorf("pushes = %q, want %q", s.publisher.pushes, want)
+	}
+
+	s.publisher.passed = true
+	s.tick()
+	s.want("once CI passed", pubFirst, "In Review", parkReasonPublishing)
+	s.tick()
+	s.want("on the next poll", pubFirst, "In Review", "")
+	if records := s.records(); len(records) != 0 {
+		t.Errorf("records left = %+v", records)
+	}
+	if len(s.resumes) != 0 || len(s.board.labels[pubFirst]) != 0 {
+		t.Errorf("%d sessions started and labels %v, want neither", len(s.resumes), s.board.labels[pubFirst])
+	}
+}
+
+func TestIssueWithoutWorkMovesWithoutCI(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.publisher.noWork = true
+	s.finishWork(pubFirst)
+	s.want("after the exit", pubFirst, "Nothing To Do", parkReasonPublishing)
+	s.tick()
+	s.want("on the next poll", pubFirst, "Nothing To Do", "")
+}
+
+func TestFailedCIReturnsToTheSameSessionThenStops(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.publisher.ciErr = &publish.Rejection{Summary: "CI failed: build", Output: "the log"}
+	s.finishWork(pubFirst)
+	s.restart()
+	s.tick() // hears of the stored failure
+	s.tick()
+	if got := waittest.Receive(t, s.resumes, "session start"); got != "sess-1" {
+		t.Errorf("resumed session = %q, want sess-1", got)
+	}
+	if got := waittest.Receive(t, s.prompts, "prompt"); !strings.HasPrefix(got, "publishing: CI failed: build. ") || !strings.Contains(got, ".sortie/publish-failure.txt") {
+		t.Errorf("prompt = %q", got)
+	}
+	if want := []string{"CI failed: build\nthe log"}; !slices.Equal(s.publisher.kept, want) {
+		t.Errorf("kept output = %q, want %q", s.publisher.kept, want)
+	}
+	s.want("while the agent corrects", pubFirst, "To Do", "")
+
+	s.finishWork(pubFirst)
+	s.tick()
+	s.want("after the last attempt", pubFirst, "To Do", parkReasonPublishFailed)
+	if want := []string{pubFirst + ": CI failed: build"}; !slices.Equal(s.publisher.stops, want) {
+		t.Errorf("stop comments = %q, want %q", s.publisher.stops, want)
+	}
+	if want := []string{pubFirst + " ", pubFirst + " merge-of-" + pubFirst}; !slices.Equal(s.publisher.pushes, want) {
+		t.Errorf("pushes = %q, want %q", s.publisher.pushes, want)
+	}
+	if posted, err := s.store.ListPostedComments(t.Context(), pubFirst); err != nil || !slices.Contains(posted, "stop-comment") {
+		t.Errorf("posted comments = %v, %v", posted, err)
+	}
+	if causes := AttentionCauses(s.orch.SnapshotFunc()(), nil); len(causes) != 1 {
+		t.Errorf("attention causes = %+v, want the parked issue", causes)
+	}
+
+	// A person repairs CI and removes the label.
+	s.orch.state.TrackerOpsWg.Wait()
+	s.tick()
+	s.publisher.ciErr, s.publisher.passed = nil, true
+	s.board.mu.Lock()
+	s.board.labels[pubFirst] = nil
+	s.board.mu.Unlock()
+	s.tick()
+	s.tick()
+	s.want("after the label was removed", pubFirst, "In Review", "")
+	if len(s.resumes) != 0 {
+		t.Error("the agent ran again without a new failure")
+	}
+}
+
+func TestPublishStopsWhenCIGivesNoResult(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.finishWork(pubFirst)
+	record := s.records()[0]
+	record.PushedAt = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	if err := s.store.RecordIssuePublish(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	s.tick()
+	s.tick()
+	s.want("after the time limit", pubFirst, "To Do", parkReasonPublishFailed)
+	if len(s.publisher.stops) != 1 || !strings.Contains(s.publisher.stops[0], "no result") {
+		t.Errorf("stop comments = %q", s.publisher.stops)
+	}
+}
+
+func TestPublishRetriesPassingTroubleAndStopsWhenItLasts(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.publisher.pushErr = errors.New("network is down")
+	s.finishWork(pubFirst)
+	s.tick()
+	s.want("while the network is down", pubFirst, "To Do", parkReasonPublishing)
+	if len(s.publisher.pushes) != 2 {
+		t.Errorf("pushes = %d, want one per pass", len(s.publisher.pushes))
+	}
+
+	for key := range s.orch.publishing.trouble {
+		s.orch.publishing.trouble[key] = time.Now().Add(-2 * time.Hour)
+	}
+	s.tick()
+	s.tick()
+	s.want("after the time limit", pubFirst, "To Do", parkReasonPublishFailed)
+}
+
+func TestSecondIssueWaitsForTheFirstIssuesCI(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst, pubSecond)
+	s.finishWork(pubFirst)
+	s.finishWork(pubSecond)
+	if want := []string{pubFirst + " "}; !slices.Equal(s.publisher.pushes, want) {
+		t.Fatalf("pushes = %q, want %q", s.publisher.pushes, want)
+	}
+
+	// The first issue is out of the way once a person takes it.
+	if err := s.board.TransitionIssue(t.Context(), pubFirst, "Done"); err != nil {
+		t.Fatal(err)
+	}
+	s.tick()
+	s.want("after a person closed it", pubFirst, "Done", "")
+	if want := []string{pubFirst + " ", pubSecond + " "}; !slices.Equal(s.publisher.pushes, want) {
+		t.Errorf("pushes = %q, want %q", s.publisher.pushes, want)
+	}
+}
+
+func TestPublishGoesOnWhenAPersonMovesTheIssueBetweenActiveStates(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.finishWork(pubFirst)
+	if err := s.board.TransitionIssue(t.Context(), pubFirst, "In Progress"); err != nil {
+		t.Fatal(err)
+	}
+	s.tick()
+	s.want("after the move", pubFirst, "In Progress", parkReasonPublishing)
+	s.publisher.passed = true
+	s.tick()
+	s.tick()
+	s.want("once CI passed", pubFirst, "In Review", "")
+	if len(s.publisher.pushes) != 1 || len(s.resumes) != 0 {
+		t.Errorf("pushes = %q and %d sessions, want one push and none", s.publisher.pushes, len(s.resumes))
+	}
+}
+
+func TestPublishingParkNeedsAPersonOnceAutomaticPublishIsOff(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.finishWork(pubFirst)
+	s.settings = AutomaticPublish{}
+	s.restart()
+	s.tick()
+	s.want("with the setting off", pubFirst, "To Do", parkReasonPublishFailed)
+}

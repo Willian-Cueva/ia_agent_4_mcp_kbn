@@ -7,15 +7,21 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sortie-ai/sortie/internal/agent/procutil"
 	"github.com/sortie-ai/sortie/internal/redact"
 	"github.com/sortie-ai/sortie/internal/workspace"
 )
 
+// gitTimeout ends a command that hangs on the network.
+const gitTimeout = 10 * time.Minute
+
 // git runs one Git command in dir and returns its trimmed standard output. It
 // never prompts, and ignores the repository a surrounding Git hook points at.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
 	cmd, err := workspace.GitCommand(ctx, dir, args...)
 	if err != nil {
 		return "", err

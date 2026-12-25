@@ -17,10 +17,15 @@ import (
 const (
 	parkReasonAgentBlocked   = "agent_blocked"
 	parkReasonHandoffAbsence = "handoff_absence"
+	parkReasonPublishing     = "publishing"     // finished work waits for its publish, not for a person
+	parkReasonPublishFailed  = "publish_failed" // the publish needs a person
 
 	unparkTriggerStateChanged     = "state_changed"
 	unparkTriggerLabelRemoved     = "label_removed"
 	unparkTriggerEvidenceObserved = "evidence_observed"
+	unparkTriggerPublished        = "published"
+	unparkTriggerPublishFailed    = "publish_failed"
+	unparkTriggerLeftPublishing   = "left_publishing"
 )
 
 // ParkStore is the persistence contract [parkIssue] and [unparkIssue] need.
@@ -185,7 +190,11 @@ func parkIssue(state *State, params parkIssueParams) {
 			slog.String("ceiling_setting", "agent.max_consecutive_absences"),
 		)
 	}
-	log.LogAttrs(ctx, slog.LevelWarn, "issue parked", attrs...)
+	level := slog.LevelWarn
+	if params.Reason == parkReasonPublishing {
+		level = slog.LevelInfo
+	}
+	log.LogAttrs(ctx, level, "issue parked", attrs...)
 
 	if params.TrackerAdapter == nil || params.Label == "" {
 		return
@@ -277,14 +286,15 @@ func rewriteUnconfirmedParkLabel(ctx context.Context, state *State, tracker doma
 	writeParkLabel(ctx, state, tracker, issueID, entry, log)
 }
 
-// isReleaseGesture reports whether trigger is a person's release, as opposed
-// to a worker exit that observed work.
+// isReleaseGesture reports whether trigger hands the park over to the issue's
+// next run: a person's release, or a failed publish that returns the work to
+// its agent.
 func isReleaseGesture(trigger string) bool {
-	return trigger == unparkTriggerLabelRemoved || trigger == unparkTriggerStateChanged
+	return trigger == unparkTriggerLabelRemoved || trigger == unparkTriggerStateChanged || trigger == unparkTriggerPublishFailed
 }
 
 // unparkIssue lifts the park, resets the absence sequence and the issue's
-// stage hop count, and settles the persisted row. A person's release moves
+// stage hop count, and settles the persisted row. A release gesture moves
 // the entry to state.ParkReleases and keeps the row, with its release
 // columns set, until [consumeParkRelease] runs; any other trigger deletes the
 // row. It is a no-op when issueID is absent from state.Parked.

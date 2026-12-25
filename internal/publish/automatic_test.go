@@ -121,7 +121,7 @@ func TestAutomatic_FailedCheckIsRejection(t *testing.T) {
 	if err := p.KeepOutput(t.Context(), issue, "broken test"); err != nil {
 		t.Fatalf("KeepOutput: %v", err)
 	}
-	if got, err := os.ReadFile(filepath.Join(s.worktree, ".sortie", FailureFile)); err != nil || string(got) != "broken test\n" {
+	if got, err := os.ReadFile(filepath.Join(s.worktree, FailurePath())); err != nil || string(got) != "broken test\n" {
 		t.Errorf("failure file = %q, %v", got, err)
 	}
 }

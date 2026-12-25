@@ -11,9 +11,11 @@ import (
 	"github.com/sortie-ai/sortie/internal/workspacekit"
 )
 
-// FailureFile is the file in Sortie's directory of a workspace that holds the
-// full output of the last rejected publish.
-const FailureFile = "publish-failure.txt"
+const failureFile = "publish-failure.txt"
+
+// FailurePath returns the file, relative to a workspace, that holds the full
+// output of the last rejected publish.
+func FailurePath() string { return workspacekit.SortieDir + "/" + failureFile }
 
 var errNothing = errors.New("nothing to publish")
 
@@ -148,7 +150,7 @@ func (p AutomaticPublisher) Stop(ctx context.Context, issue domain.Issue, reason
 	return p.Tracker.CommentIssue(ctx, issue.ID, text)
 }
 
-// KeepOutput leaves output for the agent in [FailureFile].
+// KeepOutput leaves output for the agent in [FailurePath].
 func (p AutomaticPublisher) KeepOutput(ctx context.Context, issue domain.Issue, output string) error {
 	j := p.newJob(issue, "")
 	if err := j.locate(ctx); err != nil {
@@ -159,5 +161,5 @@ func (p AutomaticPublisher) KeepOutput(ctx context.Context, issue domain.Issue, 
 		return err
 	}
 	defer dir.Close() //nolint:errcheck // nothing is buffered in a directory handle
-	return workspacekit.ReplaceFile(dir, FailureFile, []byte(redact.Mask(output)+"\n"))
+	return workspacekit.ReplaceFile(dir, failureFile, []byte(redact.Mask(output)+"\n"))
 }

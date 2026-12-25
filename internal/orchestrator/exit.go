@@ -78,6 +78,10 @@ type HandleWorkerExitParams struct {
 	// The zero value leaves such a run waiting under the parking label.
 	Questions config.QuestionsConfig
 
+	// PublishFirst parks a finished issue until its work is published instead
+	// of moving it to HandoffState.
+	PublishFirst bool
+
 	// OnRetryFire routes an expired retry timer back into the event loop.
 	OnRetryFire func(issueID string)
 
@@ -745,6 +749,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 		_, claimedAtExit := state.Claimed[workerResult.IssueID]
 		terminalSuppressed := false
 		hopMade := false
+		publishing := false
 
 		// A successful handoff replaces the state the run read, and a
 		// reaction waits hours or days, so it records the state the exit
@@ -903,6 +908,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 				// completed. With no terminal states configured the read
 				// cannot suppress the write, so skip it.
 				verifiedTerminal := false
+				currentState := observation
 				var verifiedTerminalState string
 				if len(params.TerminalStates) > 0 {
 					if verified, verifyErr := params.TrackerAdapter.FetchIssueStatesByIDs(ctx, []string{workerResult.IssueID}); verifyErr != nil {
@@ -926,6 +932,8 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 						terminalSuppressed = true
 						verifiedTerminal = true
 						verifiedTerminalState = verifiedState
+					} else if ok && isActiveState(verifiedState, params.ActiveStates) {
+						currentState = verifiedState
 					}
 				}
 
@@ -944,6 +952,22 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 					recordIssueOutcome(ctx, params.Store, terminalOutcome(workerResult.IssueID, verifiedTerminalState, now), log)
 				} else if hop.made() {
 					hopMade = true
+				} else if params.PublishFirst {
+					publishing = true
+					parkIssue(state, parkIssueParams{
+						IssueID:        workerResult.IssueID,
+						Identifier:     workerResult.Identifier,
+						DisplayID:      entry.Issue.DisplayID,
+						IssueIdentity:  issueIdentityOf(entry.Issue),
+						Run:            followedRun,
+						ObservedState:  currentState,
+						Reason:         parkReasonPublishing,
+						Store:          params.Store,
+						TrackerAdapter: params.TrackerAdapter,
+						Metrics:        metrics,
+						Logger:         log,
+						Ctx:            ctx,
+					})
 				} else if err := params.TrackerAdapter.TransitionIssue(ctx, workerResult.IssueID, resolvedTarget); err != nil {
 					metrics.IncHandoffTransitions(handoffError)
 					if workerResult.SoftStop {
@@ -1093,8 +1117,9 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 			stillClaimed = false
 		}
 		// A made hop leaves the issue active on its next stage, which owns any
-		// reaction from here on, so the run that hopped seeds none.
-		reactionEnqueueAllowed := claimedAtExit && (handoffPath || stillClaimed) && !terminalSuppressed && !hopMade
+		// reaction from here on, so the run that hopped seeds none. Neither does
+		// a run whose work Sortie publishes itself.
+		reactionEnqueueAllowed := claimedAtExit && (handoffPath || stillClaimed) && !terminalSuppressed && !hopMade && !publishing
 		// A fix session leaves the issue in the handoff state and releases
 		// its claim, but its push gives the pull request a new head, so the
 		// watches keyed on that head must start over.
