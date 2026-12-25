@@ -349,7 +349,7 @@ The reset point is read from `run_history` inside the write, so a work-observed 
 | `issue_id`      | TEXT PK | Tracker-internal issue ID                                          |
 | `identifier`    | TEXT    | Human-readable ticket key                                          |
 | `display_id`    | TEXT    | Qualified display form; empty when the tracker needs none          |
-| `reason`        | TEXT    | `agent_blocked` or `handoff_absence`                                |
+| `reason`        | TEXT    | `agent_blocked`, `handoff_absence`, `publishing`, or `publish_failed` |
 | `parked_state`  | TEXT    | Tracker state observed when the park was recorded; empty when unobserved |
 | `label`         | TEXT    | Parking label the orchestrator applied                             |
 | `label_applied` | INTEGER | `1` once the orchestrator has confirmed the label reached the tracker |
@@ -370,7 +370,7 @@ The reset point is read from `run_history` inside the write, so a work-observed 
 | `statement` | TEXT | The stop statement of the run the park follows, as that run's `agent_text` stores it, kept whatever the run's reaction kind or status; empty when the run declared none or the park records no run. Its migration fills an older row from the `agent_text` of the park's run, selected as above |
 | `last_prompt_at` | TEXT | RFC 3339 timestamp, in UTC with nanosecond precision, of the moment the run the park follows began its last turn, kept whatever that run's reaction kind or status; it starts the window of `park.comments`. Written by the park from that run; empty when the park records no run, when that run started no turn, and on a row written before the column existed, which no table can fill. A value that does not parse reads as empty, and a park with no last-prompt moment starts the window at `parked_at` |
 | `released_at` | TEXT | RFC 3339 timestamp in UTC, whole seconds, of the gesture that released the park; empty while the park holds |
-| `release_gesture` | TEXT | `label_removed` or `state_changed`; empty while the park holds |
+| `release_gesture` | TEXT | `label_removed`, `state_changed`, or `publish_failed`; empty while the park holds |
 
 One row per parked issue, holding current state rather than history. The row moves through stages. While the park holds, `released_at` is empty. A release by a person's gesture, a label removal or a state change, keeps the row and sets `released_at` and `release_gesture`: the row now records a pending release that the issue's next primary dispatch from the poll tick consumes by deleting the row. A release by a worker exit that observed work deletes the row at once, since it is not a person's answer. A new park of the same issue replaces the row entirely, which clears the release columns. Startup loads a row with `released_at` set as a pending release and every other row as a park, so a restart neither undoes a release nor drops its hand-over. `parked_state` is nullable in meaning though not in type: an empty string means no tracker state was observed at park time, which only a park taken from the retry lane produces, since that lane parks ahead of its own tracker fetch by design (§14.2). `label_applied` has exactly one writer: the orchestrator's release-rule observation of the label on a later fetch of the issue, never the outcome of the label write itself. A park the poll tick records reads its run from `run_history` and writes it with the row; a failed read writes the row with the run columns empty, and they stay empty until the park is released.
 
@@ -429,6 +429,20 @@ Written only while `agent.resume_sessions` is on, by the event loop, once per se
 | `comment_id` | TEXT    | Comment that asks the question; empty from before it is sent until it is recorded |
 
 Written only while `questions` is configured, by the detached question pass. The row is written before the comment is sent, so a pass that finds it without a `comment_id` looks for the comment on the issue before posting. A later question replaces the row; nothing deletes it.
+
+**`issue_publishes`**: how far the automatic publish of each issue got
+
+| Column      | Type    | Notes                                                                        |
+| ----------- | ------- | ---------------------------------------------------------------------------- |
+| `issue_id`  | TEXT PK | Tracker-internal issue ID                                                    |
+| `parked_at` | TEXT    | Park the row was last written for; empty once that park ended                |
+| `merge_commit` | TEXT | Merge that holds the issue's work on the shared branch; empty without one    |
+| `pushed_at` | TEXT    | When that merge was pushed: RFC 3339, in UTC                                 |
+| `failures`  | INTEGER | Failures in a row that the work itself caused                                |
+| `reason`    | TEXT    | Masked one-line reason of a failure the event loop has not applied yet       |
+| `stopped`   | INTEGER | `1` when that failure leaves the issue to a person                           |
+
+Written only while `publish.automatic` is configured, by the detached publish pass, and by the event loop when it applies a failure. A row with a merge marks work that CI has not passed, and makes other issues wait. The row is deleted once the issue is handed off or leaves the active states. The full output of a failure goes to the workspace, never here.
 
 **`usage_limit_holds`**: the new sessions a provider usage limit stops until it resets
 

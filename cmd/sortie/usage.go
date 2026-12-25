@@ -164,6 +164,9 @@ push does it comment on the issue, move it to publish.target_state, and
 remove the worktree. A failure before the push changes neither the remote nor
 the issue. After a later failure, run it again to finish.
 
+With publish.automatic, Sortie publishes finished issues itself and this
+command refuses to run.
+
 Usage:
   sortie publish <issue> [workflow-path]
 

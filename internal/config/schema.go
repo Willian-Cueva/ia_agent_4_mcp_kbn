@@ -212,6 +212,15 @@ func ValidateFrontMatter(raw map[string]any, cfg ServiceConfig) []FrontMatterWar
 		recognized[kind] = true
 	}
 
+	// The CI provider of an automatic publish reads the block of its kind.
+	if publish, ok := raw["publish"].(map[string]any); ok {
+		if automatic, ok := publish["automatic"].(map[string]any); ok {
+			if kind, ok := automatic["ci"].(string); ok && kind != "" {
+				recognized[kind] = true
+			}
+		}
+	}
+
 	// Flag top-level keys not in the recognized set.
 	topKeys := maputil.SortedKeys(raw)
 	for _, key := range topKeys {

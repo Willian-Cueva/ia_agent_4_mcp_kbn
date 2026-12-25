@@ -563,6 +563,15 @@ func run(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer)
 		)
 	}
 
+	autoPublish, err := automaticPublish(ctx, br.path, br.cfg, br.trackerAdapter, br.logger)
+	if err == nil && br.once && autoPublish.Publisher != nil {
+		err = errors.New("--once does not wait for CI, so it cannot be used with publish.automatic")
+	}
+	if err != nil {
+		br.logger.Error("automatic publish cannot start", slog.Any("error", err))
+		return 1
+	}
+
 	var scmAdapter domain.SCMAdapter
 	var scmProvider string
 	var reviewConfig orchestrator.ReviewReactionConfig
@@ -963,6 +972,7 @@ func run(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer)
 		MergeCompletionConfig:             mergeCompletionConfig,
 		MergeCompletionReactionConfigured: mergeCompletionConfigured,
 		BlockerResolver:                   br.blockerResolver,
+		Publish:                           autoPublish,
 		AbandonCh:                         abandonCh,
 		Rates:                             startupRates,
 		Once:                              br.once,

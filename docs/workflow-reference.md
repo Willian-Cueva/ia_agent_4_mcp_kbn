@@ -3121,7 +3121,7 @@ Each record of `parked`, and the `parked` object of the per-issue response, carr
 | `issue_labels`       | array of strings or absent | The issue's labels as read for the park, lowercase and in the tracker's order, without the parking label. `[]` when the issue was read and carries none; omitted while the park holds no read of its labels. Masked. |
 | `state`              | string or absent  | The tracker state observed when the park was recorded; equal to `parked_state`. Omitted while unobserved. Masked. |
 | `dispatched_at`      | string or `null`  | When Sortie dispatched the first run of the pass of the run the park follows, in UTC, as a running row's `dispatched_at` describes it; never the time of the park. Always present. `null` while the park records no run or that run's pass cannot be dated. |
-| `reason`             | string            | `agent_blocked` or `handoff_absence`. |
+| `reason`             | string            | `agent_blocked`, `handoff_absence`, `publishing`, or `publish_failed`. |
 | `parked_state`       | string or absent  | The tracker state observed when the park was recorded, or at the first observation after a park recorded before any read. Omitted while unobserved. Masked. |
 | `label`              | string            | The parking label Sortie applied. |
 | `label_applied`      | boolean           | `true` once a read showed the label on the issue. |
@@ -3358,7 +3358,7 @@ A preflight that fails because the workflow file did not load yields no `preflig
 
 | Member | Kind | Value |
 | ------ | ---- | ----- |
-| `reason` | `parked`, `budget_held`, `spend_ceiling_reached` | The row's `reason`: `agent_blocked` or `handoff_absence`; `money_budget`, `token_budget`, or `session_budget`. For a spend ceiling hold, `daily_spend_ceiling`, `weekly_spend_ceiling`, or `monthly_spend_ceiling`. |
+| `reason` | `parked`, `budget_held`, `spend_ceiling_reached` | The row's `reason`: `agent_blocked`, `handoff_absence`, or `publish_failed`; `money_budget`, `token_budget`, or `session_budget`. For a spend ceiling hold, `daily_spend_ceiling`, `weekly_spend_ceiling`, or `monthly_spend_ceiling`. |
 | `label` | `parked` | The row's `label`. |
 | `used_sessions`, `budget_sessions` | `budget_held` with `session_budget` | The row's values. |
 | `used_tokens`, `used_tokens_complete`, `budget_tokens` | `budget_held` with `token_budget` | The row's `used_tokens` and `budget_tokens`. `used_tokens_complete` is `false` exactly when `used_tokens` is a lower bound. |
@@ -3392,7 +3392,7 @@ Items are ordered by `severity` (`critical` before `warning`), then by `since` (
 
 | `kind` | `reason_text` |
 | ------ | ------------- |
-| `parked` | `Parked: the agent needs a person` for `agent_blocked`; `Parked: no evidence of work` for `handoff_absence`. |
+| `parked` | `Parked: the agent needs a person` for `agent_blocked`; `Parked: no evidence of work` for `handoff_absence`; `Parked: not published` for `publish_failed`. An issue parked as `publishing` needs nobody and has no row here. |
 | `budget_held` | `Money budget reached` for `money_budget`; `Token budget reached` for `token_budget`; `Session budget reached` for `session_budget`. |
 | `spend_ceiling_reached` | `Daily spend ceiling reached` for the daily window; `Weekly spend ceiling reached` for the weekly window; `Monthly spend ceiling reached` for the monthly window. |
 | `reaction_escalated` | `CI escalated on #<number>`, `Review comments escalated on #<number>`, `Bot review escalated on #<number>`, `Merge conflict escalated on #<number>`, `Auto-merge escalated on #<number>`, or `Merge completion escalated on #<number>`, by reaction kind. |
@@ -5027,7 +5027,7 @@ The endpoint uses a dedicated `prometheus.Registry` (not the Go default global) 
 | `sortie_poll_cycles_total`                      | Counter   | `result`                    | Poll tick completions (`success`, `error`, `skipped`).         |
 | `sortie_tracker_requests_total`                 | Counter   | `operation`, `result`       | Tracker adapter API calls by operation and result.             |
 | `sortie_handoff_transitions_total`              | Counter   | `result`                    | Handoff-state transition attempts (`success`, `error`, `skipped`, `withheld`). `skipped` covers three suppression causes: the issue had already reached a terminal state, the issue was not in an active state at worker exit, or a withheld verdict's own verification read reported the issue terminal, suppressing the absence-failure recording. `withheld` covers the remaining case: the run's handoff-evidence verdict did not permit the write and its own verification read did not find the issue terminal, so the run is recorded as failed. Recorded only when `tracker.handoff_state` is set. A made stage hop records no result, because it writes no handoff transition. |
-| `sortie_issue_parks_total`                      | Counter   | `reason`                    | Issue park events (`agent_blocked`, `handoff_absence`).        |
+| `sortie_issue_parks_total`                      | Counter   | `reason`                    | Issue park events (`agent_blocked`, `handoff_absence`, `publishing`, `publish_failed`).        |
 | `sortie_tool_calls_total`                       | Counter   | `tool`, `result`            | Agent tool call completions by tool and result. `tool` is the name the runtime gives the tool, `{server}.{tool}` for an MCP or dynamic tool, the call's kind when the runtime names none, and `other` when the name holds anything but ASCII letters, digits, `_`, `-`, `.`, and `:`. A command is never a label. |
 | `sortie_poll_duration_seconds`                  | Histogram | —                           | Wall-clock time per poll cycle.                                |
 | `sortie_worker_duration_seconds`                | Histogram | `exit_type`                 | Worker session wall-clock time.                                |
@@ -5423,7 +5423,7 @@ The orchestrator forwards the entire sub-object to the matching adapter without 
 
 ### 4.6 `publish` — Publish finished work
 
-Settings of `sortie publish <issue> [workflow-path]`, which delivers an issue's finished work to a shared branch. The orchestrator never publishes on its own: a person approves by running the command. `sortie validate` checks the block.
+Settings of `sortie publish <issue> [workflow-path]`, which delivers an issue's finished work to a shared branch. A person approves by running the command; with [`automatic`](#automatic-publish), Sortie publishes finished issues itself instead. `sortie validate` checks the block.
 
 ```yaml
 publish:
@@ -5439,9 +5439,10 @@ publish:
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `branch` | string | _(required)_ | Shared branch the work is merged into. It must exist on the remote. |
-| `target_state` | string | _(required)_ | State the issue moves to after the push. It cannot be an active or a terminal state: closing an issue stays a person's decision. |
+| `target_state` | string | _(required)_ | State the issue moves to after the push. With `automatic` it is `tracker.handoff_state`, and may be left out. It cannot be an active or a terminal state: closing an issue stays a person's decision. |
 | `commands` | list of strings | _(required)_ | Checks, each run with the hook shell and environment ([Section 6](#6-hook-lifecycle-reference)) in the merged tree. The tree is a fresh checkout, so install dependencies first. Any failure stops the publish. The shell expands `$VAR`; Sortie changes nothing in this block. |
-| `from_state` | string | `tracker.handoff_state` | State the issue must be in, before the publish and again before the push. It cannot be an active state. |
+| `from_state` | string | `tracker.handoff_state` | State the issue must be in, before the publish and again before the push. It cannot be an active state. Not allowed with `automatic`. |
+| `automatic` | map | absent | Publish without a person and wait for CI; see [Automatic publish](#automatic-publish). |
 | `remote` | string | `origin` | Git remote to fetch from and push to. |
 | `timeout_ms` | integer | `600000` (10m) | Limit of each command. |
 | `exclude` | list of strings | `[.atl]` | Paths never published, matched at any depth together with everything below them. A list replaces the default, so repeat `.atl` to keep it. `.sortie` is always excluded. A file the shared branch already tracks stays there; the publish only never adds or changes it. |
@@ -5453,6 +5454,43 @@ publish:
 **Failures.** A conflict, a failed check, an excluded file in the task's commits, or a `branch` that moved during the checks ends the command with exit status `1`; the remote and the issue are unchanged and the work stays in its worktree. When the tracker fails after the push, the message says so, and running the command again finishes the remaining steps without a second merge or comment. A worktree that changed after its commit, or that is a clone rather than a linked worktree, is kept.
 
 The workspace must be a local Git worktree with a branch of its own, for example one a `hooks.after_create` script made with `git worktree add -b`. Workspaces on SSH hosts are not supported.
+
+#### Automatic publish
+
+With an `automatic` block, an issue reaches `tracker.handoff_state` only after its work is on `branch` and CI passed there. Nobody approves the push.
+
+```yaml
+tracker:
+  handoff_state: In Review
+publish:
+  branch: staging
+  commands:
+    - npm ci
+    - npm test
+  automatic:
+    ci: github
+    repository: acme/site
+    token_command: gh auth token
+```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `ci` | string | _(required)_ | CI provider that reports on a commit: `github`, `gitlab`, or `gitea`. Its own block, such as `github`, can set `endpoint` and `api_key`. |
+| `repository` | string | _(required)_ | Repository of `branch` on the provider, as `owner/name`. |
+| `token_command` | string | absent | Shell command that prints the provider's token, run with Sortie's own directory and environment before each read. The token stays in memory: it is not logged and agents do not receive it. Without the command, the provider's block or, for the same kind, the tracker's credentials are used. |
+| `timeout_ms` | integer | `1800000` (30m) | Longest wait for a CI result. Also how long a publish may keep failing for reasons that are not the work's own, such as the network. |
+| `max_attempts` | integer | `3` | Failures of one issue that leave it to a person. |
+| `failure_comment` | template | `Not published to {{ .branch }}: {{ .reason }}. A person needs to look at it.` | Comment left when Sortie stops trying. Also offers `.identifier`, `.title`, and `.url`. |
+
+**Steps.** When the agent finishes, the issue stays in its state, parked as `publishing`: it holds no agent slot, and nobody is asked for anything. Sortie merges, checks, and pushes as `sortie publish` does, then reads the CI result of that merge on each poll. Once CI passes, it comments, moves the issue, and removes the worktree. An issue that ended without changes skips the push and CI and moves to `tracker.no_change_state`, or to `tracker.handoff_state` when that is not set. A restart continues where the publish was.
+
+**CI must run on pushes to `branch`.** A commit without any check, or with a cancelled one, counts as one that still waits, and ends at `timeout_ms`.
+
+**Failures.** A failed check, a conflict, or a red CI returns the work to the same agent session. `.park.statement` tells it why, so use it in the prompt, as `sortie setup` does; the full output is in `.sortie/publish-failure.txt`. The corrected work is published again. After `max_attempts` failures, or at `timeout_ms`, Sortie comments on the issue and parks it as `publish_failed` under the parking label. Removing the label publishes again, and moving the issue to another active state gives it back to the agent.
+
+**One merge at a time.** An issue is not pushed while the merge of another issue still waits for CI or failed it, so a red CI belongs to one issue. An issue that a person moves out of the active states no longer holds the others, and its own publish ends. Work it had already pushed stays on `branch`.
+
+`sortie publish` refuses to run with this block, and so does `--once`, which does not wait for CI. Changes to the `publish` block apply on restart.
 
 ---
 
@@ -5557,15 +5595,15 @@ A retry or reaction continuation that keeps its rule renders the `previous` pair
 
 #### `park`: Park Hand-Over Context
 
-Present as a key on every render, so `{{ .park }}` and `{{ if .park }}` render under `missingkey=error` in every template. It is non-nil only on turn 1 of the first run after a person releases a park, by removing the parking label or moving the issue to another tracker state. It is `nil` on every other render: later turns of that run, later runs, retry fires, reaction runs, and a run after a release that observed work (`evidence_observed`).
+Present as a key on every render, so `{{ .park }}` and `{{ if .park }}` render under `missingkey=error` in every template. It is non-nil only on turn 1 of the first run after a person releases a park, by removing the parking label or moving the issue to another tracker state, or after an [automatic publish](#automatic-publish) failed and returned the work to its agent. It is `nil` on every other render: later turns of that run, later runs, retry fires, reaction runs, and a run after a release that observed work (`evidence_observed`).
 
 | Field                | Type   | Description                                                                                                                                                                                                                  |
 | -------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.park.reason`       | string | `agent_blocked` or `handoff_absence`.                                                                                                                                                                                        |
-| `.park.statement`    | string | The stop statement of the run the park follows: the reason after `blocked` for `agent_blocked`, and for `handoff_absence` the statement of the declaration whose handoff Sortie withheld. Empty when that run declared none or the park recorded no run. |
+| `.park.reason`       | string | `agent_blocked`, `handoff_absence`, `publishing`, or `publish_failed`.                                                                                                                                                                                        |
+| `.park.statement`    | string | The stop statement of the run the park follows: the reason after `blocked` for `agent_blocked`, and for `handoff_absence` the statement of the declaration whose handoff Sortie withheld. For `publishing`, why the publish failed and which file holds the full output. Empty when that run declared none or the park recorded no run. |
 | `.park.parked_at`    | string | Park time, RFC 3339 in UTC, whole seconds. Empty when the stored park time cannot be read.                                                                                                                                   |
 | `.park.released_at`  | string | Release time in the same form.                                                                                                                                                                                               |
-| `.park.gesture`      | string | `label_removed` or `state_changed`.                                                                                                                                                                                          |
+| `.park.gesture`      | string | `label_removed`, `state_changed`, or `publish_failed`.                                                                                                                                                                                          |
 | `.park.comments`     | list   | With `comment_feed` off: the comments created since the parked run sent its last prompt, less every comment Sortie posted, in tracker order, oldest first. With `comment_feed` on: the comments the agent has not seen yet, from the authors the feed delivers, oldest first (see below). Never `nil`; empty when no such comment exists. Each element has the shape of an `.issue.comments` element: `id`, `author`, `body`, `created_at`. |
 
 With `comment_feed` off, a comment is in `.park.comments` when its creation time is at or after the second in which the parked run sent its last prompt, that second included. That window keeps a comment written while the parked run's last turn was running, which is often the answer the park waits for. A park that records no last prompt starts the window at the park time, truncated to the whole second. A comment whose creation time cannot be read is included, and when no start time exists every comment is. Every comment Sortie posted is left out whatever its time, so the stop comment Sortie posts to the tracker is not in the list and the statement reaches the run once, through `.park.statement`. Comments the agent posted with its own tracker tools are included. `.issue.comments` carries every comment of the issue, Sortie's own included, on every turn of that run.

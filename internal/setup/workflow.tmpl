@@ -69,6 +69,9 @@ publish:
 You are working alone on issue {{ .issue.identifier }}: {{ .issue.title }}
 
 {{ .issue.description }}
+{{ if .park }}{{ if .park.statement }}
+Your earlier run on this issue ended with: {{ .park.statement }}
+{{ end }}{{ end }}
 
 Work only in the current directory. Read the repository's own instructions first, make the smallest change that completes the issue, and run its tests. Do not commit or push.
 

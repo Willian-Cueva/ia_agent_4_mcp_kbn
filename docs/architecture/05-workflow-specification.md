@@ -56,7 +56,7 @@ Note:
 - The workflow front matter is extensible. Optional extensions may define additional top-level keys (for example `server`) without changing the core schema above.
 - Extensions should document their field schema, defaults, validation rules, and whether changes apply dynamically or require restart.
 - Common extensions: `server.port` (integer) overrides the default HTTP server port (7678); `server.host` (string, IP address) overrides the default bind address (`127.0.0.1`). The HTTP server starts unconditionally unless `server.port` or `--port` is `0`. See Section 13.7 for full semantics. `token_rates` (map) holds the operator's rates, keyed by agent kind or by model name; `price_table` (object) governs the shared price tables beneath them: `embedded` (boolean, default `true`) keeps the table embedded in the binary in force, `fetch` (boolean, default `true`) governs the runtime download of the shared table from `fetch_url`, and `replace_file` names an operator table that replaces both shared tables, and `replace_url` names one that replaces them once a download of it has passed validation. Both keys reload live and are parsed whether or not the HTTP server is enabled. See Section 13.5 for the layers, their precedence, and how a run is priced.
-- `publish` configures the `sortie publish` command (branch, checks, states, texts). The orchestrator does not read it: publishing is a person's action, taken outside the event loop, and the tracker is written only after the push succeeds. The block is validated by `sortie validate` and by the command itself.
+- `publish` configures the `sortie publish` command (branch, checks, states, texts). Without `publish.automatic` the orchestrator does not use it: publishing is a person's action, taken outside the event loop, and the tracker is written only after the push succeeds. With `publish.automatic` (CI provider, repository, token command, limits) the orchestrator publishes a finished issue itself and moves it to the handoff state once CI passed (Section 14.2). That block is read at startup; a change needs a restart. The block is validated by `sortie validate` and by the command itself.
 - `sortie setup` writes a first workflow file from the states of the operator's board, and `sortie setup --check` compares the state names of an existing one with the board. Both run outside the orchestrator, only read the tracker, and need an adapter with the board description operations of Section 11.1.
 
 #### 5.3.1 `tracker` (object)
@@ -891,11 +891,11 @@ Template input variables:
   - `previous_outcome` (string): `succeeded`, or `no_change` when the previous stage's run declared that the requested outcome already held; empty when `previous` is empty.
   - `previous` and `previous_outcome` are frozen with the dispatch selection, so a retry or reaction continuation renders the pair its first dispatch rendered, also after a restart.
 - `park` (object or null)
-  - Always present as a key, so a template that references it never fails; null except on turn 1 of the first run after a person releases a park, which a label removal or a state change does.
-  - `reason` (string): `agent_blocked` or `handoff_absence`.
+  - Always present as a key, so a template that references it never fails; null except on turn 1 of the first run after a park is released: by a person, with a label removal or a state change, or by an automatic publish that failed.
+  - `reason` (string): `agent_blocked`, `handoff_absence`, `publishing`, or `publish_failed`.
   - `statement` (string): the stop statement of the run the park follows; empty when that run declared none.
   - `parked_at` and `released_at` (strings): RFC 3339 times in UTC, whole seconds.
-  - `gesture` (string): `label_removed` or `state_changed`.
+  - `gesture` (string): `label_removed`, `state_changed`, or `publish_failed`.
   - `comments` (list, never null): each with `id`, `author`, `body`, and `created_at`, oldest first.
     - Feed off: the comments created since the parked run's last prompt, less every comment Sortie posted. The window includes the second of that prompt and starts at the park time when the park records no last prompt (Section 17).
     - Feed on: the release run's pending comments, those of `comment_feed.earlier` followed by those of `comment_feed.new`.
