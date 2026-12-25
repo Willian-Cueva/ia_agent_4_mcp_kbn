@@ -334,7 +334,7 @@ func (j *job) removeWorktree(ctx context.Context) error {
 	if own == common {
 		return errors.New("it is a repository of its own, not a linked worktree")
 	}
-	left, err := git(ctx, j.dir, append([]string{"status", "--porcelain", "--untracked-files=all", "--", "."}, j.excluded("top,exclude")...)...)
+	left, err := j.uncommitted(ctx)
 	if err != nil {
 		return err
 	}
@@ -365,6 +365,11 @@ func (j *job) removeWorktree(ctx context.Context) error {
 		j.say("branch %s kept: %s", j.branch, err)
 	}
 	return nil
+}
+
+// uncommitted lists the changes in the worktree that a publish would commit.
+func (j *job) uncommitted(ctx context.Context) (string, error) {
+	return git(ctx, j.dir, append([]string{"status", "--porcelain", "--untracked-files=all", "--", "."}, j.excluded("top,exclude")...)...)
 }
 
 func (j *job) facts() map[string]any {

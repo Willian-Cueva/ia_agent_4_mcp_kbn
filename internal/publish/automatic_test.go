@@ -148,6 +148,40 @@ func TestAutomatic_NoWork(t *testing.T) {
 	}
 }
 
+func TestAutomatic_FinishRejectsWorkThatChangedAfterThePush(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		s, p := newAutomatic(t, "true")
+		merge, err := p.Push(t.Context(), s.tracker.issue, "")
+		if err != nil {
+			t.Fatalf("Push: %v", err)
+		}
+		s.write(s.worktree, "late.txt", "late\n")
+		if committed {
+			s.git(s.worktree, "add", "late.txt")
+			s.git(s.worktree, "commit", "--quiet", "-m", "late")
+		}
+		wantRejection(t, p.Finish(t.Context(), s.tracker.issue, merge), "changed after it was pushed", "")
+		if len(s.tracker.comments) != 0 || s.tracker.issue.State != "To Do" {
+			t.Errorf("committed %v: comments = %+v, state = %q", committed, s.tracker.comments, s.tracker.issue.State)
+		}
+	}
+}
+
+func TestAutomatic_FinishAcceptsABranchMovedToTheSharedOne(t *testing.T) {
+	s, p := newAutomatic(t, "true")
+	merge, err := p.Push(t.Context(), s.tracker.issue, "")
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	s.git(s.worktree, "merge", "--quiet", "--ff-only", merge)
+	if again, err := p.Push(t.Context(), s.tracker.issue, merge); err != nil || again != merge {
+		t.Fatalf("Push = %q, %v, want %q", again, err, merge)
+	}
+	if err := p.Finish(t.Context(), s.tracker.issue, merge); err != nil || s.tracker.issue.State != "Review" {
+		t.Errorf("Finish = %v, state = %q", err, s.tracker.issue.State)
+	}
+}
+
 func TestAutomatic_FinishLeavesMovedIssueAlone(t *testing.T) {
 	s, p := newAutomatic(t, "true")
 	issue := s.tracker.issue

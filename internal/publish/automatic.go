@@ -97,7 +97,8 @@ func (p AutomaticPublisher) CheckCI(ctx context.Context, merge string) (bool, er
 }
 
 // Finish comments on the issue, moves it, and removes its worktree. It is
-// repeated safely after a failure. An empty merge publishes no comment.
+// repeated safely after a failure. An empty merge publishes no comment. Work
+// that changed after the push is a [*Rejection]: CI never saw it.
 func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merge string) error {
 	j := p.newJob(issue, issue.State)
 	if err := j.locate(ctx); err != nil {
@@ -119,10 +120,18 @@ func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merg
 	if err != nil {
 		return fmt.Errorf("read the issue's state: %w", err)
 	}
-	switch state := states[issue.ID]; {
-	case strings.EqualFold(state, target): // an earlier call moved it
-	case !strings.EqualFold(state, j.from):
-		return fmt.Errorf("%s left %q while it was published", issue.Identifier, j.from)
+	state := states[issue.ID]
+	moved := strings.EqualFold(state, target) // by an earlier call
+	if !moved {
+		if !strings.EqualFold(state, j.from) {
+			return fmt.Errorf("%s left %q while it was published", issue.Identifier, j.from)
+		}
+		if err := j.unchanged(ctx); err != nil {
+			return err
+		}
+	}
+	switch {
+	case moved:
 	case merge == "":
 		if err := p.Tracker.TransitionIssue(ctx, issue.ID, target); err != nil {
 			return fmt.Errorf("move to %q: %w", target, err)
@@ -134,6 +143,27 @@ func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merg
 	}
 	if err := j.removeWorktree(ctx); err != nil {
 		j.say("worktree kept: %s", err)
+	}
+	return nil
+}
+
+// unchanged fails when the worktree holds work that is not on the shared
+// branch. Commits are compared with the branch and not with the published one,
+// because the agent may have brought the branch into its own.
+func (j *job) unchanged(ctx context.Context) error {
+	left, err := j.uncommitted(ctx)
+	if err != nil {
+		return err
+	}
+	commits, err := git(ctx, j.dir, "rev-list", "HEAD", "^"+j.head, "^"+j.base)
+	if err != nil {
+		return err
+	}
+	if left != "" || commits != "" {
+		return &Rejection{
+			Summary: "the worktree changed after it was pushed, so CI did not check all of it",
+			Output:  strings.TrimSpace(left + "\n" + commits),
+		}
 	}
 	return nil
 }

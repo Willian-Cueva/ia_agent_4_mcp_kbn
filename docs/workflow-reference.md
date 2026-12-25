@@ -5486,7 +5486,7 @@ publish:
 
 **CI must run on pushes to `branch`.** A commit without any check, or with a cancelled one, counts as one that still waits, and ends at `timeout_ms`.
 
-**Failures.** A failed check, a conflict, or a red CI returns the work to the same agent session. `.park.statement` tells it why, so use it in the prompt, as `sortie setup` does; the full output is in `.sortie/publish-failure.txt`. The corrected work is published again. After `max_attempts` failures, or at `timeout_ms`, Sortie comments on the issue and parks it as `publish_failed` under the parking label. Removing the label publishes again, and moving the issue to another active state gives it back to the agent.
+**Failures.** A failed check, a conflict, a red CI, or files that changed after the push return the work to the same agent session. `.park.statement` tells it why, so use it in the prompt, as `sortie setup` does; the full output is in `.sortie/publish-failure.txt`. The corrected work is published again. After `max_attempts` failures, or at `timeout_ms`, Sortie comments on the issue and parks it as `publish_failed` under the parking label. Removing the label publishes again, and moving the issue to another active state gives it back to the agent.
 
 **One merge at a time.** An issue is not pushed while the merge of another issue still waits for CI or failed it, so a red CI belongs to one issue. An issue that a person moves out of the active states no longer holds the others, and its own publish ends. Work it had already pushed stays on `branch`.
 
