@@ -41,3 +41,17 @@ func TestFetchBoardStates(t *testing.T) {
 		t.Errorf("FetchBoardStates = %+v, %v, want %+v", got, err, want)
 	}
 }
+
+func TestIssueFilter(t *testing.T) {
+	t.Parallel()
+
+	a := &JiraAdapter{}
+	if got := a.IssueFilter(domain.IssueFilter{}); got != "hierarchyLevel < 1" {
+		t.Errorf("IssueFilter of nothing = %q", got)
+	}
+	got := a.IssueFilter(domain.IssueFilter{OwnOnly: true, ExcludeLabel: `a"b`, Extra: "sprint in openSprints() OR priority = High"})
+	want := `hierarchyLevel < 1 AND assignee = currentUser() AND (labels IS EMPTY OR labels != "a\"b") AND (sprint in openSprints() OR priority = High)`
+	if got != want {
+		t.Errorf("IssueFilter = %q, want %q", got, want)
+	}
+}

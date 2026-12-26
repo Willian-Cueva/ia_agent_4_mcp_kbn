@@ -37,6 +37,7 @@ func init() {
 			EndpointHelp: "Address of the Trello API. Leave it as it is.",
 			ProjectHelp:  "Address of the board, or the code after /b/ in it.",
 			TokenHelp:    "Trello API key, a colon, and a token for that key.",
+			FilterHelp:   "For example: label=backend",
 		},
 	})
 }
@@ -257,6 +258,9 @@ func (a *TrelloAdapter) fetchIssues(ctx context.Context, states []string, applyF
 				continue
 			}
 			if len(a.filter.labels) > 0 && !carriesAllLabels(c, a.filter.labels) {
+				continue
+			}
+			if slices.ContainsFunc(a.filter.excluded, func(name string) bool { return carriesAllLabels(c, []string{name}) }) {
 				continue
 			}
 		}

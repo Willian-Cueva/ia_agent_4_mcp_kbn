@@ -38,7 +38,7 @@ The adapter reads `/status` once and adds the untranslated names behind the conf
 
 Transitions need none of this, because they match the displayed name in the issue's own transitions. Changing the account's language changes the displayed names, and the workflow file has to follow.
 
-`sortie setup` lists the states of a project from `/project/{key}/statuses`, which repeats a status for every issue type that uses it. Its category (`new`, `indeterminate`, `done`) is a weak hint: a board can file "Bloqueado" under the same category as "Tareas por hacer".
+`sortie ui` lists the states of a project from `/project/{key}/statuses`, which repeats a status for every issue type that uses it. Its category (`new`, `indeterminate`, `done`) is a weak hint: a board can file "Bloqueado" under the same category as "Tareas por hacer".
 
 ## Mentions need an account, not a name
 

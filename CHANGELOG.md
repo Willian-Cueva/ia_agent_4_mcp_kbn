@@ -13,7 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Jira: with the new `questions` block, an agent that stops on a business question mentions the configured expert in a comment and leaves the issue in a waiting state. The expert's answer returns the issue and continues the same session.
 - `publish.automatic` publishes a finished issue without a person: Sortie merges, checks, and pushes the work, waits for CI on that commit, and only then comments and moves the issue. A failed check or a red CI goes back to the same agent session, and after `max_attempts` a person is asked.
 - `tracker.unblock_states` lists states in which a blocking issue releases the issues that depend on it before it is closed, for example once `sortie publish` has put its work on the shared branch.
-- `sortie setup` writes a workflow for your board in a visual terminal assistant: it reads the board's states, suggests a use for each one, and saves the file you accept. `sortie setup --check` reports the state names and the expert of an existing workflow that the board does not have. It offers Jira, ClickUp and Trello.
+- A terminal interface, `sortie ui` or `sortie` alone, sets up, changes, and switches on your projects. It reads the board's states and suggests a use for each one, offers the orchestrators and models of OpenCode, and can ask an agent to propose the checks. `sortie ui --check` reports the state names and the expert of a workflow that the board does not have. It offers Jira, ClickUp and Trello.
+- A project switched on in the interface is a `systemd` service of your user and starts with the computer.
+- `sortie update` installs the latest release after verifying it, and `sortie update --check` only looks. The interface announces a new version.
+- `install.sh` installs this fork's releases for Linux on x86-64 and ARM64.
+- `schedule` sets working hours (days, from/to, optional timezone). Outside them no new issue starts, while work already begun finishes.
+- ClickUp and Trello: `exclude_label` leaves issues with a label out of `query_filter`.
 - ClickUp and Trello trackers (`tracker.kind: clickup` and `tracker.kind: trello`). Both can take only the issues assigned to the account of the token, with `query_filter: "assignee=me"`, and both can mention the expert of the `questions` block. ClickUp's "waiting on" relations hold dependent tasks; Trello has no such relation.
 - `tracker.env_file` names the `.env` file that `tracker.api_key` is read from, so each project can use its own credential without exporting it to the agents.
 

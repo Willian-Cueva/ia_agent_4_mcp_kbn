@@ -204,6 +204,7 @@ func TestParseQueryFilter(t *testing.T) {
 		{"label with space", "label=my+tag", false, "", false, []string{"my tag"}},
 		{"unknown key", "status=x", true, "", false, nil},
 		{"blank label", "label=", true, "", false, nil},
+		{"blank excluded label", "exclude_label=+", true, "", false, nil},
 		{"junk pair", "label", true, "", false, nil},
 		{"two assignees", "assignee=1&assignee=2", true, "", false, nil},
 		{"me and numeric", "assignee=me&assignee=2", true, "", false, nil},
@@ -357,6 +358,14 @@ func TestFetchCandidates_CaseInsensitiveStateAndLabelsFilter(t *testing.T) {
 	if len(issues) != 2 {
 		t.Errorf("got %d issues, want both (state and label match ignoring case)", len(issues))
 	}
+
+	for label, want := range map[string]int{"BACKEND": 0, "manual": 2} {
+		cfg["query_filter"] = "exclude_label=" + label
+		issues, err = mustAdapter(t, cfg).FetchCandidateIssues(t.Context())
+		if err != nil || len(issues) != want {
+			t.Errorf("without %s: %d issues, %v, want %d", label, len(issues), err, want)
+		}
+	}
 }
 
 func TestFetchCandidates_AssigneeMeUnresolvableFails(t *testing.T) {
@@ -407,8 +416,8 @@ func TestFetchCandidates_AssigneeMeSendsAssignees(t *testing.T) {
 	if _, err := a.FetchCandidateIssues(t.Context()); err != nil {
 		t.Fatalf("FetchCandidateIssues: %v", err)
 	}
-	if got := a.OwnIssuesFilter(); got != "assignee=me" {
-		t.Errorf("OwnIssuesFilter = %q, want assignee=me", got)
+	if got := a.IssueFilter(domain.IssueFilter{OwnOnly: true, ExcludeLabel: "a&b", Extra: "label=x"}); got != "assignee=me&exclude_label=a%26b&label=x" {
+		t.Errorf("IssueFilter = %q", got)
 	}
 }
 

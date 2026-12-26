@@ -4,157 +4,139 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
 	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/internal/project"
 	"github.com/sortie-ai/sortie/internal/redact"
 	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/sortie-ai/sortie/internal/service"
 )
 
-// Setting is a value known before the assistant starts. One with a Value is
-// shown with its Source and cannot be edited.
-type Setting struct{ Value, Source string }
-
-// Tracker is a tracker kind the assistant offers.
+// Tracker is a tracker kind the interface offers.
 type Tracker struct {
 	Kind string
 	registry.TrackerSetup
 }
 
-// Options configures the assistant.
-type Options struct {
-	Trackers                       []Tracker // offered in this order
-	Kind, Endpoint, Project, Token Setting
-	Comment                        string // initial publish comment
-
-	// Connect builds the tracker adapter for the plan's connection.
-	Connect func(Plan) (domain.TrackerAdapter, error)
-	// Write saves the accepted plan.
-	Write func(Plan) error
+// Services switches projects on and off.
+type Services interface {
+	Status(ctx context.Context, repo string) (service.Status, error)
+	On(ctx context.Context, repo string) (note string, err error)
+	Off(ctx context.Context, repo string) error
 }
 
-// Run shows the assistant until the person accepts the summary and Write
-// succeeds, which returns true, or cancels, which returns false.
-func Run(ctx context.Context, opts Options) (bool, error) {
+// ErrNoCI reports a branch no CI has run on.
+var ErrNoCI = errors.New("no CI has run on the shared branch. Without one, an automatic publish never ends: add a CI to the repository, or publish with the command")
+
+// Options configures the interface.
+type Options struct {
+	Version  string
+	Trackers []Tracker // offered in this order
+	CIKinds  []string
+	Repo     string // repository the interface was opened in, or empty
+
+	// Connect builds the tracker adapter for the project's connection, active
+	// states, and filter.
+	Connect func(project.Settings) (domain.TrackerAdapter, error)
+	// Check loads a workflow as Sortie will.
+	Check func(workflow string) error
+	// CheckCI reads the CI of the project's shared branch, or returns ErrNoCI.
+	CheckCI  func(context.Context, project.Settings) error
+	Services Services
+
+	// Newer returns the version of a newer release, or an empty text.
+	Newer func(context.Context) (string, error)
+	// Update installs that version and restarts the projects that are on.
+	Update func(ctx context.Context, version string) error
+
+	Refresh time.Duration // between two looks at the services; 0 looks once
+}
+
+// Run shows the interface until the person leaves. It returns the version it
+// updated the program to, or an empty text.
+func Run(ctx context.Context, opts Options) (updated string, err error) {
 	final, err := tea.NewProgram(newModel(ctx, opts), tea.WithContext(ctx)).Run()
 	if err != nil {
 		if errors.Is(err, tea.ErrInterrupted) || ctx.Err() != nil {
-			return false, nil
+			return "", nil
 		}
-		return false, err
+		return "", err
 	}
-	m, ok := final.(model)
-	return ok && m.done, nil
+	m, _ := final.(model)
+	return m.updated, nil
 }
 
 type screen int
 
 const (
-	screenConnection screen = iota
+	screenHome screen = iota
+	screenFolder
+	screenProject
+	screenStart  // confirms what switching on would start
+	screenAdvice // shows what the configuration agent proposes
+
+	// The sections of a project. A new one goes through them in this order.
+	screenBoard
 	screenStates
-	screenDetails
-	screenSummary
+	screenWork
+	screenAgent
+	screenPublish
+	screenHours
 )
+
+var sectionNames = map[screen]string{
+	screenBoard: "Board", screenStates: "States", screenWork: "Work", screenAgent: "Agent", screenPublish: "Publish", screenHours: "Hours",
+}
 
 const (
-	keyKind       = "kind"
-	keyEndpoint   = "endpoint"
-	keyProject    = "project"
-	keyToken      = "token"
-	keyExpert     = "expert"
-	keyRepository = "repository"
-	keyBranch     = "branch"
-	keyChecks     = "checks"
-	keyComment    = "comment"
-	keyOnlyMine   = "only-mine"
-	keyModel      = "model"
+	keyFolder       = "folder"
+	keyKind         = "kind"
+	keyEndpoint     = "endpoint"
+	keyProject      = "project"
+	keyEnvFile      = "env-file"
+	keyTokenVar     = "token-var"
+	keyUserVar      = "user-var"
+	keyExpert       = "expert"
+	keyOnlyMine     = "only-mine"
+	keyExclude      = "exclude"
+	keyFilter       = "filter"
+	keyBranch       = "branch"
+	keyInstall      = "install"
+	keyChecks       = "checks"
+	keyOrchestrator = "orchestrator"
+	keyModel        = "model"
+	keyAtOnce       = "at-once"
+	keyInstructions = "instructions"
+	keyPublish      = "publish"
+	keyCI           = "ci"
+	keyRepository   = "repository"
+	keyTokenCommand = "token-command"
+	keyComment      = "comment"
+	keyFailure      = "failure"
+	keyHours        = "hours"
+	keyDays         = "days"
+	keyFrom         = "from"
+	keyTo           = "to"
+	keyTimezone     = "timezone"
 )
 
-type field struct {
-	key, label, help string
-	value            string
-	source           string // where a fixed value comes from
-	secret           bool
-	optional         bool
-	choices          []string // when set, value is one of them
-}
+var yesNo = []string{"yes", "no"}
 
-type form struct {
-	fields []field
-	at     int
-}
-
-func (f form) value(key string) string {
-	for _, field := range f.fields {
-		if field.key == key {
-			return strings.TrimSpace(field.value)
-		}
+func yes(value bool) string {
+	if value {
+		return "yes"
 	}
-	return ""
-}
-
-func (f form) problem() string {
-	for _, field := range f.fields {
-		if !field.optional && strings.TrimSpace(field.value) == "" {
-			return field.label + ": fill in this field"
-		}
-	}
-	return ""
-}
-
-// move selects the next field that can be edited.
-func (f *form) move(step int) {
-	for range f.fields {
-		f.at = (f.at + step + len(f.fields)) % len(f.fields)
-		if f.fields[f.at].source == "" {
-			return
-		}
-	}
-}
-
-func (f *form) edit(msg tea.Msg) {
-	field := &f.fields[f.at]
-	if field.source != "" {
-		return
-	}
-	var text string
-	switch msg := msg.(type) {
-	case tea.PasteMsg:
-		text = msg.Content
-	case tea.KeyPressMsg:
-		switch key := msg.String(); {
-		case len(field.choices) > 0:
-			step := map[string]int{"left": -1, "right": 1, "space": 1}[key]
-			at := slices.Index(field.choices, field.value) + step + len(field.choices)
-			field.value = field.choices[at%len(field.choices)]
-			return
-		case key == "ctrl+u":
-			field.value = ""
-			return
-		case key == "backspace":
-			if runes := []rune(field.value); len(runes) > 0 {
-				field.value = string(runes[:len(runes)-1])
-			}
-			return
-		}
-		text = msg.Text
-	}
-	if len(field.choices) == 0 {
-		field.value += strings.Map(func(r rune) rune {
-			if r < ' ' || r == 0x7f {
-				return -1
-			}
-			return r
-		}, text)
-	}
+	return "no"
 }
 
 type board interface {
@@ -162,310 +144,803 @@ type board interface {
 	domain.BoardReader
 }
 
+// row is one project of the list, as it was last seen.
+type row struct {
+	repo     string
+	settings project.Settings
+	status   service.Status
+	err      error
+}
+
 type model struct {
-	ctx        context.Context
-	opts       Options
-	screen     screen
-	connection form
-	form       form // project details
-	board      board
-	states     []StateRole
-	at         int // selected state
-	busy       string
-	problem    string
-	done       bool
-	width      int
-	height     int
+	ctx    context.Context
+	opts   Options
+	screen screen
+	form   form // of the current section
+	at     int  // selected project, section, or state
+
+	rows  []row
+	newer string
+
+	// The project that is open.
+	repo   string
+	saved  bool             // it has settings; otherwise it is being set up
+	stored project.Settings // as saved
+	draft  project.Settings // with the answers of the open section
+	board  board            // of the draft's connection; nil until it is read
+
+	orchestrators, models []string
+	listsRead             bool
+	advice                Advice
+	ready                 []domain.Issue // what switching on would start
+
+	busy, problem, notice string
+	updated               string
+	width, height         int
 }
 
-type connectedMsg struct {
-	board  board
-	states []domain.BoardState
-	err    error
+// resultMsg is how work done outside the screen comes back.
+type resultMsg struct {
+	apply func(*model) tea.Cmd
+	err   error
 }
 
-type checkedMsg struct {
-	repository string
-	err        error
+// lookedMsg is a new look at the projects.
+type lookedMsg struct {
+	rows []row
+	err  error
 }
 
-type writtenMsg struct{ err error }
+type versionMsg struct{ newer string }
+
+type tickMsg struct{}
 
 func newModel(ctx context.Context, opts Options) model {
-	fixed := func(key, label string, setting Setting) field {
-		f := field{key: key, label: label, value: setting.Value}
-		if setting.Value != "" {
-			f.source = setting.Source
-		}
-		return f
-	}
-	m := model{ctx: ctx, opts: opts, connection: form{fields: []field{
-		fixed(keyKind, "Tracker", opts.Kind),
-		fixed(keyEndpoint, "Site", opts.Endpoint),
-		fixed(keyProject, "Project", opts.Project),
-		fixed(keyToken, "Token", opts.Token),
-	}}}
-	kind := &m.connection.fields[0]
-	kind.help = "Where your board is."
-	for _, tracker := range opts.Trackers {
-		kind.choices = append(kind.choices, tracker.Kind)
-	}
-	if kind.value == "" && len(kind.choices) > 0 {
-		kind.value = kind.choices[0]
-	}
-	m.connection.fields[3].secret = true
-	if kind.source != "" {
-		m.connection.move(1)
-	}
-	m.describeTracker()
-	return m
+	return model{ctx: ctx, opts: opts, busy: "Reading your projects..."}
 }
 
-// describeTracker fits the connection questions to the chosen tracker. An
-// address the person typed stays.
-func (m *model) describeTracker() {
-	var chosen Tracker
-	untouched := []string{""}
-	for _, tracker := range m.opts.Trackers {
-		untouched = append(untouched, tracker.Endpoint)
-		if tracker.Kind == m.connection.value(keyKind) {
-			chosen = tracker
-		}
-	}
-	for i := range m.connection.fields {
-		switch f := &m.connection.fields[i]; f.key {
-		case keyEndpoint:
-			f.help = chosen.EndpointHelp
-			if f.source == "" && slices.Contains(untouched, f.value) {
-				f.value = chosen.Endpoint
+func (m model) Init() tea.Cmd {
+	open := func() tea.Msg {
+		return resultMsg{apply: func(m *model) tea.Cmd {
+			if m.opts.Repo == "" {
+				return nil
 			}
+			return m.open(m.opts.Repo)
+		}}
+	}
+	version := func() tea.Msg {
+		newer, err := m.opts.Newer(m.ctx)
+		if err != nil {
+			return versionMsg{} // offline; nothing else depends on it
+		}
+		return versionMsg{newer}
+	}
+	return tea.Batch(tea.Sequence(m.look, open), version, m.tick())
+}
+
+// tick asks for the next look at the projects.
+func (m model) tick() tea.Cmd {
+	if m.opts.Refresh <= 0 {
+		return nil
+	}
+	return tea.Tick(m.opts.Refresh, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+// look reads the list and every project's service.
+func (m model) look() tea.Msg {
+	repos, err := project.List()
+	if err != nil {
+		return lookedMsg{err: err}
+	}
+	rows := make([]row, len(repos))
+	for i, repo := range repos {
+		rows[i].repo = repo
+		if rows[i].settings, rows[i].err = project.Load(repo); rows[i].err == nil {
+			rows[i].status, rows[i].err = m.opts.Services.Status(m.ctx, repo)
+		}
+	}
+	return lookedMsg{rows: rows}
+}
+
+// do shows text while work runs, then applies its result.
+func (m *model) do(text string, work func() (func(*model) tea.Cmd, error)) tea.Cmd {
+	m.busy = text
+	return func() tea.Msg {
+		apply, err := work()
+		return resultMsg{apply, err}
+	}
+}
+
+// open shows a project, or starts its setup when it has none.
+func (m *model) open(folder string) tea.Cmd {
+	ctx := m.ctx
+	return m.do("Reading the repository...", func() (func(*model) tea.Cmd, error) {
+		repo, err := Repository(ctx, folder)
+		if err != nil {
+			return nil, err
+		}
+		settings, err := project.Load(repo)
+		saved := err == nil
+		if errors.Is(err, os.ErrNotExist) {
+			settings, err = firstSettings(ctx, repo), nil
+		}
+		if err == nil && saved {
+			err = project.Remember(repo)
+		}
+		return func(m *model) tea.Cmd {
+			m.repo, m.saved, m.stored, m.draft, m.board, m.at = repo, saved, settings, settings, nil, 0
+			if saved {
+				m.screen = screenProject
+				return m.look
+			}
+			m.notice = "This repository is not set up yet."
+			return m.enter(screenBoard)
+		}, err
+	})
+}
+
+// enter opens a section of the draft, after reading what it shows.
+func (m *model) enter(section screen) tea.Cmd {
+	ctx, draft := m.ctx, m.draft
+	switch {
+	case (section == screenStates || section == screenWork) && m.board == nil:
+		return m.do("Reading the board...", func() (func(*model) tea.Cmd, error) {
+			tracker, states, err := readBoard(ctx, m.opts.Connect, draft)
+			return func(m *model) tea.Cmd { m.board, m.draft.States = tracker, states; return m.enter(section) }, err
+		})
+	case section == screenAgent && !m.listsRead:
+		return m.do("Reading the agents and models of OpenCode...", func() (func(*model) tea.Cmd, error) {
+			orchestrators, models, err := openCodeLists(ctx)
+			return func(m *model) tea.Cmd {
+				m.orchestrators, m.models, m.listsRead = orchestrators, models, true
+				return m.enter(section)
+			}, err
+		})
+	}
+	if section == screenAgent && !m.saved && !slices.Contains(m.orchestrators, m.draft.Orchestrator) {
+		m.draft.Orchestrator = "" // the proposed one is not installed
+	}
+	m.screen, m.at, m.form = section, 0, form{}
+	if section != screenStates {
+		m.form.fields = m.fields(section)
+	}
+	return nil
+}
+
+func readBoard(ctx context.Context, connect func(project.Settings) (domain.TrackerAdapter, error), s project.Settings) (board, []project.StateRole, error) {
+	tracker, err := connect(s)
+	if err != nil {
+		return nil, nil, err
+	}
+	reader, ok := tracker.(board)
+	if !ok {
+		return nil, nil, ErrNoBoard
+	}
+	states, err := reader.FetchBoardStates(ctx)
+	if err == nil && len(states) == 0 {
+		err = fmt.Errorf("project %s has no states, or the token cannot see them", s.Project)
+	}
+	return reader, withRoles(states, s.States), err
+}
+
+// withRoles gives the states of the board the roles they already had. A board
+// with none of the known states gets a new suggestion.
+func withRoles(states []domain.BoardState, known []project.StateRole) []project.StateRole {
+	out := make([]project.StateRole, len(states))
+	kept := false
+	for i, state := range states {
+		out[i].Name = state.Name
+		if at := slices.IndexFunc(known, func(k project.StateRole) bool { return strings.EqualFold(k.Name, state.Name) }); at >= 0 {
+			out[i].Role, kept = known[at].Role, true
+		}
+	}
+	if !kept {
+		return project.Suggest(states)
+	}
+	return out
+}
+
+// tracker returns what the interface knows of the chosen tracker kind.
+func (m *model) tracker(kind string) Tracker {
+	for _, tracker := range m.opts.Trackers {
+		if tracker.Kind == kind {
+			return tracker
+		}
+	}
+	return Tracker{}
+}
+
+// fields returns the questions of a section, answered by the draft.
+func (m *model) fields(section screen) []field {
+	s := m.draft
+	switch section {
+	case screenFolder:
+		return []field{{key: keyFolder, label: "Folder", help: "Folder of a Git repository on this computer."}}
+	case screenBoard:
+		var kinds []string
+		for _, tracker := range m.opts.Trackers {
+			kinds = append(kinds, tracker.Kind)
+		}
+		if s.Kind == "" && len(kinds) > 0 {
+			s.Kind = kinds[0]
+			if slices.Contains(kinds, "jira") {
+				s.Kind = "jira"
+			}
+		}
+		chosen := m.tracker(s.Kind)
+		if s.Endpoint == "" {
+			s.Endpoint = chosen.Endpoint
+		}
+		fields := []field{
+			{key: keyKind, label: "Tracker", help: "Where your board is.", value: s.Kind, choices: kinds},
+			{key: keyEndpoint, label: "Site", value: s.Endpoint},
+			{key: keyProject, label: "Project", value: s.Project},
+			{key: keyEnvFile, label: ".env file", value: s.EnvFile, help: "File that holds the token. Sortie reads it from there each time and never copies it."},
+			{key: keyTokenVar, label: "Token variable", value: s.TokenVar},
+			{key: keyUserVar, label: "Email variable", value: s.UserVar, none: "(none)", optional: true},
+		}
+		fitBoard(fields, chosen)
+		return fields
+	case screenWork:
+		var fields []field
+		if project.StateFor(s.States, project.RoleQuestion) != "" {
+			fields = append(fields, field{key: keyExpert, label: "Expert", value: s.Expert, help: "Full name of the person who answers the agents' questions, or their email or username."})
+		}
+		return append(fields,
+			field{key: keyOnlyMine, label: "Only my issues", value: yes(s.OnlyMine), choices: yesNo, help: "Work only on issues assigned to the owner of the token."},
+			field{key: keyExclude, label: "Label to skip", value: s.ExcludeLabel, optional: true, help: "Issues with this label are yours: Sortie never takes them."},
+			field{key: keyFilter, label: "Extra filter", value: s.ExtraFilter, optional: true, help: strings.TrimSpace("Take only issues that also match this. " + m.tracker(s.Kind).FilterHelp)},
+			field{key: keyBranch, label: "Shared branch", value: s.Branch, help: "Branch on origin that work starts from and is published to, for example staging."},
+			field{key: keyInstall, label: "Install", value: s.Install, optional: true, help: "Command that installs the dependencies in the worktree of each issue, for example: npm ci"},
+			field{key: keyChecks, label: "Checks", value: s.Checks, help: "Command that must pass before a publish, for example: npm run lint && npm test"},
+		)
+	case screenAgent:
+		return []field{
+			{key: keyOrchestrator, label: "Orchestrator", value: s.Orchestrator, none: "(the default of OpenCode)", optional: true, choices: choices(m.orchestrators, s.Orchestrator), help: "Agent that leads the work on each issue. Type part of a name to find it."},
+			{key: keyModel, label: "Model", value: s.Model, none: "(the one gentle-ai or OpenCode set)", optional: true, choices: choices(m.models, s.Model), help: "Model of the orchestrator, from the providers you are signed in to in OpenCode. Its subagents keep their own. Type part of a name to find it."},
+			{key: keyAtOnce, label: "Issues at once", value: strconv.Itoa(s.AtOnce), help: "How many issues can be worked on at the same time. Issues that depend on another wait for it."},
+			{key: keyInstructions, label: "Instructions", value: s.Instructions, optional: true, help: "Anything every agent of this project must know, in your own words."},
+		}
+	case screenPublish:
+		return []field{
+			{key: keyPublish, label: "Publish", value: s.Publish, choices: []string{project.PublishAutomatic, project.PublishCommand}, help: "automatic: Sortie pushes finished work and moves the issue once CI passes. command: you run sortie publish."},
+			{key: keyCI, label: "CI", value: s.CI, choices: choices(m.opts.CIKinds, s.CI)[1:], help: "Service that runs your checks after a push."},
+			{key: keyRepository, label: "CI repository", value: s.CIRepository, optional: true, help: "owner/name"},
+			{key: keyTokenCommand, label: "CI token command", value: s.CITokenCommand, optional: true, help: "Command that prints a token able to read the CI. With several accounts in gh: gh auth token --user NAME"},
+			{key: keyComment, label: "Comment", value: s.Comment, help: "Comment left on the issue after a publish. Keep {{ .merge }}, the commit."},
+			{key: keyFailure, label: "Failure comment", value: s.FailureComment, optional: true, help: "Comment left when a publish cannot be completed. Empty uses a standard text."},
+		}
+	case screenHours:
+		hours := project.Schedule{Days: []string{"mon", "tue", "wed", "thu", "fri"}, From: "08:00", To: "18:00"}
+		if s.Schedule != nil {
+			hours = *s.Schedule
+		}
+		return []field{
+			{key: keyHours, label: "Working hours", value: yes(s.Schedule != nil), choices: yesNo, help: "no: Sortie works at any time. yes: outside these hours it starts no new issue, and finishes the one it has."},
+			{key: keyDays, label: "Days", value: strings.Join(hours.Days, " "), help: "From mon to sun, separated by spaces."},
+			{key: keyFrom, label: "From", value: hours.From, help: "For example 08:00"},
+			{key: keyTo, label: "To", value: hours.To, help: "For example 18:00. An hour before From is of the next day."},
+			{key: keyTimezone, label: "Time zone", value: hours.Timezone, optional: true, help: "For example America/Guayaquil. Empty uses the one of this computer."},
+		}
+	}
+	return nil
+}
+
+// choices adds the empty choice, and the current value when it is not among
+// the options any more.
+func choices(options []string, current string) []string {
+	out := append([]string{""}, options...)
+	if !slices.Contains(out, current) {
+		out = append(out, current)
+	}
+	return out
+}
+
+// fitBoard fits the connection questions to the tracker and to the variables
+// of the .env file.
+func fitBoard(fields []field, chosen Tracker) {
+	f := form{fields: fields}
+	var names []string
+	if path, err := absolute(f.value(keyEnvFile), ""); err == nil && regular(path) {
+		names, _ = config.EnvVarNames(path) //nolint:errcheck // an unreadable file offers no variables, and is reported when connecting
+	}
+	for i := range fields {
+		switch field := &fields[i]; field.key {
+		case keyEndpoint:
+			field.help = chosen.EndpointHelp
 		case keyProject:
-			f.help = chosen.ProjectHelp
-		case keyToken:
-			f.help = strings.TrimSpace(chosen.TokenHelp + " It is saved outside the workflow file.")
+			field.help = chosen.ProjectHelp
+		case keyTokenVar:
+			field.help, field.choices = "Variable of that file with the token. "+chosen.TokenHelp, names
+			if len(names) > 0 && !slices.Contains(names, field.value) {
+				field.value = likelyVariable(names, chosen.Kind)
+			}
+		case keyUserVar:
+			field.help, field.choices = "Only when the token variable holds the token alone: the variable with the email of its account.", append([]string{""}, names...)
+			if !slices.Contains(field.choices, field.value) {
+				field.value = ""
+			}
 		}
 	}
 }
 
-func (m model) Init() tea.Cmd { return nil }
-
-// openDetails builds the questions the chosen roles need, keeping the answers
-// already given.
-func (m *model) openDetails() {
-	old := m.form
-	m.form = form{}
-	add := func(f field) {
-		if i := slices.IndexFunc(old.fields, func(o field) bool { return o.key == f.key }); i >= 0 {
-			f.value = old.fields[i].value
+// likelyVariable returns the name that looks most like the tracker's token.
+func likelyVariable(names []string, kind string) string {
+	best, points := names[0], 0
+	for _, name := range names {
+		n := 0
+		for _, word := range []string{kind, "TOKEN", "KEY"} {
+			if strings.Contains(strings.ToUpper(name), strings.ToUpper(word)) {
+				n++
+			}
 		}
-		m.form.fields = append(m.form.fields, f)
+		if strings.Contains(strings.ToUpper(name), strings.ToUpper(kind)) {
+			n += 2
+		}
+		if n > points {
+			best, points = name, n
+		}
 	}
-	if stateFor(m.states, RoleQuestion) != "" {
-		add(field{key: keyExpert, label: "Expert", help: "Full name of the person who answers the agents' questions, or their email or username."})
-	}
-	add(field{key: keyRepository, label: "Repository", help: "Folder of your local clone. Each issue gets its own worktree of it."})
-	add(field{key: keyBranch, label: "Shared branch", help: "Branch on origin that work starts from and is published to, for example staging."})
-	if stateFor(m.states, RolePublished) != "" {
-		add(field{key: keyChecks, label: "Checks", help: "Command that must pass before a publish, for example: npm ci && npm test"})
-		add(field{key: keyComment, label: "Publish comment", help: "Comment left on the issue after a publish. Keep {{ .merge }}, the commit.", value: m.opts.Comment})
-	}
-	if m.board != nil && m.board.OwnIssuesFilter() != "" {
-		add(field{key: keyOnlyMine, label: "Only my issues", help: "Work only on issues assigned to the owner of the token.", value: "yes", choices: []string{"yes", "no"}})
-	}
-	add(field{key: keyModel, label: "Model", help: "Model id for OpenCode, for example anthropic/claude-sonnet-5. Empty uses its default.", optional: true})
-	m.screen = screenDetails
+	return best
 }
 
-func (m model) plan() Plan {
-	plan := Plan{
-		Kind:       m.connection.value(keyKind),
-		Endpoint:   strings.TrimRight(m.connection.value(keyEndpoint), "/"),
-		Project:    m.connection.value(keyProject),
-		Token:      m.connection.value(keyToken),
-		States:     m.states,
-		Expert:     m.form.value(keyExpert),
-		Repository: m.form.value(keyRepository),
-		Branch:     m.form.value(keyBranch),
-		Checks:     m.form.value(keyChecks),
-		Comment:    m.form.value(keyComment),
-		Model:      m.form.value(keyModel),
+// absolute returns the path a person wrote, read from the repository when it
+// is relative.
+func absolute(path, repo string) (string, error) {
+	path, err := config.ExpandPath(path, false)
+	if err != nil || filepath.IsAbs(path) || repo == "" {
+		return path, err
 	}
-	if m.board != nil && m.form.value(keyOnlyMine) == "yes" {
-		plan.QueryFilter = m.board.OwnIssuesFilter()
+	return filepath.Join(repo, path), nil
+}
+
+// answer puts the answers of the open section in the draft.
+func (m *model) answer() error {
+	s, f := &m.draft, m.form
+	switch m.screen {
+	case screenBoard:
+		file, err := absolute(f.value(keyEnvFile), m.repo)
+		if err != nil {
+			return err
+		}
+		s.Kind, s.Project, s.EnvFile = f.value(keyKind), f.value(keyProject), file
+		s.Endpoint = strings.TrimRight(f.value(keyEndpoint), "/")
+		s.TokenVar, s.UserVar = strings.TrimPrefix(f.value(keyTokenVar), "$"), f.value(keyUserVar)
+	case screenWork:
+		s.Expert, s.OnlyMine = f.value(keyExpert), f.value(keyOnlyMine) == "yes"
+		s.ExcludeLabel, s.ExtraFilter = f.value(keyExclude), f.value(keyFilter)
+		s.Branch, s.Install, s.Checks = f.value(keyBranch), f.value(keyInstall), f.value(keyChecks)
+	case screenAgent:
+		n, err := strconv.Atoi(f.value(keyAtOnce))
+		if err != nil || n < 1 {
+			return errors.New("issues at once: write a number from 1")
+		}
+		s.AtOnce, s.Orchestrator, s.Model, s.Instructions = n, f.value(keyOrchestrator), f.value(keyModel), f.value(keyInstructions)
+	case screenPublish:
+		s.Publish, s.CI, s.CIRepository, s.CITokenCommand = f.value(keyPublish), f.value(keyCI), f.value(keyRepository), f.value(keyTokenCommand)
+		s.Comment, s.FailureComment = f.value(keyComment), f.value(keyFailure)
+	case screenHours:
+		s.Schedule = nil
+		if f.value(keyHours) == "yes" {
+			s.Schedule = &project.Schedule{Days: strings.Fields(strings.ToLower(strings.ReplaceAll(f.value(keyDays), ",", " "))), From: f.value(keyFrom), To: f.value(keyTo), Timezone: f.value(keyTimezone)}
+			_, err := schedule(*s)
+			return err
+		}
 	}
-	return plan
+	if m.board != nil {
+		s.QueryFilter = m.board.IssueFilter(domain.IssueFilter{OwnOnly: s.OnlyMine, ExcludeLabel: s.ExcludeLabel, Extra: s.ExtraFilter})
+	}
+	return nil
+}
+
+// schedule returns the project's hours as Sortie reads them.
+func schedule(s project.Settings) (*config.Schedule, error) {
+	if s.Schedule == nil {
+		return nil, nil //nolint:nilnil // no hours is a valid answer
+	}
+	days := make([]any, len(s.Schedule.Days))
+	for i, day := range s.Schedule.Days {
+		days[i] = day
+	}
+	return config.ParseSchedule(map[string]any{"days": days, "from": s.Schedule.From, "to": s.Schedule.To, "timezone": s.Schedule.Timezone})
+}
+
+// next leaves the open section with its answers, once they hold.
+func (m *model) next() tea.Cmd {
+	if m.screen == screenStates {
+		m.problem = project.RolesProblem(m.draft.States)
+	} else {
+		m.problem = m.form.problem()
+	}
+	if m.problem != "" {
+		return nil
+	}
+	if err := m.answer(); err != nil {
+		m.problem = err.Error()
+		return nil
+	}
+	ctx, repo, draft, tracker := m.ctx, m.repo, m.draft, m.board
+	connect, checkCI := m.opts.Connect, m.opts.CheckCI
+	switch m.screen {
+	case screenBoard:
+		return m.do("Reading the board...", func() (func(*model) tea.Cmd, error) {
+			tracker, states, err := readBoard(ctx, connect, draft)
+			return func(m *model) tea.Cmd {
+				m.board, m.draft.States = tracker, states
+				m.draft.QueryFilter = tracker.IssueFilter(domain.IssueFilter{OwnOnly: draft.OnlyMine, ExcludeLabel: draft.ExcludeLabel, Extra: draft.ExtraFilter})
+				if m.saved && project.RolesProblem(states) != "" {
+					return m.enter(screenStates)
+				}
+				return m.leave()
+			}, err
+		})
+	case screenWork:
+		return m.do("Checking...", func() (func(*model) tea.Cmd, error) {
+			return (*model).leave, checkWork(ctx, repo, tracker, connect, draft)
+		})
+	case screenPublish:
+		if draft.Publish != project.PublishAutomatic {
+			if !draft.Publishes() {
+				m.problem = fmt.Sprintf("to publish with the command, give a state the use %q", project.RolePublished)
+				return nil
+			}
+			break
+		}
+		return m.do("Reading the CI...", func() (func(*model) tea.Cmd, error) {
+			// A CI can be added after the setup; switching on demands it.
+			err := checkCI(ctx, draft)
+			if errors.Is(err, ErrNoCI) {
+				err = nil
+			}
+			return (*model).leave, err
+		})
+	}
+	return m.leave()
+}
+
+// leave goes on to the next section of a new project, or saves one that is
+// already set up.
+func (m *model) leave() tea.Cmd {
+	if m.saved || m.screen == screenHours {
+		return m.save()
+	}
+	return m.enter(m.screen + 1)
+}
+
+// save writes the draft. A Sortie at work gets it too.
+func (m *model) save() tea.Cmd {
+	ctx, repo, draft, stored, saved := m.ctx, m.repo, m.draft, m.stored, m.saved
+	check, services := m.opts.Check, m.opts.Services
+	return m.do("Saving...", func() (func(*model) tea.Cmd, error) {
+		var err error
+		if draft.Port == 0 {
+			if draft.Port, err = project.FreePort(); err != nil {
+				return nil, err
+			}
+		}
+		if err := project.Save(repo, draft, check); err != nil {
+			return nil, err
+		}
+		notice := "Saved."
+		if !saved {
+			notice = "Saved in " + project.Dir + ", which Git ignores. Press s to switch the project on."
+		} else if draft.NeedsRestart(stored) {
+			// An agent at work continues its session afterwards.
+			if status, err := services.Status(ctx, repo); err == nil && status.On {
+				if _, err := services.On(ctx, repo); err != nil {
+					return nil, fmt.Errorf("saved, but Sortie did not start again: %w", err)
+				}
+				notice = "Saved, and Sortie started again with the change."
+			}
+		}
+		return func(m *model) tea.Cmd {
+			m.draft, m.stored, m.saved, m.notice = draft, draft, true, notice
+			m.screen, m.at = screenProject, 0
+			return m.look
+		}, nil
+	})
+}
+
+func checkWork(ctx context.Context, repo string, tracker domain.TrackerAdapter, connect func(project.Settings) (domain.TrackerAdapter, error), s project.Settings) error {
+	if s.Expert != "" {
+		problem, err := checkExpert(ctx, tracker, s.Expert)
+		if err == nil && problem != "" {
+			err = errors.New(problem)
+		}
+		if err != nil {
+			return fmt.Errorf("expert: %w", err)
+		}
+	}
+	if !hasBranch(ctx, repo, s.Branch) {
+		return fmt.Errorf("shared branch: the repository has no origin/%s; if the branch is new, run git fetch first", s.Branch)
+	}
+	if _, err := readyIssues(ctx, connect, s); err != nil {
+		return fmt.Errorf("extra filter: %w", err)
+	}
+	return nil
+}
+
+// readyIssues returns the issues Sortie would look at now.
+func readyIssues(ctx context.Context, connect func(project.Settings) (domain.TrackerAdapter, error), s project.Settings) ([]domain.Issue, error) {
+	tracker, err := connect(s)
+	if err != nil {
+		return nil, err
+	}
+	return tracker.FetchCandidateIssues(ctx)
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-	case connectedMsg:
+	case resultMsg:
 		m.busy = ""
+		if msg.err != nil {
+			m.problem = redact.Mask(msg.err.Error())
+			return m, nil
+		}
+		cmd := msg.apply(&m)
+		return m, cmd
+	case lookedMsg:
 		if msg.err != nil {
 			m.problem = redact.Mask(msg.err.Error())
 			break
 		}
-		m.board, m.states, m.at, m.screen = msg.board, Suggest(msg.states), 0, screenStates
-	case checkedMsg:
-		m.busy = ""
-		if msg.err != nil {
-			m.problem = redact.Mask(msg.err.Error())
-			break
+		m.rows = msg.rows
+		if m.screen == screenHome {
+			m.at = min(m.at, max(len(m.rows)-1, 0))
 		}
-		for i := range m.form.fields {
-			if m.form.fields[i].key == keyRepository {
-				m.form.fields[i].value = msg.repository
-			}
-		}
-		m.screen = screenSummary
-	case writtenMsg:
-		m.busy = ""
-		if msg.err != nil {
-			m.problem = redact.Mask(msg.err.Error())
-			break
-		}
-		m.done = true
-		return m, tea.Quit
+	case tickMsg:
+		return m, tea.Batch(m.look, m.tick())
+	case versionMsg:
+		m.newer = msg.newer
 	case tea.PasteMsg:
-		if form := m.currentForm(); form != nil && m.busy == "" {
-			form.edit(msg)
+		if m.busy == "" && len(m.form.fields) > 0 && m.inForm() {
+			m.edit(msg)
 		}
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
 		if m.busy == "" {
-			m.problem = ""
-			return m.key(msg)
+			m.problem, m.notice = "", ""
+			cmd := m.key(msg)
+			return m, cmd
 		}
 	}
 	return m, nil
 }
 
-func (m *model) currentForm() *form {
-	switch m.screen {
-	case screenConnection:
-		return &m.connection
-	case screenDetails:
-		return &m.form
-	default:
-		return nil
-	}
+func (m *model) inForm() bool {
+	return m.screen == screenFolder || m.screen >= screenBoard && m.screen != screenStates
 }
 
-func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
+func (m *model) edit(msg tea.Msg) {
+	kind := m.form.value(keyKind)
+	m.form.edit(msg)
+	if m.screen != screenBoard {
+		return
+	}
+	chosen := m.tracker(m.form.value(keyKind))
+	if chosen.Kind != kind && slices.Contains([]string{"", m.tracker(kind).Endpoint}, m.form.value(keyEndpoint)) {
+		m.form.set(keyEndpoint, chosen.Endpoint)
+	}
+	fitBoard(m.form.fields, chosen)
+}
+
+// selected moves through n lines.
+func (m *model) selected(key string, n int) bool {
+	step := map[string]int{"up": -1, "shift+tab": -1, "down": 1, "tab": 1}[key]
+	if step == 0 || n == 0 {
+		return false
+	}
+	m.at = (m.at + step + n) % n
+	return true
+}
+
+func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
+	key := msg.String()
+	switch m.screen {
+	case screenHome:
+		return m.homeKey(key)
+	case screenProject:
+		return m.projectKey(key)
+	case screenStart:
+		if key == "enter" {
+			return m.switchOn()
+		}
+		if key == "esc" {
+			m.screen = screenProject
+		}
+		return nil
+	case screenAdvice:
+		return m.adviceKey(key)
+	}
+
+	switch key {
 	case "enter":
+		if m.screen == screenFolder {
+			if m.problem = m.form.problem(); m.problem != "" {
+				return nil
+			}
+			folder, err := absolute(m.form.value(keyFolder), "")
+			if err != nil {
+				m.problem = err.Error()
+				return nil
+			}
+			return m.open(folder)
+		}
 		return m.next()
 	case "esc":
-		if m.screen > screenConnection {
-			m.screen--
-		}
-		return m, nil
-	}
-
-	if form := m.currentForm(); form != nil {
-		switch msg.String() {
-		case "up", "shift+tab":
-			form.move(-1)
-		case "down", "tab":
-			form.move(1)
-		default:
-			form.edit(msg)
-			if m.screen == screenConnection {
-				m.describeTracker()
+		switch {
+		case m.saved && m.screen != screenFolder:
+			m.draft, m.board, m.screen, m.at = m.stored, nil, screenProject, 0
+		case m.screen > screenBoard:
+			if err := m.answer(); err != nil && m.screen != screenHours {
+				m.problem = err.Error()
+				return nil
 			}
+			return m.enter(m.screen - 1)
+		default:
+			m.screen, m.at = screenHome, 0
 		}
-		return m, nil
-	}
-	if m.screen == screenStates && len(m.states) > 0 {
-		role := &m.states[m.at].Role
-		switch msg.String() {
-		case "up", "shift+tab":
-			m.at = (m.at + len(m.states) - 1) % len(m.states)
-		case "down", "tab":
-			m.at = (m.at + 1) % len(m.states)
-		case "left":
-			*role = (*role + roleCount - 1) % roleCount
-		case "right", "space":
-			*role = (*role + 1) % roleCount
+		return nil
+	case "ctrl+a":
+		if m.screen == screenWork {
+			ctx, repo, chosen := m.ctx, m.repo, m.draft.Model
+			return m.do("An agent is reading how the repository is built. It can take some minutes...", func() (func(*model) tea.Cmd, error) {
+				advice, err := advise(ctx, repo, chosen)
+				return func(m *model) tea.Cmd { m.advice, m.screen = advice, screenAdvice; return nil }, err
+			})
 		}
 	}
-	return m, nil
-}
-
-// next leaves the current screen forward, once its answers hold.
-func (m model) next() (tea.Model, tea.Cmd) {
-	if form := m.currentForm(); form != nil {
-		if m.problem = form.problem(); m.problem != "" {
-			return m, nil
+	if m.screen == screenStates {
+		if len(m.draft.States) == 0 || m.selected(key, len(m.draft.States)) {
+			return nil
 		}
+		if step := map[string]int{"left": -1, "right": 1, "space": 1}[key]; step != 0 {
+			// The saved settings share the list until the first change.
+			m.draft.States = slices.Clone(m.draft.States)
+			role := &m.draft.States[m.at].Role
+			*role = role.Next(step)
+		}
+		return nil
 	}
-	plan := m.plan()
-	switch m.screen {
-	case screenConnection:
-		m.busy = "Reading the board..."
-		return m, func() tea.Msg { return connect(m.ctx, m.opts.Connect, plan) }
-	case screenStates:
-		if m.problem = rolesProblem(m.states); m.problem == "" {
-			m.openDetails()
-		}
-		return m, nil
-	case screenDetails:
-		m.busy = "Checking..."
-		return m, func() tea.Msg { return checkDetails(m.ctx, m.board, plan) }
+	switch key {
+	case "up", "shift+tab":
+		m.form.move(-1)
+	case "down", "tab":
+		m.form.move(1)
 	default:
-		m.busy = "Writing the workflow..."
-		return m, func() tea.Msg { return writtenMsg{m.opts.Write(plan)} }
+		m.edit(msg)
 	}
+	return nil
 }
 
-func connect(ctx context.Context, open func(Plan) (domain.TrackerAdapter, error), plan Plan) connectedMsg {
-	tracker, err := open(plan)
-	if err != nil {
-		return connectedMsg{err: err}
+func (m *model) homeKey(key string) tea.Cmd {
+	if m.selected(key, len(m.rows)) {
+		return nil
 	}
-	reader, ok := tracker.(board)
-	if !ok {
-		return connectedMsg{err: ErrNoBoard}
+	switch key {
+	case "enter":
+		if len(m.rows) > 0 {
+			return m.open(m.rows[m.at].repo)
+		}
+		m.saved = false
+		return m.enter(screenFolder)
+	case "a":
+		m.saved = false
+		return m.enter(screenFolder)
+	case "x":
+		if len(m.rows) > 0 {
+			return m.forget(m.rows[m.at])
+		}
+	case "u":
+		if m.newer == "" {
+			return nil
+		}
+		ctx, version, update := m.ctx, m.newer, m.opts.Update
+		return m.do("Installing version "+version+"...", func() (func(*model) tea.Cmd, error) {
+			return func(m *model) tea.Cmd { m.updated = version; return tea.Quit }, update(ctx, version)
+		})
+	case "q", "esc":
+		return tea.Quit
 	}
-	states, err := reader.FetchBoardStates(ctx)
-	if err == nil && len(states) == 0 {
-		err = fmt.Errorf("project %s has no states, or the token cannot see them", plan.Project)
-	}
-	return connectedMsg{board: reader, states: states, err: err}
+	return nil
 }
 
-func checkDetails(ctx context.Context, tracker domain.TrackerAdapter, plan Plan) checkedMsg {
-	if plan.Expert != "" {
-		problem, err := checkExpert(ctx, tracker, plan.Expert)
-		if err == nil && problem != "" {
-			err = errors.New(problem)
+func (m *model) forget(item row) tea.Cmd {
+	if item.status.On {
+		m.problem = "Switch the project off before you take it off the list."
+		return nil
+	}
+	return m.do("Saving...", func() (func(*model) tea.Cmd, error) {
+		return func(m *model) tea.Cmd {
+			m.at, m.notice = 0, "Off the list. Its files are still in "+filepath.Join(item.repo, project.Dir)
+			return m.look
+		}, project.Forget(item.repo)
+	})
+}
+
+// current returns the last look at the open project.
+func (m *model) current() row {
+	for _, row := range m.rows {
+		if row.repo == m.repo {
+			return row
 		}
-		if err != nil {
-			return checkedMsg{err: fmt.Errorf("expert: %w", err)}
+	}
+	return row{repo: m.repo}
+}
+
+func (m *model) projectKey(key string) tea.Cmd {
+	if m.selected(key, len(sectionNames)) {
+		return nil
+	}
+	ctx, repo, stored := m.ctx, m.repo, m.stored
+	switch key {
+	case "enter":
+		return m.enter(screenBoard + screen(m.at))
+	case "s":
+		if m.current().status.On {
+			services := m.opts.Services
+			return m.do("Switching off...", func() (func(*model) tea.Cmd, error) {
+				return func(m *model) tea.Cmd { m.notice = "The project is off."; return m.look }, services.Off(ctx, repo)
+			})
+		}
+		connect, checkCI := m.opts.Connect, m.opts.CheckCI
+		return m.do("Reading which issues are ready...", func() (func(*model) tea.Cmd, error) {
+			if stored.Publish == project.PublishAutomatic {
+				if err := checkCI(ctx, stored); err != nil {
+					return nil, err
+				}
+			}
+			issues, err := readyIssues(ctx, connect, stored)
+			return func(m *model) tea.Cmd { m.ready, m.screen = issues, screenStart; return nil }, err
+		})
+	case "esc":
+		m.screen, m.at = screenHome, 0
+	case "q":
+		return tea.Quit
+	}
+	return nil
+}
+
+func (m *model) switchOn() tea.Cmd {
+	ctx, repo, services := m.ctx, m.repo, m.opts.Services
+	return m.do("Switching on...", func() (func(*model) tea.Cmd, error) {
+		note, err := services.On(ctx, repo)
+		return func(m *model) tea.Cmd {
+			m.screen, m.notice = screenProject, "The project is on, and starts with the computer."
+			if note != "" {
+				m.notice = "The project is on. " + note
+			}
+			return m.look
+		}, err
+	})
+}
+
+func (m *model) adviceKey(key string) tea.Cmd {
+	if key != "enter" && key != "c" && key != "esc" {
+		return nil
+	}
+	m.screen = screenWork
+	if key == "esc" {
+		return nil
+	}
+	for key, value := range map[string]string{keyBranch: m.advice.Branch, keyInstall: m.advice.Install, keyChecks: m.advice.Checks} {
+		if value != "" {
+			m.form.set(key, value)
 		}
 	}
-	repository, err := config.ExpandPath(plan.Repository, false)
-	if err == nil {
-		repository, err = filepath.Abs(repository)
+	m.notice = "Look over the answers, then press enter."
+	if key == "c" && m.advice.CI != "" {
+		if err := writeCI(m.repo, m.advice.CI); err != nil {
+			m.problem = err.Error()
+			return nil
+		}
+		m.notice = "Created " + ciFile + ". Commit it to the shared branch before you publish automatically."
 	}
-	if err != nil {
-		return checkedMsg{err: fmt.Errorf("repository: %w", err)}
-	}
-	git := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repository}, args...)...) //nolint:gosec // the operator names their own repository
-		result, err := procutil.RunCapture(ctx, cmd, procutil.DefaultStopGrace, procutil.CaptureParams{})
-		return errors.Join(err, result.WaitErr)
-	}
-	if git("rev-parse", "--git-dir") != nil {
-		return checkedMsg{err: fmt.Errorf("repository: %s is not a Git repository", repository)}
-	}
-	if git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+plan.Branch+"^{commit}") != nil {
-		return checkedMsg{err: fmt.Errorf("shared branch: the repository has no origin/%s; if the branch is new, run git fetch first", plan.Branch)}
-	}
-	return checkedMsg{repository: repository}
+	return nil
 }
 
 var (
@@ -473,41 +948,66 @@ var (
 	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
 	dimStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	errorStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
-	roleStyles    = [roleCount]lipgloss.Style{
-		RoleNone:      dimStyle,
-		RoleStart:     lipgloss.NewStyle().Foreground(lipgloss.Color("10")),
-		RoleWorking:   lipgloss.NewStyle().Foreground(lipgloss.Color("12")),
-		RoleQuestion:  lipgloss.NewStyle().Foreground(lipgloss.Color("11")),
-		RoleReview:    lipgloss.NewStyle().Foreground(lipgloss.Color("13")),
-		RolePublished: lipgloss.NewStyle().Foreground(lipgloss.Color("14")),
-		RoleDone:      lipgloss.NewStyle().Foreground(lipgloss.Color("7")),
+	goodStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
+	roleStyles    = map[project.Role]lipgloss.Style{
+		project.RoleNone:      dimStyle,
+		project.RoleStart:     goodStyle,
+		project.RoleWorking:   lipgloss.NewStyle().Foreground(lipgloss.Color("12")),
+		project.RoleQuestion:  lipgloss.NewStyle().Foreground(lipgloss.Color("11")),
+		project.RoleReview:    lipgloss.NewStyle().Foreground(lipgloss.Color("13")),
+		project.RolePublished: lipgloss.NewStyle().Foreground(lipgloss.Color("14")),
+		project.RoleDone:      lipgloss.NewStyle().Foreground(lipgloss.Color("7")),
 	}
 )
 
 func (m model) View() tea.View {
 	var title, body, help, keys string
 	switch m.screen {
-	case screenConnection:
-		title, keys = "1 of 4: Connect to your board", "up/down move, left/right change the tracker, enter continue, ctrl+c quit"
-		body, help = m.connection.view()
-		if slices.ContainsFunc(m.connection.fields, func(f field) bool { return f.source != "" }) {
-			help = strings.TrimSpace(help + "\nA value marked \"from\" overrides the workflow. Change it in your environment or in the file SORTIE_ENV_FILE names.")
+	case screenHome:
+		title, keys = "Your projects", "up/down move, enter open, a add a project, x take off the list, q quit"
+		body = m.homeView()
+		if m.newer != "" {
+			help = "Version " + m.newer + " is available. Press u to update: the projects that are on start again with it."
+			keys += ", u update"
 		}
-	case screenStates:
-		title, keys = "2 of 4: What each state is for", "up/down move, left/right change, enter continue, esc back, ctrl+c quit"
-		body, help = m.statesView()
-	case screenDetails:
-		title, keys = "3 of 4: Your project", "up/down move, ctrl+u clear, left/right change yes/no, enter continue, esc back, ctrl+c quit"
+	case screenFolder:
+		title, keys = "Add a project", "enter continue, esc back, ctrl+c quit"
 		body, help = m.form.view()
-	case screenSummary:
-		title, keys = "4 of 4: Review and write", "enter write the workflow, esc back, ctrl+c quit without writing"
-		body = m.summary()
+	case screenProject:
+		title, keys = filepath.Base(m.repo), "up/down move, enter change a section, s switch on or off, esc all projects, q quit"
+		body, help = m.projectView()
+	case screenStart:
+		title, keys = "Switch on "+filepath.Base(m.repo), "enter switch on, esc back"
+		body = m.startView()
+	case screenAdvice:
+		title, keys = "What the agent proposes", "enter use the answers, esc keep mine"
+		body = m.adviceView()
+		if m.advice.CI != "" {
+			keys = "enter use the answers, c use them and create " + ciFile + ", esc keep mine"
+		}
+	default:
+		title, keys = sectionNames[m.screen], "up/down move, left/right change, ctrl+u clear, enter save, esc back, ctrl+c quit"
+		if !m.saved {
+			title = fmt.Sprintf("%s: %d of %d: %s", filepath.Base(m.repo), m.screen-screenBoard+1, len(sectionNames), title)
+			keys = strings.Replace(keys, "enter save", "enter continue", 1)
+		}
+		if m.screen == screenWork {
+			keys = "ctrl+a ask an agent to propose the answers, " + keys
+		}
+		if m.screen == screenStates {
+			body, help = m.statesView()
+		} else {
+			body, help = m.form.view()
+		}
 	}
-	status := errorStyle.Render(m.problem)
+	status := goodStyle.Render(m.notice)
+	if m.problem != "" {
+		status = errorStyle.Render(m.problem)
+	}
 	if m.busy != "" {
 		status = selectedStyle.Render(m.busy)
 	}
-	content := strings.Join([]string{titleStyle.Render("Sortie setup"), title, "", body, "", dimStyle.Render(help), status, dimStyle.Render(keys)}, "\n")
+	content := strings.Join([]string{titleStyle.Render("Sortie " + m.opts.Version), title, "", body, "", dimStyle.Render(help), status, dimStyle.Render(keys)}, "\n")
 	if m.width > 0 {
 		content = lipgloss.NewStyle().Width(m.width).Render(content)
 	}
@@ -516,82 +1016,143 @@ func (m model) View() tea.View {
 	return view
 }
 
-func (f form) view() (body, help string) {
-	lines := make([]string, len(f.fields))
-	for i, field := range f.fields {
-		value := field.value
-		if field.secret {
-			value = strings.Repeat("*", min(len([]rune(value)), 24))
-		}
-		marker, style := "  ", lipgloss.NewStyle()
-		switch {
-		case field.source != "":
-			value += "  (from " + field.source + ")"
-			style = dimStyle
-		case i == f.at:
-			marker, style, help = "> ", selectedStyle, field.help
-			if len(field.choices) > 0 {
-				value = "< " + value + " >"
-			} else {
-				value += "_"
-			}
-		}
-		lines[i] = style.Render(fmt.Sprintf("%s%-16s %s", marker, field.label, value))
+// state says in words how the project is doing.
+func (r row) state(now time.Time) (string, lipgloss.Style) {
+	switch {
+	case r.err != nil:
+		return "error: " + redact.Mask(r.err.Error()), errorStyle
+	case !r.status.On:
+		return "off", dimStyle
+	case r.status.Problem != "":
+		return "cannot start: " + redact.Mask(r.status.Problem), errorStyle
+	case !r.status.Running:
+		return "starting", selectedStyle
 	}
-	return strings.Join(lines, "\n"), help
+	if hours, err := schedule(r.settings); err == nil && hours != nil && !hours.Open(now) {
+		return "on, outside its hours until " + hours.NextOpen(now).Format("Mon 15:04"), dimStyle
+	}
+	return "on", goodStyle
+}
+
+func (m model) homeView() string {
+	if len(m.rows) == 0 {
+		return "No projects yet. Press a to add one, or open Sortie inside a repository."
+	}
+	lines := make([]string, len(m.rows))
+	for i, row := range m.rows {
+		text, style := row.state(time.Now())
+		name, marker := fmt.Sprintf("%-28s %-10s", filepath.Base(row.repo), row.settings.Project), "  "
+		if i == m.at {
+			marker, name = "> ", selectedStyle.Render(name)
+		}
+		lines[i] = marker + name + " " + style.Render(text)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m model) projectView() (body, help string) {
+	s := m.stored
+	text, style := m.current().state(time.Now())
+	lines := []string{
+		fmt.Sprintf("  %-10s %s", "Folder", m.repo),
+		fmt.Sprintf("  %-10s %s", "Status", style.Render(text)),
+	}
+	if m.current().status.On {
+		lines = append(lines,
+			fmt.Sprintf("  %-10s http://127.0.0.1:%d", "Dashboard", s.Port),
+			fmt.Sprintf("  %-10s journalctl --user -f -u %s", "Log", service.Unit(m.repo)))
+	}
+	lines = append(lines, "")
+
+	orBuiltIn := func(value, none string) string {
+		if value == "" {
+			return none
+		}
+		return value
+	}
+	hours := "any time"
+	if s.Schedule != nil {
+		hours = strings.TrimSpace(fmt.Sprintf("%s, %s to %s %s", strings.Join(s.Schedule.Days, " "), s.Schedule.From, s.Schedule.To, s.Schedule.Timezone))
+	}
+	publish := "with the command sortie publish"
+	if s.Publish == project.PublishAutomatic {
+		publish = "automatic, after the CI of " + orBuiltIn(s.CIRepository, s.CI)
+	}
+	work := []string{"to " + s.Branch, "checks: " + s.Checks}
+	if s.OnlyMine {
+		work = append([]string{"only mine"}, work...)
+	}
+	if s.ExcludeLabel != "" {
+		work = append(work, "skips label "+s.ExcludeLabel)
+	}
+	for i, value := range []string{
+		fmt.Sprintf("%s on %s, token %s in %s", s.Project, s.Endpoint, s.TokenVar, s.EnvFile),
+		strings.Join(project.StatesFor(s.States, project.RoleStart, project.RoleWorking), ", ") + " to " + s.Delivered(),
+		strings.Join(work, ", "),
+		fmt.Sprintf("%s, model %s, %d at once", orBuiltIn(s.Orchestrator, "default orchestrator"), orBuiltIn(s.Model, "of the orchestrator"), s.AtOnce),
+		publish,
+		hours,
+	} {
+		name, marker := fmt.Sprintf("%-10s", sectionNames[screenBoard+screen(i)]), "  "
+		if i == m.at {
+			marker, name = "> ", selectedStyle.Render(name)
+		}
+		lines = append(lines, marker+name+" "+value)
+	}
+	return strings.Join(lines, "\n"), "Changes to the agent and the hours apply to the next issue. Any other change starts Sortie again; an agent at work continues where it was."
+}
+
+func (m model) startView() string {
+	if len(m.ready) == 0 {
+		return "No issue is ready now. Sortie will wait for the first one."
+	}
+	const most = 12
+	lines := []string{fmt.Sprintf("Issues Sortie would take now, %d at once. One that depends on another waits for it:", m.stored.AtOnce), ""}
+	for i, issue := range m.ready {
+		if i == most {
+			lines = append(lines, fmt.Sprintf("  and %d more", len(m.ready)-most))
+			break
+		}
+		lines = append(lines, "  "+issue.Identifier+"  "+issue.Title)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m model) adviceView() string {
+	lines := []string{m.advice.Reason, ""}
+	for _, row := range [][2]string{{"Shared branch", m.advice.Branch}, {"Install", m.advice.Install}, {"Checks", m.advice.Checks}} {
+		lines = append(lines, fmt.Sprintf("  %-14s %s", row[0], row[1]))
+	}
+	if m.advice.CI != "" {
+		lines = append(lines, "", ciFile+":", dimStyle.Render(m.advice.CI))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // statesView shows as many states as fit around the selected one.
 func (m model) statesView() (body, help string) {
 	const around = 11 // lines the rest of the screen can take
-	first, last := 0, len(m.states)
+	states := m.draft.States
+	first, last := 0, len(states)
 	if rows := max(m.height-around, 3); m.height > 0 && last > rows {
 		first = min(max(m.at-rows/2, 0), last-rows)
 		last = first + rows
 	}
 	widest := 0
-	for _, state := range m.states {
+	for _, state := range states {
 		widest = max(widest, lipgloss.Width(state.Name))
 	}
 	var lines []string
 	for i := first; i < last; i++ {
-		state := m.states[i]
+		state := states[i]
 		name := state.Name + strings.Repeat(" ", widest-lipgloss.Width(state.Name))
 		role := roleStyles[state.Role].Render(state.Role.String())
 		if i == m.at {
-			help = roleTexts[state.Role].help
+			help = state.Role.Help()
 			lines = append(lines, selectedStyle.Render("> "+name)+"  < "+role+" >")
 		} else {
 			lines = append(lines, "  "+name+"    "+role)
 		}
 	}
 	return strings.Join(lines, "\n"), help
-}
-
-func (m model) summary() string {
-	plan := m.plan()
-	rows := [][2]string{{"Project", plan.Project + " on " + plan.Endpoint}}
-	if m.form.value(keyOnlyMine) != "" {
-		rows = append(rows, [2]string{"Only my issues", m.form.value(keyOnlyMine)})
-	}
-	for role := RoleStart; role < roleCount; role++ {
-		if names := statesFor(plan.States, role); len(names) > 0 {
-			rows = append(rows, [2]string{role.String(), strings.Join(names, ", ")})
-		}
-	}
-	if names := statesFor(plan.States, RoleNone); len(names) > 0 {
-		rows = append(rows, [2]string{RoleNone.String(), strings.Join(names, ", ")})
-	}
-	for _, key := range []string{keyExpert, keyRepository, keyBranch, keyChecks, keyComment, keyModel} {
-		for _, field := range m.form.fields {
-			if field.key == key && field.value != "" {
-				rows = append(rows, [2]string{field.label, field.value})
-			}
-		}
-	}
-	lines := make([]string, len(rows))
-	for i, row := range rows {
-		lines[i] = fmt.Sprintf("  %-22s %s", row[0], row[1])
-	}
-	return strings.Join(lines, "\n")
 }

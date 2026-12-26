@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -18,16 +19,41 @@ func ReadEnvVar(path, name string) (value string, found bool, err error) {
 		return "", false, err
 	}
 	for line := range strings.Lines(string(data)) {
-		line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
-		if rest, ok := strings.CutPrefix(line, "export"); ok && strings.TrimLeft(rest, " \t") != rest {
-			line = strings.TrimSpace(rest)
-		}
-		key, raw, ok := strings.Cut(line, "=")
-		if ok && strings.TrimSpace(key) == name {
-			value, found = envFileValue(strings.TrimSpace(raw)), true
+		if key, text, ok := envFileEntry(line); ok && key == name {
+			value, found = text, true
 		}
 	}
 	return value, found, nil
+}
+
+// EnvVarNames returns the names the .env file at path gives a value to, in
+// order.
+func EnvVarNames(path string) ([]string, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // the operator names the file
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for line := range strings.Lines(string(data)) {
+		if name, value, ok := envFileEntry(line); ok && value != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+// envFileEntry reads one line of the file. ok is false when it is not an
+// assignment.
+func envFileEntry(line string) (name, value string, ok bool) {
+	line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+	if strings.HasPrefix(line, "#") {
+		return "", "", false
+	}
+	if rest, found := strings.CutPrefix(line, "export"); found && strings.TrimLeft(rest, " \t") != rest {
+		line = strings.TrimSpace(rest)
+	}
+	key, raw, ok := strings.Cut(line, "=")
+	return strings.TrimSpace(key), envFileValue(strings.TrimSpace(raw)), ok
 }
 
 // envFileValue removes one pair of quotes, or from an unquoted value the
@@ -50,11 +76,11 @@ func envFileValue(raw string) string {
 	return raw
 }
 
-// resolveFromEnvFile expands the variables in text from the .env file at path,
+// ResolveFromEnvFile expands the variables in text from the .env file at path,
 // which wins over the process environment: a project that names a file uses the
 // credential in it whatever the shell that starts Sortie exports. The values
 // are not exported, so agents do not inherit them.
-func resolveFromEnvFile(text, path string) (string, error) {
+func ResolveFromEnvFile(text, path string) (string, error) {
 	file, err := ExpandPath(path, false)
 	if err != nil {
 		return "", err

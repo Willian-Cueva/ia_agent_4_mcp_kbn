@@ -1,25 +1,38 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"net"
+	"os"
 	"path/filepath"
 
 	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/logging"
+	"github.com/sortie-ai/sortie/internal/project"
 )
 
+// resolveWorkflowPath returns the workflow named in args, the one in the
+// current folder, or the one the terminal interface wrote for it.
 func resolveWorkflowPath(args []string) (string, error) {
 	if len(args) > 1 {
 		return "", fmt.Errorf("too many arguments")
 	}
-	raw := "./WORKFLOW.md"
 	if len(args) == 1 {
-		raw = args[0]
+		return filepath.Abs(args[0])
 	}
-	return filepath.Abs(raw)
+	path, err := filepath.Abs("WORKFLOW.md")
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if own := project.WorkflowPath(filepath.Dir(path)); fileExists(own) {
+			return own, nil
+		}
+	}
+	return path, nil
 }
 
 // trackerConfigMap converts typed [config.TrackerConfig] fields into
@@ -225,4 +238,9 @@ func resolveLogFormat(flagValue string, flagSet bool, loggingSection map[string]
 	}
 
 	return logging.ParseFormat(formatStr)
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

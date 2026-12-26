@@ -14,11 +14,13 @@ Usage:
   sortie <command> [flags]
 
 Commands:
-  setup                     Write a workflow for your board, step by step
+  ui                        Set up, change, and switch on your projects; also sortie
+                            alone, where there is no WORKFLOW.md
   validate                  Validate a workflow file without running it
   stats                     Summarize past runs: outcomes, duration, and cost
   publish                   Merge, check, and push an issue's finished work
   mcp-server                Start the MCP stdio server for agent-to-orchestrator communication
+  update                    Check for a newer release and install it
 
 Flags:
   -h, --help                Print this help message and quit
@@ -51,6 +53,30 @@ Exit status:
 
 Learn more:
   https://docs.sortie-ai.com
+`)
+}
+
+func printUpdateHelp(w io.Writer) {
+	fmt.Fprint(w, //nolint:errcheck // help output write failure is unrecoverable
+		`Check for a newer release and install it.
+
+With --check, prints the current and latest versions and changes
+nothing. Without it, downloads the latest release when it is newer,
+verifies its checksum, and replaces this program. A development build
+is not replaced.
+
+Usage:
+  sortie update [flags]
+
+Flags:
+  --check           Only report the current and latest versions
+
+Global flags:
+  -h, --help        Print this help message and quit
+
+Examples:
+  sortie update --check
+  sortie update
 `)
 }
 
@@ -126,31 +152,33 @@ Examples:
 
 func printSetupHelp(w io.Writer) {
 	fmt.Fprint(w, //nolint:errcheck // help output write failure is unrecoverable
-		`Write a workflow for your board, step by step.
+		`Set up, change, and switch on your projects in a terminal interface.
 
-Connects to the tracker, reads the states of your board, suggests what to
-use each one for, and writes the workflow you accept. It only reads the
-tracker. It never replaces a file, and it saves a token you type in a
-separate file that only you can read. SORTIE_TRACKER_KIND,
-SORTIE_TRACKER_ENDPOINT, SORTIE_TRACKER_PROJECT, and
-SORTIE_TRACKER_API_KEY, when set, answer the connection questions.
+Opens the project of the repository you are in, or its setup when it has
+none, and lists the others. The settings of a project are in the folder
+.ia_agent_4_mcp_kbn of its repository, which Git ignores. They name the
+.env file and the variable that hold the tracker's token, never the token.
 
-With --check, compares the state names and the expert of an existing
-workflow with the board, and exits with status 1 when one is not there.
+A project that is on is a systemd service of your user. It starts with
+the computer.
+
+With --check, compares the state names and the expert of a workflow with
+the board, and exits with status 1 when one is not there.
 
 Usage:
-  sortie setup [flags] [workflow-path]
+  sortie ui [folder]
+  sortie ui --check [workflow-path]
 
 Flags:
-  --check           Check an existing workflow instead of writing one
+  --check           Check a workflow instead of opening the interface
 
 Global flags:
   -h, --help        Print this help message and quit
 
 Examples:
-  sortie setup
-  sortie setup teams/billing/WORKFLOW.md
-  sortie setup --check WORKFLOW.md
+  sortie ui
+  sortie ui ~/work/shop
+  sortie ui --check WORKFLOW.md
 `)
 }
 
@@ -206,7 +234,7 @@ Global flags:
 // tokens and the POSIX "--" terminator stop the scan immediately.
 func interceptShortFlags(args []string) string {
 	for _, arg := range args {
-		if arg == "setup" || arg == "validate" || arg == "stats" || arg == "publish" || arg == "mcp-server" {
+		if arg == "ui" || arg == "setup" || arg == "validate" || arg == "stats" || arg == "publish" || arg == "mcp-server" || arg == "update" {
 			return ""
 		}
 		if arg == "--" {

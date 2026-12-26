@@ -2,6 +2,7 @@ package trello
 
 import (
 	"context"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -29,6 +30,17 @@ func (a *TrelloAdapter) FetchBoardStates(ctx context.Context) ([]domain.BoardSta
 	return states, nil
 }
 
-// OwnIssuesFilter returns the tracker.query_filter that keeps only the
-// issues assigned to the credential's account.
-func (a *TrelloAdapter) OwnIssuesFilter() string { return "assignee=me" }
+// IssueFilter returns the tracker.query_filter for the wanted issues.
+func (a *TrelloAdapter) IssueFilter(want domain.IssueFilter) string {
+	var parts []string
+	if want.OwnOnly {
+		parts = append(parts, "assignee=me")
+	}
+	if want.ExcludeLabel != "" {
+		parts = append(parts, "exclude_label="+url.QueryEscape(want.ExcludeLabel))
+	}
+	if want.Extra != "" {
+		parts = append(parts, want.Extra)
+	}
+	return strings.Join(parts, "&")
+}

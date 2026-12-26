@@ -3,19 +3,28 @@ package setup
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/internal/project"
 	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/sortie-ai/sortie/internal/service"
 )
 
 type driver struct {
 	t *testing.T
 	m tea.Model
+
+	quit bool
 }
 
 // send delivers msg, then everything its commands answer with.
@@ -23,20 +32,62 @@ func (d *driver) send(msg tea.Msg) {
 	d.t.Helper()
 	var cmd tea.Cmd
 	d.m, cmd = d.m.Update(msg)
+	d.run(cmd)
+}
+
+func (d *driver) run(cmd tea.Cmd) {
+	d.t.Helper()
 	if cmd == nil {
 		return
 	}
-	if next := cmd(); next != nil {
-		if _, quit := next.(tea.QuitMsg); !quit {
-			d.send(next)
+	switch msg := cmd().(type) {
+	case nil:
+	case tea.QuitMsg:
+		d.quit = true
+	case tea.BatchMsg:
+		for _, cmd := range msg {
+			d.run(cmd)
 		}
+	default:
+		// The messages of tea.Sequence have a type of their own.
+		if cmds := reflect.ValueOf(msg); cmds.Kind() == reflect.Slice {
+			for i := range cmds.Len() {
+				d.run(cmds.Index(i).Interface().(tea.Cmd))
+			}
+			return
+		}
+		d.send(msg)
 	}
 }
+
 func (d *driver) press(codes ...rune) {
 	d.t.Helper()
 	for _, code := range codes {
 		d.send(tea.KeyPressMsg{Code: code})
 	}
+}
+func (d *driver) key(key string) {
+	d.t.Helper()
+	if letter, ok := strings.CutPrefix(key, "ctrl+"); ok {
+		d.send(tea.KeyPressMsg{Code: rune(letter[0]), Mod: tea.ModCtrl})
+		return
+	}
+	d.send(tea.KeyPressMsg{Code: rune(key[0]), Text: key})
+}
+
+// fill replaces the answer of a question of the open section.
+func (d *driver) fill(key, value string) {
+	d.t.Helper()
+	m := d.m.(model)
+	at := slices.IndexFunc(m.form.fields, func(f field) bool { return f.key == key })
+	if at < 0 {
+		d.t.Fatalf("no question %s on the screen:\n%s", key, m.View().Content)
+	}
+	for d.m.(model).form.at != at {
+		d.press(tea.KeyDown)
+	}
+	d.key("ctrl+u")
+	d.enter(value)
 }
 func (d *driver) enter(text string) { d.t.Helper(); d.send(tea.PasteMsg{Content: text}) }
 func (d *driver) shows(parts ...string) {
@@ -56,6 +107,7 @@ func testRepository(t *testing.T) string {
 		{"init", "-q"},
 		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"},
 		{"update-ref", "refs/remotes/origin/staging", "HEAD"},
+		{"remote", "add", "origin", "git@github.com:owner/app.git"},
 	} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // fixed test arguments
 			t.Fatalf("git %v: %v %s", args, err, out)
@@ -64,164 +116,299 @@ func testRepository(t *testing.T) string {
 	return dir
 }
 
-func TestAssistant(t *testing.T) {
-	t.Parallel()
+type fakeServices struct {
+	status service.Status
+	calls  []string
+}
 
-	const token = "me@example.com:top-secret"
-	board := fakeBoard{states: []domain.BoardState{
+func (f *fakeServices) Status(context.Context, string) (service.Status, error) { return f.status, nil }
+func (f *fakeServices) On(context.Context, string) (string, error) {
+	f.calls = append(f.calls, "on")
+	f.status = service.Status{On: true, Running: true}
+	return "", nil
+}
+func (f *fakeServices) Off(context.Context, string) error {
+	f.calls = append(f.calls, "off")
+	f.status = service.Status{}
+	return nil
+}
+
+func testStates() []domain.BoardState {
+	return []domain.BoardState{
 		{Name: "Por hacer", Category: domain.BoardWaiting}, {Name: "En revisión", Category: domain.BoardStarted},
-		{Name: "Bloqueado", Category: domain.BoardWaiting}, {Name: "Publicada", Category: domain.BoardStarted},
-		{Name: "Hecha", Category: domain.BoardDone}, {Name: "Otra", Category: domain.BoardStarted},
-	}}
-	var written Plan
-	repository := testRepository(t)
-	d := &driver{t: t, m: newModel(t.Context(), Options{
-		Trackers: []Tracker{{Kind: "jira"}},
-		Endpoint: Setting{Value: "https://x.example.com", Source: "SORTIE_TRACKER_ENDPOINT"},
-		Comment:  "Published {{ .merge }}",
-		Connect: func(plan Plan) (domain.TrackerAdapter, error) {
-			if plan.Token != token {
+		{Name: "Bloqueado", Category: domain.BoardWaiting}, {Name: "Hecha", Category: domain.BoardDone}, {Name: "Otra", Category: domain.BoardStarted},
+	}
+}
+
+// testOptions opens the interface on repo with a board, a CI, and services
+// that work. The commands of OpenCode are not called.
+func testOptions(t *testing.T, repo string, services *fakeServices) Options {
+	t.Helper()
+	return Options{
+		Version:  "0.1.0",
+		Trackers: []Tracker{{Kind: "clickup", TrackerSetup: registry.TrackerSetup{Endpoint: "https://click.example.com"}}, {Kind: "jira", TrackerSetup: registry.TrackerSetup{ProjectHelp: "Project key", TokenHelp: "An API token."}}},
+		CIKinds:  []string{"github", "gitlab"},
+		Repo:     repo,
+		Connect: func(s project.Settings) (domain.TrackerAdapter, error) {
+			if s.TokenVar != "JIRA_TOKEN" {
 				return nil, errors.New("bad token")
 			}
-			return board, nil
+			return fakeBoard{states: testStates()}, nil
 		},
-		Write: func(plan Plan) error { written = plan; return nil },
-	})}
-
-	// Connection: the endpoint comes from the environment and is not editable.
-	d.shows("https://x.example.com", "SORTIE_TRACKER_ENDPOINT", "SORTIE_ENV_FILE")
-	d.press(tea.KeyEnter)
-	d.shows("Project: fill in this field")
-	d.press(tea.KeyDown)
-	d.enter("KAN")
-	d.press(tea.KeyDown)
-	d.enter("wrong")
-	d.press(tea.KeyEnter)
-	d.shows("bad token", "*****")
-	d.send(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
-	d.enter(token + "\n")
-	if strings.Contains(d.m.View().Content, "top-secret") {
-		t.Fatal("the token is on the screen")
+		Check:    func(string) error { return nil },
+		CheckCI:  func(context.Context, project.Settings) error { return nil },
+		Services: services,
+		Newer:    func(context.Context) (string, error) { return "", nil },
+		Update:   func(context.Context, string) error { return nil },
 	}
+}
+
+func start(t *testing.T, opts Options) *driver {
+	t.Helper()
+	m := newModel(t.Context(), opts)
+	m.orchestrators, m.models, m.listsRead = []string{"build", "gentle-orchestrator"}, []string{"a/one", "b/two"}, true
+	d := &driver{t: t, m: m}
+	d.run(m.Init())
+	return d
+}
+
+func TestSetUpAProject(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo := testRepository(t)
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("DB_PASSWORD=x\nJIRA_TOKEN=top-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	services := &fakeServices{}
+	d := start(t, testOptions(t, repo, services))
+
+	// Board: the .env of the repository and its likely variable are proposed.
+	d.shows("1 of 6: Board", "jira", filepath.Join(repo, ".env"), "JIRA_TOKEN")
+	d.press(tea.KeyEnter)
+	d.shows("Site: fill in this field")
+	d.fill(keyEndpoint, "https://x.example.com/")
+	d.fill(keyProject, "KAN\n")
+	d.fill(keyTokenVar, "DB_PASS")
+	d.press(tea.KeyEnter)
+	d.shows("bad token")
+	d.fill(keyTokenVar, "jira")
 	d.press(tea.KeyEnter)
 
 	// States: take the review role away, see it demanded, give it back.
-	d.shows("Por hacer", "Otra", RoleStart.String(), RolePublished.String())
-	d.press(tea.KeyDown, tea.KeyRight)
-	d.press(tea.KeyEnter)
-	d.shows("needs a state", RoleReview.String())
+	d.shows("2 of 6: States", "Por hacer", "Otra", project.RoleStart.String())
+	d.press(tea.KeyDown, tea.KeyRight, tea.KeyEnter)
+	d.shows("needs a state", project.RoleReview.String())
 	d.press(tea.KeyLeft, tea.KeyEnter)
 
-	// Project details, each checked before the summary.
-	d.enter("Nadie")
-	d.press(tea.KeyDown)
-	d.enter(repository)
-	d.press(tea.KeyDown)
-	d.enter("nope")
-	d.press(tea.KeyDown)
-	d.enter("make test")
+	d.shows("3 of 6: Work", "manual", "staging")
+	d.fill(keyExpert, "Nadie")
+	d.fill(keyChecks, "make test")
 	d.press(tea.KeyEnter)
 	d.shows("nobody named Nadie")
-	d.press(tea.KeyUp, tea.KeyUp, tea.KeyUp)
-	d.send(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
-	d.enter("Willian Cueva")
+	d.fill(keyExpert, "Willian Cueva")
+	d.fill(keyBranch, "nope")
 	d.press(tea.KeyEnter)
 	d.shows("origin/nope")
-	d.press(tea.KeyDown, tea.KeyDown)
-	for range len("nope") {
-		d.press(tea.KeyBackspace)
-	}
-	d.enter("staging")
+	d.fill(keyBranch, "staging")
+	d.fill(keyInstall, "npm ci")
 	d.press(tea.KeyEnter)
 
-	d.shows("Willian Cueva", "staging", "En revisión")
-	if written.Project != "" {
-		t.Fatal("the workflow was written before the summary was accepted")
-	}
-	d.press(tea.KeyEsc, tea.KeyEnter, tea.KeyEnter)
-	if written.Project != "KAN" || written.QueryFilter != "mine" || written.Branch != "staging" || written.Repository != repository || !d.m.(model).done {
-		t.Errorf("written = %+v, done = %v", written, d.m.(model).done)
-	}
-}
+	d.shows("4 of 6: Agent", "gentle-orchestrator", "the one gentle-ai or OpenCode set")
+	d.fill(keyModel, "two")
+	d.fill(keyAtOnce, "0")
+	d.press(tea.KeyEnter)
+	d.shows("write a number from 1")
+	d.fill(keyAtOnce, "3")
+	d.press(tea.KeyEnter)
 
-func TestAssistantOffersEachTracker(t *testing.T) {
-	t.Parallel()
+	// A person can go back and finds the answers there.
+	d.shows("5 of 6: Publish", "automatic", "owner/app")
+	d.press(tea.KeyEsc)
+	d.shows("b/two")
+	d.press(tea.KeyEnter, tea.KeyEnter)
 
-	opts := Options{Trackers: []Tracker{
-		{Kind: "one", TrackerSetup: registry.TrackerSetup{Endpoint: "https://one.example.com", ProjectHelp: "First project"}},
-		{Kind: "two", TrackerSetup: registry.TrackerSetup{Endpoint: "https://two.example.com", ProjectHelp: "Second project", TokenHelp: "Second token"}},
-		{Kind: "three", TrackerSetup: registry.TrackerSetup{EndpointHelp: "Your own address"}},
-	}}
-	d := &driver{t: t, m: newModel(t.Context(), opts)}
-	d.shows("one", "https://one.example.com")
+	d.shows("6 of 6: Hours")
 	d.press(tea.KeyRight)
-	d.shows("two", "https://two.example.com")
-	d.press(tea.KeyDown, tea.KeyDown)
-	d.shows("Second project")
-	d.press(tea.KeyDown)
-	d.shows("Second token")
-	d.press(tea.KeyDown, tea.KeyRight)
-	if plan := d.m.(model).plan(); plan.Kind != "three" || plan.Endpoint != "" {
-		t.Errorf("plan = %q at %q, want three with no address", plan.Kind, plan.Endpoint)
+	d.fill(keyFrom, "8")
+	d.press(tea.KeyEnter)
+	d.shows("schedule.from")
+	if _, err := project.Load(repo); err == nil {
+		t.Fatal("the project was saved before the last section")
 	}
-	d.press(tea.KeyDown)
-	d.shows("Your own address")
-	d.enter("https://mine.example.com")
-	d.press(tea.KeyUp, tea.KeyLeft)
-	if plan := d.m.(model).plan(); plan.Kind != "two" || plan.Endpoint != "https://mine.example.com" {
-		t.Errorf("plan = %q at %q, want two at the typed address", plan.Kind, plan.Endpoint)
+	d.fill(keyFrom, "09:00")
+	d.press(tea.KeyEnter)
+	d.shows("Saved in "+project.Dir, "off", "https://x.example.com")
+
+	got, err := project.Load(repo)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	opts.Kind = Setting{Value: "two", Source: "SORTIE_TRACKER_KIND"}
-	fixed := newModel(t.Context(), opts)
-	if plan := fixed.plan(); plan.Kind != "two" || plan.Endpoint != "https://two.example.com" || fixed.connection.at == 0 {
-		t.Errorf("plan = %+v, field %d, want a fixed kind two with its own address", plan, fixed.connection.at)
+	want := project.Settings{
+		Kind: "jira", Endpoint: "https://x.example.com", Project: "KAN", EnvFile: filepath.Join(repo, ".env"), TokenVar: "JIRA_TOKEN",
+		States: got.States, OnlyMine: true, ExcludeLabel: "manual", QueryFilter: "mine without manual",
+		Expert: "Willian Cueva", Branch: "staging", Install: "npm ci", Checks: "make test",
+		Orchestrator: "gentle-orchestrator", Model: "b/two", AtOnce: 3,
+		Publish: project.PublishAutomatic, CI: "github", CIRepository: "owner/app", CITokenCommand: "gh auth token",
+		Comment:  "Published to {{ .branch }} in commit {{ .merge }}.",
+		Schedule: &project.Schedule{Days: []string{"mon", "tue", "wed", "thu", "fri"}, From: "09:00", To: "18:00"}, Port: got.Port,
 	}
-}
-
-func TestAssistantOnlyMineCanBeTurnedOff(t *testing.T) {
-	t.Parallel()
-
-	m := newModel(t.Context(), Options{})
-	m.board = fakeBoard{}
-	m.states = []StateRole{{Name: "A", Role: RoleStart}}
-	m.openDetails()
-	for i, field := range m.form.fields {
-		if field.key == keyOnlyMine {
-			m.form.at = i
+	if !reflect.DeepEqual(got, want) || got.Port == 0 || project.StateFor(got.States, project.RoleReview) != "En revisión" {
+		t.Errorf("settings = %+v\nwant %+v", got, want)
+	}
+	if len(services.calls) != 0 {
+		t.Errorf("setting up switched something: %q", services.calls)
+	}
+	for _, name := range []string{"project.json", "WORKFLOW.md"} {
+		if text, err := os.ReadFile(filepath.Join(repo, project.Dir, name)); err != nil || strings.Contains(string(text), "top-secret") {
+			t.Errorf("%s: %v, or it holds the token", name, err)
 		}
 	}
-	d := &driver{t: t, m: m}
-	d.press(tea.KeyRight)
-	if got := d.m.(model).plan().QueryFilter; got != "" {
-		t.Errorf("QueryFilter = %q, want empty", got)
+}
+
+func savedProject(t *testing.T) string {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo := testRepository(t)
+	s := firstSettings(t.Context(), repo)
+	s.Kind, s.Endpoint, s.Project, s.EnvFile, s.TokenVar = "jira", "https://x.example.com", "KAN", "/srv/.env", "JIRA_TOKEN"
+	s.States, s.Checks, s.Port = project.Suggest(testStates()), "make test", 7700
+	s.Expert = "Willian Cueva"
+	if err := project.Save(repo, s, nil); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+func TestChangeAndSwitchAProject(t *testing.T) {
+	repo := savedProject(t)
+	services := &fakeServices{}
+	opts := testOptions(t, repo, services)
+	ci := ErrNoCI
+	opts.CheckCI = func(context.Context, project.Settings) error { return ci }
+	d := start(t, opts)
+	d.shows(filepath.Base(repo), "off", "KAN on https://x.example.com", "any time")
+
+	// Switching on shows what would start, and demands the CI.
+	d.key("s")
+	d.shows("no CI has run")
+	ci = nil
+	d.key("s")
+	d.shows("KAN-1", "First issue")
+	if len(services.calls) != 0 {
+		t.Fatal("the project was switched on before it was confirmed")
+	}
+	d.press(tea.KeyEsc)
+	d.key("s")
+	d.press(tea.KeyEnter)
+	d.shows("The project is on")
+
+	// A change to the agent needs no restart, a change of the work does.
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.fill(keyModel, "a/")
+	d.press(tea.KeyEnter)
+	d.shows("Saved.", "a/one")
+	if got, _ := project.Load(repo); got.Model != "a/one" || !slices.Equal(services.calls, []string{"on"}) {
+		t.Errorf("model = %q, calls %q", got.Model, services.calls)
+	}
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.fill(keyChecks, "make check")
+	d.press(tea.KeyEsc)
+	if got, _ := project.Load(repo); got.Checks != "make test" {
+		t.Error("leaving a section without saving changed it")
+	}
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.shows("make test")
+	d.fill(keyChecks, "make check")
+	d.fill(keyFilter, "sprint")
+	d.press(tea.KeyEnter)
+	d.shows("started again")
+	if got, _ := project.Load(repo); got.Checks != "make check" || got.QueryFilter != "mine without manual and sprint" || !slices.Equal(services.calls, []string{"on", "on"}) {
+		t.Errorf("settings = %+v, calls %q", got, services.calls)
+	}
+
+	// A project that is on stays on the list.
+	d.press(tea.KeyEsc)
+	d.key("x")
+	d.shows("Switch the project off")
+	d.press(tea.KeyEnter)
+	d.key("s")
+	d.shows("The project is off")
+	d.press(tea.KeyEsc)
+	d.key("x")
+	d.shows("No projects yet")
+	d.key("a")
+	d.enter(repo)
+	d.press(tea.KeyEnter)
+	d.shows("KAN on https://x.example.com")
+	if list, _ := project.List(); !slices.Equal(list, []string{repo}) {
+		t.Errorf("list = %q", list)
 	}
 }
 
-func TestAssistantReportsAFailedWriteAndCancels(t *testing.T) {
+func TestStatesKeepTheirUse(t *testing.T) {
 	t.Parallel()
 
-	m := newModel(t.Context(), Options{Write: func(Plan) error { return errors.New("already exists") }})
-	m.screen = screenSummary
-	d := &driver{t: t, m: m}
-	d.press(tea.KeyEnter)
-	d.shows("already exists")
-	d.send(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-	if d.m.(model).done {
-		t.Error("a cancelled assistant reports done")
+	known := []project.StateRole{{Name: "por hacer", Role: project.RoleDone}, {Name: "Gone", Role: project.RoleReview}}
+	got := withRoles(testStates(), known)
+	if got[0] != (project.StateRole{Name: "Por hacer", Role: project.RoleDone}) || got[1].Role != project.RoleNone {
+		t.Errorf("roles = %+v", got)
+	}
+	if got := withRoles(testStates(), nil); got[0].Role != project.RoleStart {
+		t.Errorf("suggested roles = %+v", got)
+	}
+}
+
+func TestUpdateFromTheInterface(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	opts := testOptions(t, "", &fakeServices{})
+	opts.Newer = func(context.Context) (string, error) { return "0.2.0", nil }
+	refused := errors.New("no permission")
+	opts.Update = func(_ context.Context, version string) error {
+		if version != "0.2.0" {
+			t.Errorf("version = %q", version)
+		}
+		return refused
+	}
+	d := start(t, opts)
+	d.shows("Version 0.2.0 is available")
+	d.key("u")
+	d.shows("no permission")
+	refused = nil
+	d.key("u")
+	if m := d.m.(model); m.updated != "0.2.0" || !d.quit {
+		t.Errorf("updated = %q, quit %v", m.updated, d.quit)
+	}
+}
+
+func TestRowState(t *testing.T) {
+	t.Parallel()
+
+	sunday := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	on := service.Status{On: true, Running: true}
+	hours := project.Settings{Schedule: &project.Schedule{Days: []string{"mon"}, From: "08:00", To: "18:00", Timezone: "UTC"}}
+	for want, r := range map[string]row{
+		"off":                                   {},
+		"on":                                    {status: on},
+		"starting":                              {status: service.Status{On: true}},
+		"cannot start: bad token":               {status: service.Status{On: true, Problem: "bad token"}},
+		"on, outside its hours until Mon 08:00": {status: on, settings: hours},
+		"error: gone":                           {err: errors.New("gone")},
+	} {
+		if got, _ := r.state(sunday); got != want {
+			t.Errorf("state = %q, want %q", got, want)
+		}
 	}
 }
 
 func TestLongBoardScrolls(t *testing.T) {
 	t.Parallel()
 
-	m := newModel(context.Background(), Options{})
-	m.screen = screenStates
+	m := newModel(t.Context(), Options{})
+	m.screen, m.busy = screenStates, ""
 	for _, letter := range "ABCDEFGHIJKLMNOPQRSTUVWXYZ" {
-		m.states = append(m.states, StateRole{Name: "State " + string(letter)})
+		m.draft.States = append(m.draft.States, project.StateRole{Name: "State " + string(letter)})
 	}
 	d := &driver{t: t, m: m}
-	d.send(tea.WindowSizeMsg{Width: 60, Height: 20})
+	d.send(tea.WindowSizeMsg{Width: 200, Height: 20})
 	d.press(tea.KeyUp)
 	d.shows("State Z")
 	if lines := strings.Count(d.m.View().Content, "\n") + 1; lines > 20 {

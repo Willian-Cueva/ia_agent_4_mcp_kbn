@@ -1,10 +1,13 @@
-package setup
+package project
 
 import (
+	"encoding/json"
+	"fmt"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+	"text/template"
 
 	"gopkg.in/yaml.v3"
 
@@ -60,22 +63,24 @@ func TestSuggest(t *testing.T) {
 	}
 }
 
-func fullPlan() Plan {
-	return Plan{
-		Kind: "jira", Endpoint: "https://x.example.com", Project: "KAN", QueryFilter: "assignee = currentUser()",
+func fullSettings() Settings {
+	return Settings{
+		Kind: "jira", Endpoint: "https://x.example.com", Project: "KAN", EnvFile: "/srv/app/.env", TokenVar: "JIRA_TOKEN",
+		QueryFilter: "assignee = currentUser()",
 		States: []StateRole{
 			{Name: "Por hacer", Role: RoleStart}, {Name: "En curso", Role: RoleWorking}, {Name: `Rev "x" | B`, Role: RoleReview},
 			{Name: "Bloqueado", Role: RoleQuestion}, {Name: "Revisión | BACKEND", Role: RolePublished},
 			{Name: "Finalizada", Role: RoleDone}, {Name: "Esperando ajustes"},
 		},
-		Expert: "Willian Cueva", Repository: "/srv/it's mine/app", Branch: "staging", Checks: "npm ci && npm test",
-		Comment: "Publicado: {{ .merge }}", Model: "p/m",
+		Expert: "Willian Cueva", Branch: "staging", Install: "npm ci", Checks: "npm test && echo {{x}}",
+		Comment: "Publicado: {{ .merge }}", Publish: PublishCommand, Orchestrator: "gentle-orchestrator", Model: "p/m",
+		Instructions: "El texto visible va en {{español}}.", Port: 7700,
 	}
 }
 
-func frontMatter(t *testing.T, plan Plan) (map[string]any, string) {
+func frontMatter(t *testing.T, s Settings) (map[string]any, string) {
 	t.Helper()
-	text, err := Render(plan)
+	text, err := s.Render("/srv/it's mine/app")
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -90,47 +95,102 @@ func frontMatter(t *testing.T, plan Plan) (map[string]any, string) {
 func TestRender(t *testing.T) {
 	t.Parallel()
 
-	got, prompt := frontMatter(t, fullPlan())
+	got, prompt := frontMatter(t, fullSettings())
 	tracker := got["tracker"].(map[string]any)
 	for key, want := range map[string]string{
 		"active_states": "[Por hacer En curso]", "in_progress_state": "En curso", "handoff_state": `Rev "x" | B`,
-		"terminal_states": "[Finalizada]", "unblock_states": "[Revisión | BACKEND]", "api_key": "$SORTIE_TRACKER_API_KEY",
+		"terminal_states": "[Finalizada]", "unblock_states": "[Revisión | BACKEND]", "api_key": "$JIRA_TOKEN", "env_file": "/srv/app/.env",
 		"query_filter": "assignee = currentUser()", "project": "KAN",
 	} {
-		if text := strings.TrimSpace(toText(tracker[key])); text != want {
+		if text := fmt.Sprint(tracker[key]); text != want {
 			t.Errorf("tracker.%s = %q, want %q", key, text, want)
 		}
 	}
-	if text := toText(got["questions"]); text != "map[expert:Willian Cueva state:Bloqueado]" {
+	if text := fmt.Sprint(got["questions"]); text != "map[expert:Willian Cueva state:Bloqueado]" {
 		t.Errorf("questions = %s", text)
 	}
-	if text := toText(got["publish"]); text != "map[branch:staging commands:[npm ci && npm test] comment:Publicado: {{ .merge }} target_state:Revisión | BACKEND]" {
+	if text := fmt.Sprint(got["publish"]); text != "map[branch:staging commands:[npm ci npm test && echo {{x}}] comment:Publicado: {{ .merge }} target_state:Revisión | BACKEND]" {
 		t.Errorf("publish = %s", text)
 	}
+	if _, ok := got["schedule"]; ok {
+		t.Error("a project without hours has a schedule")
+	}
 	hook := got["hooks"].(map[string]any)["after_create"].(string)
-	if !strings.Contains(hook, `'/srv/it'\''s mine/app'`) {
-		t.Errorf("after_create does not quote the repository for the shell:\n%s", hook)
+	if !strings.Contains(hook, `'/srv/it'\''s mine/app'`) || !strings.Contains(hook, "\nnpm ci") {
+		t.Errorf("after_create = %s", hook)
 	}
 	if out, err := exec.Command("sh", "-n", "-c", hook).CombinedOutput(); err != nil { //nolint:gosec // syntax check of the generated script
 		t.Errorf("after_create: %v %s", err, out)
 	}
-	if !strings.Contains(prompt, "{{ .issue.identifier }}") || !strings.Contains(prompt, "write `blocked`") {
-		t.Errorf("prompt = %s", prompt)
+
+	block := got["agent-client-protocol"].(map[string]any)
+	var agent struct {
+		DefaultAgent string `json:"default_agent"`
+		Agent        map[string]struct{ Permission map[string]string }
+		Permission   map[string]any
 	}
-	if text, _ := Render(fullPlan()); strings.Contains(text, "Esperando") {
+	if err := json.Unmarshal([]byte(block["env"].(map[string]any)["OPENCODE_CONFIG_CONTENT"].(string)), &agent); err != nil {
+		t.Fatal(err)
+	}
+	if block["model"] != "p/m" || agent.DefaultAgent != "gentle-orchestrator" || agent.Agent["gentle-orchestrator"].Permission["question"] != "deny" ||
+		fmt.Sprint(agent.Permission["bash"]) != "map[*:allow git push*:deny]" {
+		t.Errorf("agent = %+v, model %v", agent, block["model"])
+	}
+
+	var rendered strings.Builder
+	parsed, err := template.New("").Parse(prompt)
+	if err == nil {
+		err = parsed.Execute(&rendered, map[string]any{"issue": map[string]any{"identifier": "KAN-1", "title": "t", "description": "d"}, "park": nil})
+	}
+	for _, want := range []string{"issue KAN-1", "write `blocked`", "npm test && echo {{x}}", "va en {{español}}."} {
+		if err != nil || !strings.Contains(rendered.String(), want) {
+			t.Errorf("prompt lacks %q (%v):\n%s", want, err, rendered.String())
+		}
+	}
+	if text, _ := fullSettings().Render("/srv/app"); strings.Contains(text, "Esperando") {
 		t.Error("a state left alone is in the workflow")
+	}
+}
+
+func TestRenderAutomaticPublishAndSchedule(t *testing.T) {
+	t.Parallel()
+
+	s := fullSettings()
+	s.Publish, s.CI, s.CIRepository, s.CITokenCommand = PublishAutomatic, "github", "o/r", "gh auth token"
+	s.UserVar, s.AtOnce = "JIRA_EMAIL", 3
+	s.Schedule = &Schedule{Days: []string{"mon", "fri"}, From: "08:00", To: "18:00", Timezone: "America/Guayaquil"}
+	got, _ := frontMatter(t, s)
+	tracker := got["tracker"].(map[string]any)
+	if tracker["handoff_state"] != "Revisión | BACKEND" || tracker["api_key"] != "$JIRA_EMAIL:$JIRA_TOKEN" {
+		t.Errorf("tracker = %v", tracker)
+	}
+	if text := fmt.Sprint(got["publish"].(map[string]any)["automatic"]); text != "map[ci:github repository:o/r token_command:gh auth token]" {
+		t.Errorf("automatic = %s", text)
+	}
+	if text := fmt.Sprint(got["schedule"]); text != "map[days:[mon fri] from:08:00 timezone:America/Guayaquil to:18:00]" {
+		t.Errorf("schedule = %s", text)
+	}
+	if n := got["agent"].(map[string]any)["max_concurrent_agents"]; n != 3 {
+		t.Errorf("max_concurrent_agents = %v", n)
+	}
+
+	// Without a state of its own, published work goes to the review state.
+	s.States[4].Role = RoleNone
+	got, _ = frontMatter(t, s)
+	if state := got["publish"].(map[string]any)["target_state"]; state != `Rev "x" | B` {
+		t.Errorf("target_state = %v", state)
 	}
 }
 
 func TestRenderLeavesOutUnusedBlocks(t *testing.T) {
 	t.Parallel()
 
-	plan := fullPlan()
-	plan.QueryFilter, plan.Model = "", ""
-	plan.States[1].Role = RoleNone
-	plan.States[3].Role = RoleNone
-	plan.States[4].Role = RoleNone
-	got, prompt := frontMatter(t, plan)
+	s := fullSettings()
+	s.QueryFilter, s.Model, s.Orchestrator, s.Install = "", "", "", ""
+	s.States[1].Role = RoleNone
+	s.States[3].Role = RoleNone
+	s.States[4].Role = RoleNone
+	got, prompt := frontMatter(t, s)
 	tracker := got["tracker"].(map[string]any)
 	for _, key := range []string{"in_progress_state", "unblock_states", "query_filter"} {
 		if value, ok := tracker[key]; ok {
@@ -145,6 +205,9 @@ func TestRenderLeavesOutUnusedBlocks(t *testing.T) {
 	if strings.Contains(prompt, "`blocked`") {
 		t.Error("the prompt asks for questions nobody would answer")
 	}
+	if text := fmt.Sprint(got["agent-client-protocol"]); strings.Contains(text, "default_agent") {
+		t.Errorf("agent = %s", text)
+	}
 }
 
 func TestRolesProblem(t *testing.T) {
@@ -155,17 +218,17 @@ func TestRolesProblem(t *testing.T) {
 		states []StateRole
 		want   string
 	}{
-		{"complete", fullPlan().States, ""},
+		{"complete", fullSettings().States, ""},
 		{"missing", []StateRole{{Name: "A", Role: RoleWorking}, {Name: "B", Role: RoleDone}}, `"Start work" needs a state; "Hand off for review" needs a state`},
-		{"repeated", append(fullPlan().States, StateRole{Name: "Z", Role: RoleReview}), `"Hand off for review" takes one state`},
+		{"repeated", append(fullSettings().States, StateRole{Name: "Z", Role: RoleReview}), `"Hand off for review" takes one state`},
 		{"read as a variable", []StateRole{{Name: "$A", Role: RoleStart}, {Name: " $B", Role: RoleReview}, {Name: "C", Role: RoleDone}}, `" $B" cannot be used for "Hand off for review", because Sortie would read it as an environment variable`},
-		{"several to start and to end", append(fullPlan().States, StateRole{Name: "Y", Role: RoleStart}, StateRole{Name: "Z", Role: RoleDone}), ""},
+		{"several to start and to end", append(fullSettings().States, StateRole{Name: "Y", Role: RoleStart}, StateRole{Name: "Z", Role: RoleDone}), ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := rolesProblem(tt.states); got != tt.want {
-				t.Errorf("rolesProblem = %q, want %q", got, tt.want)
+			if got := RolesProblem(tt.states); got != tt.want {
+				t.Errorf("RolesProblem = %q, want %q", got, tt.want)
 			}
 		})
 	}

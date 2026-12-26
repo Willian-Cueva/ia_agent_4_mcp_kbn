@@ -37,6 +37,7 @@ func init() {
 			EndpointHelp: "Address of the ClickUp API. Leave it as it is.",
 			ProjectHelp:  "List id: the number at the end of the List address, after /li/.",
 			TokenHelp:    "ClickUp personal token: Settings, Apps. It starts with pk_.",
+			FilterHelp:   "For example: label=backend",
 		},
 	})
 }
@@ -179,10 +180,11 @@ type clickupFilter struct {
 	assigneeID string
 	assigneeMe bool
 	labels     []string
+	excluded   []string
 }
 
 // parseClickUpFilter parses tracker.query_filter, a URL query fragment
-// over exactly assignee and label. It rejects anything else loudly:
+// over assignee, label, and exclude_label. It rejects anything else loudly:
 // a dropped filter would dispatch other people's work.
 func parseClickUpFilter(raw string) (clickupFilter, error) {
 	var out clickupFilter
@@ -206,9 +208,9 @@ func parseClickUpFilter(raw string) (clickupFilter, error) {
 	}
 	for key := range values {
 		switch key {
-		case "assignee", "label":
+		case "assignee", "label", "exclude_label":
 		default:
-			return out, &domain.TrackerError{Kind: domain.ErrTrackerPayload, Message: fmt.Sprintf("tracker.query_filter key %q is not supported; use assignee or label", key)}
+			return out, &domain.TrackerError{Kind: domain.ErrTrackerPayload, Message: fmt.Sprintf("tracker.query_filter key %q is not supported; use assignee, label, or exclude_label", key)}
 		}
 	}
 	assignees := values["assignee"]
@@ -232,6 +234,12 @@ func parseClickUpFilter(raw string) (clickupFilter, error) {
 			return out, &domain.TrackerError{Kind: domain.ErrTrackerPayload, Message: "tracker.query_filter label must not be empty"}
 		}
 		out.labels = append(out.labels, label)
+	}
+	for _, label := range values["exclude_label"] {
+		if strings.TrimSpace(label) == "" {
+			return out, &domain.TrackerError{Kind: domain.ErrTrackerPayload, Message: "tracker.query_filter exclude_label must not be empty"}
+		}
+		out.excluded = append(out.excluded, label)
 	}
 	return out, nil
 }
@@ -328,7 +336,7 @@ func assignedTo(task clickupTask, userID string) bool {
 }
 
 func (a *ClickUpAdapter) matchesLabels(task clickupTask) bool {
-	if len(a.filter.labels) == 0 {
+	if len(a.filter.labels) == 0 && len(a.filter.excluded) == 0 {
 		return true
 	}
 	have := make(map[string]struct{}, len(task.Tags))
@@ -337,6 +345,11 @@ func (a *ClickUpAdapter) matchesLabels(task clickupTask) bool {
 	}
 	for _, want := range a.filter.labels {
 		if _, ok := have[strings.ToLower(want)]; !ok {
+			return false
+		}
+	}
+	for _, unwanted := range a.filter.excluded {
+		if _, ok := have[strings.ToLower(unwanted)]; ok {
 			return false
 		}
 	}
@@ -882,9 +895,20 @@ func boardCategory(statusType string) domain.BoardCategory {
 	}
 }
 
-// OwnIssuesFilter returns the query filter for the credential's own
-// tasks.
-func (a *ClickUpAdapter) OwnIssuesFilter() string { return "assignee=me" }
+// IssueFilter returns the tracker.query_filter for the wanted issues.
+func (a *ClickUpAdapter) IssueFilter(want domain.IssueFilter) string {
+	var parts []string
+	if want.OwnOnly {
+		parts = append(parts, "assignee=me")
+	}
+	if want.ExcludeLabel != "" {
+		parts = append(parts, "exclude_label="+url.QueryEscape(want.ExcludeLabel))
+	}
+	if want.Extra != "" {
+		parts = append(parts, want.Extra)
+	}
+	return strings.Join(parts, "&")
+}
 
 // FindUser returns the one person matching name by display name or
 // email, ignoring case. Members are read from the List's explicit

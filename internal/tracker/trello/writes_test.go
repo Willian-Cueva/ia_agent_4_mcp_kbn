@@ -299,8 +299,8 @@ func TestBoardAndMentions(t *testing.T) {
 	if !slices.Equal(names, []string{"To Do", "In Progress", "Done"}) {
 		t.Errorf("board state names = %v, want each open list name once, in board order", names)
 	}
-	if got := a.OwnIssuesFilter(); got != "assignee=me" {
-		t.Errorf("OwnIssuesFilter = %q, want assignee=me", got)
+	if got := a.IssueFilter(domain.IssueFilter{OwnOnly: true, ExcludeLabel: "a&b", Extra: "label=x"}); got != "assignee=me&exclude_label=a%26b&label=x" {
+		t.Errorf("IssueFilter = %q", got)
 	}
 
 	// FindUser matches full name or username, ignoring case.

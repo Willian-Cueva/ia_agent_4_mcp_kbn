@@ -26,6 +26,7 @@
   - [2.11 `notifications` (operator notification backends)](#211-notifications-operator-notification-backends)
   - [2.12 `comment_feed` (issue comment feed)](#212-comment_feed-issue-comment-feed)
   - [2.13 `questions` (questions to an expert)](#213-questions-questions-to-an-expert)
+  - [2.14 `schedule` — Working Hours](#214-schedule--working-hours)
 - [3. Environment Variable Overrides](#3-environment-variable-overrides)
   - [3.1 Source Precedence](#31-source-precedence)
   - [3.2 Curated Variable List](#32-curated-variable-list)
@@ -41,7 +42,8 @@
   - [4.4 `token_rates` — Cost Estimation](#44-token_rates--cost-estimation)
   - [4.5 Adapter-Specific Pass-Through Config](#45-adapter-specific-pass-through-config)
   - [4.6 `publish` — Publish Finished Work](#46-publish--publish-finished-work)
-  - [4.7 `sortie setup` — Write a Workflow for Your Board](#47-sortie-setup--write-a-workflow-for-your-board)
+  - [4.7 `sortie ui` — Set Up and Switch On Projects](#47-sortie-ui--set-up-and-switch-on-projects)
+  - [4.8 `sortie update` — Install the Latest Release](#48-sortie-update--install-the-latest-release)
 - [5. Prompt Template Reference](#5-prompt-template-reference)
   - [5.1 Template Engine](#51-template-engine)
   - [5.2 Template Input Variables](#52-template-input-variables)
@@ -151,6 +153,7 @@ self_review: # Self-review verification loop (optional)
 dispatch: # Rule-based dispatch routing
 notifications: # Operator notification backends (notify_operator tool)
 comment_feed: # Issue comment feed (optional)
+schedule: # Working hours (optional); absent means always open
 ```
 
 **Unknown top-level keys are ignored** by the core schema for forward compatibility. They are collected into an `Extensions` map and made available to consumers (e.g., `server`, `worker`, adapter-specific blocks like `claude-code`).
@@ -329,7 +332,7 @@ Fix {{ .issue.identifier }}: {{ .issue.title }}
 - `project` is the numeric List id, the number after `/li/` in the List's address. The List's status names are the states.
 - `api_key` is a personal token (it starts with `pk_`), sent verbatim in the `Authorization` header.
 - `endpoint` defaults to `https://api.clickup.com/api`.
-- `query_filter` is a URL query fragment of two keys. `assignee=me` keeps the tasks assigned to the token's account, and `assignee=<numeric user id>` those of another person. `label=<tag>` may repeat, and a task must carry every tag named. Any other key is a configuration error. When the account cannot be read, the poll fails and dispatches nothing.
+- `query_filter` is a URL query fragment of three keys. `assignee=me` keeps the tasks assigned to the token's account, and `assignee=<numeric user id>` those of another person. `label=<tag>` may repeat, and a task must carry every tag named. `exclude_label=<tag>` may repeat, and a task must carry none of them. Any other key is a configuration error. When the account cannot be read, the poll fails and dispatches nothing.
 - A task that waits on another is blocked by it until that one reaches a terminal state or one of `unblock_states`.
 - `clickup.workspace_id`, in a top-level `clickup` block, is needed only when tasks have custom ids and the token sees several workspaces.
 
@@ -2113,6 +2116,33 @@ the first line of .sortie/status and your question on the next lines, then stop.
 - **Empty questions.** A `blocked` run without text below the first line waits under the parking label.
 
 A reload applies to the next step of every open question.
+
+---
+
+### 2.14 `schedule` — Working Hours
+
+With this block, Sortie starts no new issue outside the hours it names. Without it, every hour is open and behavior is unchanged.
+
+```yaml
+schedule:
+  days: [mon, tue, wed, thu, fri]   # required
+  from: "08:00"                      # required, HH:MM
+  to: "18:00"                        # required, HH:MM; "24:00" allowed
+  timezone: America/Guayaquil        # optional IANA name; absent is the machine's local zone
+```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `days` | list of strings | _(required)_ | Days the window starts on: lowercase `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`. Non-empty, no duplicates. |
+| `from` | string | _(required)_ | Opening time, `HH:MM`. Quote it so YAML reads it as text. |
+| `to` | string | _(required)_ | Closing time, `HH:MM`. `"24:00"` is allowed. Must differ from `from`. Quote it. |
+| `timezone` | string | machine local zone | IANA zone name the times are read in, such as `America/Guayaquil` or `UTC`. |
+
+- **Window.** `from` is inclusive and `to` exclusive. A `to` earlier than `from` crosses midnight, and that window belongs to the day it starts on: with `fri` and `22:00` to `06:00`, the hours are open Saturday 05:00. Times compare as wall-clock readings in the zone, so a daylight-saving change needs no special case.
+- **What waits.** Outside the hours the orchestrator starts no new issue. A held issue is neither claimed nor moved nor recorded. Work already begun goes on: a running worker finishes, its continuation turns, retries, a return to the agent after a failed publish or red CI, automatic publish, CI waits, reconciliation, question polling, and comments all continue. `--once` ignores the schedule. `--dry-run` prints `schedule_closed` as the skip reason and a `dry-run: schedule closed` line with the next opening time.
+- **Questions.** An issue waiting for a person's answer is answered outside the hours by the question pass running as usual, but it starts again only when the hours open: returning it to its active state is an ordinary poll dispatch, so the schedule holds it like any other new dispatch. A state change or label removal that releases a park likewise reaches the agent through the next poll dispatch.
+- **Publish failures.** A failed automatic publish returns the issue to the same agent session. That return is the continuation of work already begun, so it is not held by the schedule.
+- **Changes.** The block applies on workflow reload, like polling settings. Sortie logs one info line when the window closes and one when it opens, and once at start if closed. An invalid block is a configuration error naming the field, such as `schedule.from`. Unknown keys draw the unknown-field warning. An absent, null, or empty block means always open.
 
 ---
 
@@ -5495,25 +5525,54 @@ publish:
 
 ---
 
-### 4.7 `sortie setup` — Write a Workflow for Your Board
+### 4.7 `sortie ui` — Set Up and Switch On Projects
 
-`sortie setup [workflow-path]` is a terminal assistant that writes a first workflow. It reads the states of your board, suggests a use for each one from its name and category, and lets you change it with the arrow keys. It only reads the tracker. It offers the trackers whose adapter can list the states of a board.
+`sortie ui [folder]` is a terminal interface for your projects. `sortie` alone opens it too, in a terminal and a folder without a `WORKFLOW.md`. Inside a Git repository it opens that project, or starts its setup when it has none. `sortie setup` is an earlier name of the same command.
 
-| Use | What the workflow does with the state |
+**Sections.** A new project goes through six sections, and each can be changed later:
+
+| Section | What it asks |
+| --- | --- |
+| Board | Tracker, site, project code, `.env` file, and the variable in it that holds the token. It offers the trackers whose adapter can list the states of a board. |
+| States | What Sortie does with each state of the board. |
+| Work | Expert, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, and checks. |
+| Agent | Orchestrator and model, from the ones OpenCode reports, issues at once, and instructions for every agent. |
+| Publish | `publish.automatic` with its CI, or `sortie publish` by hand. |
+| Hours | The [`schedule`](#214-schedule--working-hours) block. |
+
+| Use of a state | What the workflow does with it |
 | --- | --- |
 | Start work | `tracker.active_states`. At least one state. |
 | In progress | `tracker.in_progress_state`, and also active. |
-| Waiting for an answer | `questions.state`. The assistant asks who the expert is. |
-| Hand off for review | `tracker.handoff_state`. Exactly one state. |
-| Published | `publish.target_state` and `tracker.unblock_states`. The assistant asks for the checks and the comment. |
+| Waiting for an answer | `questions.state`. The Work section then asks who the expert is. |
+| Hand off for review | `tracker.handoff_state`. Exactly one state. With an automatic publish, also `publish.target_state`. |
+| Published | `publish.target_state` and `tracker.unblock_states`, when you publish with the command. |
 | Closed | `tracker.terminal_states`. At least one state. |
 | Leave alone | Nothing. The workflow does not mention the state. |
 
-Without a state for *Waiting for an answer* or *Published*, the workflow has no `questions` or `publish` block. The rest of the file sets up OpenCode through `agent-client-protocol`, with a Git worktree per issue created from the shared branch on `origin`. Edit it afterwards like any other workflow.
+The interface only reads the tracker. A model you choose applies to the orchestrator; its subagents keep the ones gentle-ai or OpenCode set. Without a choice, the orchestrator keeps its own too.
 
-`SORTIE_TRACKER_KIND`, `SORTIE_TRACKER_ENDPOINT`, `SORTIE_TRACKER_PROJECT`, and `SORTIE_TRACKER_API_KEY`, from the environment or from the file `SORTIE_ENV_FILE` names, answer the connection questions. A token you type is saved in `sortie/<site>-<project>.env` under your user configuration directory (`~/.config` on Linux), readable only by you, and never in the workflow. The assistant does not replace an existing workflow or saved token.
+**A proposal from an agent.** In the Work section, `ctrl+a` asks OpenCode for the shared branch, the install command, the checks, and, when the repository has none, a GitHub Actions workflow. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
 
-`sortie setup --check [workflow-path]` compares an existing workflow with the board. It prints each state name the board does not have, and an expert it cannot find, then exits with status `1`. A misspelled state is otherwise silent, because a tracker answers a search for an unknown state with no issues. `sortie validate` stays offline and does not check this.
+**Files.** The settings are in the folder `.ia_agent_4_mcp_kbn` of the repository, which the interface adds to `.gitignore`:
+
+| File | Content |
+| --- | --- |
+| `project.json` | The settings. They name the `.env` file and the variable, never the token. |
+| `WORKFLOW.md` | The workflow Sortie runs, written again on every change. Do not edit it. |
+| `state.db` | Sortie's database for this project. |
+
+The list of your projects is `sortie/projects.json` under your user configuration directory (`~/.config` on Linux). In a folder without a `WORKFLOW.md`, every command uses the one of its project.
+
+**On and off.** A project that is on is a `systemd` service of your user, one per project, with its own dashboard port from `7700`. It starts with the computer, also before you log in when your account may linger. Before it switches a project on, the interface lists the issues Sortie would take. A change to the agent or the hours applies to the next issue. Any other change starts the service again, and an agent at work continues its session.
+
+**Check a workflow.** `sortie ui --check [workflow-path]` compares a workflow with the board. It prints each state name the board does not have, and an expert it cannot find, then exits with status `1`. A misspelled state is otherwise silent, because a tracker answers a search for an unknown state with no issues. `sortie validate` stays offline and does not check this.
+
+### 4.8 `sortie update` — Install the Latest Release
+
+`sortie update` downloads the latest release, verifies its SHA-256 against `checksums.txt`, checks that the new program runs and reports that version, and replaces the installed one. The previous program stays beside it as `sortie.old`. Then the projects that are on start again. The interface shows a new version on its first screen and installs it with `u`.
+
+`sortie update --check` prints the installed and the latest version and changes nothing. A development build is never replaced. When an update fails, the installed program stays as it was and the exit status is `1`. `SORTIE_BASE_URL` names another address with the same release files.
 
 ## 5. Prompt Template Reference
 
@@ -6186,6 +6245,7 @@ Sortie watches `WORKFLOW.md` for filesystem changes and automatically re-reads a
 | `tracker.handoff_evidence`             | Future worker attempts, not in-flight sessions.                                                |
 | `tracker.comments.*`                   | Deprecated. The next event routes by the reloaded value: future dispatches (`on_dispatch`) and future worker exits (`on_completion`, `on_failure`). |
 | `polling.interval_ms`                  | **Immediate** — affects future tick scheduling.                                                |
+| `schedule`                             | **Immediate** — the next poll tick reads it; a closed window holds new dispatches only.         |
 | `workspace.root`                       | Future workspace operations.                                                                   |
 | `workspace.retention_days`             | Dynamic reload. Applies on the next sweep pass.                                                |
 | `hooks.*`                              | Future hook executions.                                                                        |
@@ -6554,6 +6614,10 @@ A flat reference of every configuration field, for quick lookup. The "Env Overri
 | `tracker.comments.on_completion`        | bool             | `false`                      | `SORTIE_TRACKER_COMMENTS_ON_COMPLETION`  | Deprecated; subscribes `tracker_comment` to `session.completed` and `session.stopped`  |
 | `tracker.comments.on_failure`           | bool             | `false`                      | `SORTIE_TRACKER_COMMENTS_ON_FAILURE`     | Deprecated; subscribes `tracker_comment` to `session.failed`                           |
 | `polling.interval_ms`                   | integer          | `30000`                      | `SORTIE_POLLING_INTERVAL_MS`             | Dynamic reload                                                                         |
+| `schedule.days`                         | `[string]`       | _(required in block)_        | —                                        | lowercase `mon`..`sun`, non-empty, no duplicates; dynamic reload                         |
+| `schedule.from`                         | string           | _(required in block)_        | —                                        | `HH:MM`, quoted; inclusive; dynamic reload                                               |
+| `schedule.to`                           | string           | _(required in block)_        | —                                        | `HH:MM` or `"24:00"`, quoted; exclusive; differs from `from`; dynamic reload             |
+| `schedule.timezone`                     | string           | machine local zone           | —                                        | IANA zone name; dynamic reload                                                           |
 | `workspace.root`                        | path             | `<tmpdir>/sortie_workspaces` | `SORTIE_WORKSPACE_ROOT`                  | `~` expanded; `$VAR` skipped for env-sourced values                                    |
 | `workspace.retention_days`              | integer          | `0` (disabled)               | `SORTIE_WORKSPACE_RETENTION_DAYS`        | Floor `30`; `1`-`29` rejected; dynamic reload, applies on the next sweep pass          |
 | `hooks.after_create`                    | shell script     | _(null)_                     | —                                        | Fatal on failure                                                                       |

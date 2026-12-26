@@ -161,12 +161,13 @@ type TrackerMeta struct {
 	Setup *TrackerSetup
 }
 
-// TrackerSetup is what "sortie setup" shows for a tracker kind.
+// TrackerSetup is what the terminal interface shows for a tracker kind.
 type TrackerSetup struct {
 	Endpoint     string // address most accounts use, or empty
 	EndpointHelp string
 	ProjectHelp  string
 	TokenHelp    string
+	FilterHelp   string // example of an extra condition for tracker.query_filter
 }
 
 // BlockerSource declares where a tracker adapter's blocker data comes

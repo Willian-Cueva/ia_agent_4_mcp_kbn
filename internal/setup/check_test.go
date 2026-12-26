@@ -19,7 +19,24 @@ type fakeBoard struct {
 func (f fakeBoard) FetchBoardStates(context.Context) ([]domain.BoardState, error) {
 	return f.states, f.err
 }
-func (fakeBoard) OwnIssuesFilter() string { return "mine" }
+func (fakeBoard) IssueFilter(f domain.IssueFilter) string {
+	filter := "all"
+	if f.OwnOnly {
+		filter = "mine"
+	}
+	if f.ExcludeLabel != "" {
+		filter += " without " + f.ExcludeLabel
+	}
+	if f.Extra != "" {
+		filter += " and " + f.Extra
+	}
+	return filter
+}
+
+func (fakeBoard) FetchCandidateIssues(context.Context) ([]domain.Issue, error) {
+	return []domain.Issue{{Identifier: "KAN-1", Title: "First issue"}}, nil
+}
+
 func (fakeBoard) FindUser(_ context.Context, name string) (domain.TrackerUser, error) {
 	if name != "Willian Cueva" {
 		return domain.TrackerUser{}, &domain.TrackerError{Kind: domain.ErrTrackerNotFound, Message: "nobody named " + name}

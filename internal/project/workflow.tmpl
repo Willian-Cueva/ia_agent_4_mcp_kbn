@@ -1,0 +1,127 @@
+---
+# Written by Sortie from project.json. Change it with the command sortie:
+# an edit made here is lost the next time the project is saved.
+tracker:
+  kind: [[yaml .S.Kind]]
+  endpoint: [[yaml .S.Endpoint]]
+  api_key: [[yaml .Token]]
+  env_file: [[yaml .S.EnvFile]]
+  project: [[yaml .S.Project]]
+[[- if .S.QueryFilter]]
+  query_filter: [[yaml .S.QueryFilter]]
+[[- end]]
+  active_states: [[yaml .Active]]
+[[- if .Working]]
+  in_progress_state: [[yaml .Working]]
+[[- end]]
+  handoff_state: [[yaml .Review]]
+  terminal_states: [[yaml .Terminal]]
+[[- if .Publishes]]
+  unblock_states: [ [[- yaml .Delivered -]] ]
+[[- end]]
+[[- if .S.Schedule]]
+
+schedule:
+  days: [[yaml .S.Schedule.Days]]
+  from: [[yaml .S.Schedule.From]]
+  to: [[yaml .S.Schedule.To]]
+[[- if .S.Schedule.Timezone]]
+  timezone: [[yaml .S.Schedule.Timezone]]
+[[- end]]
+[[- end]]
+
+db_path: state.db
+
+server:
+  port: [[.S.Port]]
+
+workspace:
+  root: ~/.sortie/workspaces/[[.Name]]
+
+hooks:
+  # Every issue works in its own worktree, on top of what is already published.
+  after_create: |
+    set -e
+    git -C [[sh .Repository]] fetch -q origin [[sh .S.Branch]]
+    git -C [[sh .Repository]] worktree add -q --no-track -b "task/$SORTIE_ISSUE_IDENTIFIER" "$PWD" origin/[[sh .S.Branch]]
+[[- if .S.Install]]
+    [[.S.Install]]
+[[- end]]
+  timeout_ms: 600000
+
+notifications:
+  - kind: tracker_comment
+    events: [budget.held]
+
+agent:
+  kind: agent-client-protocol
+  command: opencode acp
+  max_turns: 10
+  max_concurrent_agents: [[.AtOnce]]
+  max_sessions: 10
+  resume_sessions: true
+  turn_timeout_ms: 1800000
+  stall_timeout_ms: 300000
+
+agent-client-protocol:
+[[- if .S.Model]]
+  model: [[yaml .S.Model]]
+[[- end]]
+  # The agent runs commands without asking. git push is denied: Sortie publishes.
+  permissions: approve-all
+  env:
+    OPENCODE_DISABLE_AUTOUPDATE: "true"
+    OPENCODE_CONFIG_CONTENT: |-
+      [[.AgentConfig]]
+[[- if .Question]]
+
+questions:
+  expert: [[yaml .S.Expert]]
+  state: [[yaml .Question]]
+[[- end]]
+[[- if .Publishes]]
+
+publish:
+  branch: [[yaml .S.Branch]]
+  target_state: [[yaml .Delivered]]
+  commands:
+[[- if .S.Install]]
+    - [[yaml .S.Install]]
+[[- end]]
+    - [[yaml .S.Checks]]
+  comment: [[yaml .S.Comment]]
+[[- if .Automatic]]
+  automatic:
+    ci: [[yaml .S.CI]]
+    repository: [[yaml .S.CIRepository]]
+[[- if .S.CITokenCommand]]
+    token_command: [[yaml .S.CITokenCommand]]
+[[- end]]
+[[- if .S.FailureComment]]
+    failure_comment: [[yaml .S.FailureComment]]
+[[- end]]
+[[- end]]
+[[- end]]
+---
+You are working alone on issue {{ .issue.identifier }}: {{ .issue.title }}
+
+{{ .issue.description }}
+{{ if .park }}{{ if .park.statement }}
+Your earlier run on this issue ended with: {{ .park.statement }}
+{{ end }}{{ end }}
+
+Work only in the current directory. Read the repository's own instructions first, make the smallest change that completes the issue, and run its tests. Nobody can answer you during the run. Do not commit or push: Sortie does it.
+[[- if .S.Checks]]
+
+Before you finish, this must pass: [[prompt .S.Checks]]
+[[- end]]
+[[- if .S.Instructions]]
+
+[[prompt .S.Instructions]]
+[[- end]]
+
+When everything is done, run: mkdir -p .sortie && echo needs-human-review > .sortie/status
+[[- if .Question]]
+
+If you need a business decision to continue, do not guess and change no files. Instead run mkdir -p .sortie, write `blocked` on the first line of .sortie/status and your question on the next lines, in the language of the issue, then stop.
+[[- end]]

@@ -12,13 +12,15 @@ import (
 
 // candidateFilter is the parsed tracker.query_filter fragment. It is a
 // URL query fragment: assignee selects one member (the literal "me" for
-// the credential's account, or a Trello username) and label is repeatable
-// with every named label required. Any other key is a config error at
+// the credential's account, or a Trello username), label is repeatable
+// with every named label required, and exclude_label is repeatable with every
+// named label forbidden. Any other key is a config error at
 // construction, never silently dropped. Keys are case-sensitive; a label
 // value must be non-empty.
 type candidateFilter struct {
 	assigneeValue string // "" when unset; "me" or a username otherwise
 	labels        []string
+	excluded      []string
 }
 
 func (f candidateFilter) hasAssignee() bool { return f.assigneeValue != "" }
@@ -82,10 +84,18 @@ func parseQueryFilter(raw string) (candidateFilter, error) {
 				}
 			}
 			out.labels = append(out.labels, value)
+		case "exclude_label":
+			if strings.TrimSpace(value) == "" {
+				return candidateFilter{}, &domain.TrackerError{
+					Kind:    domain.ErrTrackerPayload,
+					Message: "query_filter: exclude_label value must not be empty",
+				}
+			}
+			out.excluded = append(out.excluded, value)
 		default:
 			return candidateFilter{}, &domain.TrackerError{
 				Kind:    domain.ErrTrackerPayload,
-				Message: fmt.Sprintf("query_filter: unsupported key %q; supported keys are assignee and label", key),
+				Message: fmt.Sprintf("query_filter: unsupported key %q; supported keys are assignee, label, and exclude_label", key),
 			}
 		}
 	}

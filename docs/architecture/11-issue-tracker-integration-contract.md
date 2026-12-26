@@ -77,10 +77,10 @@ A tracker adapter must support these operations:
    - Error kinds are those of `fetch_issue_comments`. The adapter counts the call as one tracker operation, `fetch_author_kind`, and it is safe for concurrent use.
    - Caller: the issue comment feed, for a comment whose kind is unknown, before it asks `comment_author_can_write`, so that a bot with write access does not pass as a person on a run's first turn, which reuses a full read.
 
-15. `fetch_board_states()` and `own_issues_filter()`
-   - Describe the configured project to a person writing a workflow: every state an issue can be in, each once, under the name issues report it by, with its category (waiting, started, done, or none), and the `tracker.query_filter` that keeps only the issues assigned to the credential's account. The operations are optional, and an adapter implements both or neither. The Jira adapter implements them.
+15. `fetch_board_states()` and `issue_filter(want)`
+   - Describe the configured project to a person writing a workflow: every state an issue can be in, each once, under the name issues report it by, with its category (waiting, started, done, or none), and the `tracker.query_filter` for the wanted issues: only those assigned to the credential's account, only those without a label, and only those that match a condition in the tracker's own syntax. The Jira filter also leaves epics out. The operations are optional, and an adapter implements both or neither. The Jira adapter implements them.
    - Error kinds are those of Section 11.4.
-   - Caller: `sortie setup`. The orchestrator never calls them.
+   - Caller: the terminal interface. The orchestrator never calls them.
 
 Both label operations share one matching rule and one visibility guarantee.
 

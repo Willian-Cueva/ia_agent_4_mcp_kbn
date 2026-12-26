@@ -28,7 +28,7 @@ Config errors name the offending field and never print the token.
 
 ### Query filter
 
-`query_filter` is a URL query fragment over exactly two keys and
+`query_filter` is a URL query fragment over exactly three keys and
 applies to candidate reads only (by-state and by-id reads stay
 unfiltered):
 
@@ -40,6 +40,8 @@ unfiltered):
 - `assignee=<numeric user id>` — filters by that user id.
 - `label=<name>` — repeatable; a task must carry every named label
   (case-insensitive) to be a candidate.
+- `exclude_label=<name>` — repeatable; a task that carries any of them
+  is never a candidate.
 
 Any other key, a bare pair without `=`, an empty segment, a fragment
 (`#`), or a non-numeric non-`me` assignee value is a config error at

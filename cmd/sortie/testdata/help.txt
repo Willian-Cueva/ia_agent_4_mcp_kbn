@@ -5,11 +5,13 @@ Usage:
   sortie <command> [flags]
 
 Commands:
-  setup                     Write a workflow for your board, step by step
+  ui                        Set up, change, and switch on your projects; also sortie
+                            alone, where there is no WORKFLOW.md
   validate                  Validate a workflow file without running it
   stats                     Summarize past runs: outcomes, duration, and cost
   publish                   Merge, check, and push an issue's finished work
   mcp-server                Start the MCP stdio server for agent-to-orchestrator communication
+  update                    Check for a newer release and install it
 
 Flags:
   -h, --help                Print this help message and quit

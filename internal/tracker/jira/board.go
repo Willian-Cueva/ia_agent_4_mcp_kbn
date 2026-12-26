@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"strings"
 
 	"github.com/sortie-ai/sortie/internal/domain"
 )
@@ -48,5 +49,19 @@ func (a *JiraAdapter) FetchBoardStates(ctx context.Context) ([]domain.BoardState
 	return states, nil
 }
 
-// OwnIssuesFilter returns the JQL for issues assigned to the credential's account.
-func (a *JiraAdapter) OwnIssuesFilter() string { return "assignee = currentUser()" }
+// IssueFilter returns the JQL for the wanted issues. Epics are left out by
+// level, because their type has another name on every site.
+func (a *JiraAdapter) IssueFilter(want domain.IssueFilter) string {
+	parts := []string{"hierarchyLevel < 1"}
+	if want.OwnOnly {
+		parts = append(parts, "assignee = currentUser()")
+	}
+	if want.ExcludeLabel != "" {
+		label := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(want.ExcludeLabel)
+		parts = append(parts, `(labels IS EMPTY OR labels != "`+label+`")`)
+	}
+	if want.Extra != "" {
+		parts = append(parts, "("+want.Extra+")")
+	}
+	return strings.Join(parts, " AND ")
+}

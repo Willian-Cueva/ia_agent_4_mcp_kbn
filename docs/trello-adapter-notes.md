@@ -19,11 +19,12 @@ The REST surface is the whole contract. Every read is composed from the board, l
 
 ## query_filter
 
-`tracker.query_filter` is a URL query fragment. Exactly two keys are accepted; anything else is a config error at construction, never ignored — a filter that is silently dropped would dispatch other people's work.
+`tracker.query_filter` is a URL query fragment. Exactly three keys are accepted; anything else is a config error at construction, never ignored — a filter that is silently dropped would dispatch other people's work.
 
 - `assignee=me` keeps only cards assigned to the credential's account. The account is resolved via `GET /1/members/me` and cached once it succeeds; a failure is not remembered. A reply without an id is a failure, because an empty id would drop the filter. If it cannot be resolved, the candidate read fails and returns no issue.
 - `assignee=<username>` keeps only cards assigned to that board member username (matched ignoring letter case). An unknown username fails the read with a payload error rather than filtering to nothing.
 - `label=<name>` is repeatable; a card must carry every named label, compared ignoring letter case.
+- `exclude_label=<name>` is repeatable; a card that carries any of them is left out.
 
 The filter applies to candidate reads only. State reads, by-states reads, fetch-by-id, and label writes ignore it.
 

@@ -845,6 +845,7 @@ func TestParseQueryFilter(t *testing.T) {
 		{raw: "foo=bar", contains: "foo"},
 		{raw: "assignee=", contains: "assignee"},
 		{raw: "label=", contains: "label"},
+		{raw: "exclude_label=", contains: "exclude_label"},
 		{raw: "assignee=a&assignee=b", contains: "assignee"},
 		{raw: "Assignee=me", contains: "Assignee"},
 		{raw: "%zz", contains: "query_filter"},
@@ -1054,6 +1055,12 @@ func TestCandidateFilterLabels(t *testing.T) {
 	}
 	if len(issues) != 1 || issues[0].ID != hexID(0x16) {
 		t.Errorf("label filter ids = %v, want only both-labels card", issueIDs(issues))
+	}
+
+	cfg["query_filter"] = "label=Bug&exclude_label=URGENT"
+	issues, err = mustTrelloAdapter(t, cfg).FetchCandidateIssues(context.Background())
+	if err != nil || slices.ContainsFunc(issues, func(issue domain.Issue) bool { return slices.Contains(issue.Labels, "urgent") }) {
+		t.Errorf("exclude filter ids = %v, %v, want no urgent card", issueIDs(issues), err)
 	}
 }
 

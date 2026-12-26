@@ -36,13 +36,17 @@ Sortie is that infrastructure.
 
 ## Install
 
+This repository is a fork of [Sortie](https://github.com/sortie-ai/sortie) for Jira boards and OpenCode, with a terminal interface to set up each project. On Linux:
+
 ```bash
-curl -sSL https://get.sortie-ai.com/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Willian-Cueva/ia_agent_4_mcp_kbn/main/install.sh | sh
+cd your-project
+sortie
 ```
 
-Or via Homebrew: `brew install --cask sortie-ai/tap/sortie`
+`sortie` opens the interface and walks you through the setup of that project. It needs Git, [OpenCode](https://opencode.ai) signed in to a provider, and `gh` signed in when your CI is on GitHub. See [the reference](docs/workflow-reference.md#47-sortie-ui--set-up-and-switch-on-projects). Later, `sortie update` or the interface installs a new version.
 
-Try the [local demo](https://docs.sortie-ai.com/getting-started/quick-start/) with a simulated agent and no external services, or [connect your tracker and coding agent](https://docs.sortie-ai.com/getting-started/).
+The links to the website, the container image, and the guides on this page are of the original project.
 
 ## How It Works
 

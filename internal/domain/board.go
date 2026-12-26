@@ -25,7 +25,14 @@ type BoardReader interface {
 	// each once, and fails with a [*TrackerError].
 	FetchBoardStates(ctx context.Context) ([]BoardState, error)
 
-	// OwnIssuesFilter returns the tracker.query_filter that keeps only the
-	// issues assigned to the account the credential belongs to.
-	OwnIssuesFilter() string
+	// IssueFilter returns the tracker.query_filter for the wanted issues.
+	IssueFilter(want IssueFilter) string
+}
+
+// IssueFilter says which issues a person wants worked on. The zero value
+// wants every issue that can be worked on by itself.
+type IssueFilter struct {
+	OwnOnly      bool   // assigned to the account the credential belongs to
+	ExcludeLabel string // not carrying this label
+	Extra        string // also matching this condition, in the tracker's own syntax
 }

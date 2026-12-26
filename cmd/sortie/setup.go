@@ -11,112 +11,170 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/logging"
+	"github.com/sortie-ai/sortie/internal/project"
 	"github.com/sortie-ai/sortie/internal/publish"
 	"github.com/sortie-ai/sortie/internal/redact"
 	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/sortie-ai/sortie/internal/selfupdate"
+	"github.com/sortie-ai/sortie/internal/service"
 	"github.com/sortie-ai/sortie/internal/setup"
 	"github.com/sortie-ai/sortie/internal/workflow"
 )
 
-const tokenVariable = "SORTIE_TRACKER_API_KEY"
-
 // errNamesNotFound ends a check whose problems are already printed.
 var errNamesNotFound = errors.New("some names are not on the board")
 
-// runSetup writes a workflow with the assistant, or with --check compares an
-// existing one with its board.
+// runSetup opens the terminal interface, or with --check compares a workflow
+// with its board.
 func runSetup(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer) int {
 	if containsHelpFlag(args) {
 		printSetupHelp(stdout)
 		return 0
 	}
-	fs := flag.NewFlagSet("sortie setup", flag.ContinueOnError)
+	fs := flag.NewFlagSet("sortie ui", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	check := fs.Bool("check", false, "Check the names of an existing workflow")
+	check := fs.Bool("check", false, "Compare a workflow with its board")
 	err := fs.Parse(args)
-	var path string
-	if err == nil {
-		path, err = resolveWorkflowPath(fs.Args())
-	}
 	if err == nil {
 		redact.AddEnviron(os.Environ())
 		redact.AddEnviron(config.DotEnvEntries())
 		if *check {
-			err = checkWorkflowNames(ctx, path, stdout, stderr)
+			var path string
+			if path, err = resolveWorkflowPath(fs.Args()); err == nil {
+				err = checkWorkflowNames(ctx, path, stdout, stderr)
+			}
 		} else {
-			err = runAssistant(ctx, path, stdout)
+			err = runInterface(ctx, fs.Args(), stdout)
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "sortie setup: %s\n", redact.Mask(err.Error())) //nolint:errcheck // stderr write failure is unrecoverable
+		fmt.Fprintf(stderr, "sortie ui: %s\n", redact.Mask(err.Error())) //nolint:errcheck // stderr write failure is unrecoverable
 		return 1
 	}
 	return 0
 }
 
-func runAssistant(ctx context.Context, path string, stdout io.Writer) error {
-	if _, err := os.Lstat(path); err == nil {
-		return fmt.Errorf("%s already exists; name another file, or check it with sortie setup --check", path)
+// opensInterface reports whether sortie without arguments is a person asking
+// for the interface rather than a workflow to run.
+func opensInterface(args []string, stdout io.Writer) bool {
+	return len(args) == 0 && interactive(stdout) && !fileExists("WORKFLOW.md")
+}
+
+func interactive(stdout io.Writer) bool {
+	out, ok := stdout.(*os.File)
+	return ok && isTerminal(out) && isTerminal(os.Stdin)
+}
+
+func runInterface(ctx context.Context, args []string, stdout io.Writer) error {
+	if len(args) > 1 {
+		return errors.New("too many arguments")
 	}
-	if out, ok := stdout.(*os.File); !ok || !isTerminal(out) || !isTerminal(os.Stdin) {
-		return errors.New("the assistant needs a terminal")
+	if !interactive(stdout) {
+		return errors.New("the interface needs a terminal")
 	}
-	known, err := config.NewServiceConfig(map[string]any{}, config.WithLiteralSettings(registry.LiteralSettingsOf))
+	folder := "."
+	if len(args) == 1 {
+		folder = args[0]
+	}
+	folder, err := filepath.Abs(folder)
 	if err != nil {
 		return err
 	}
+	repo, err := setup.Repository(ctx, folder)
+	if err != nil && len(args) == 1 {
+		return err
+	}
+	program, err := programPath()
+	if err != nil {
+		return err
+	}
+
+	// A log line would break the screen.
+	logging.Setup(io.Discard, slog.LevelError, logging.FormatText)
+
+	services := service.Manager{Program: program}
+	updated, err := setup.Run(ctx, setup.Options{
+		Version:  Version,
+		Trackers: setupTrackers(),
+		CIKinds:  registry.CIProviders.Kinds(),
+		Repo:     repo,
+		Connect:  connectProject,
+		Check:    checkRendered,
+		CheckCI:  checkProjectCI,
+		Services: services,
+		Newer: func(ctx context.Context) (string, error) {
+			latest, err := newUpdater().Latest(ctx)
+			if err != nil || !selfupdate.Newer(currentVersion(), latest) {
+				return "", err
+			}
+			return latest, nil
+		},
+		Update: func(ctx context.Context, version string) error {
+			if err := newUpdater().Install(ctx, version, program); err != nil {
+				return err
+			}
+			if _, err := services.RestartAll(ctx); err != nil {
+				return fmt.Errorf("version %s is installed, but a project did not start again: %w", version, err)
+			}
+			return nil
+		},
+		Refresh: 5 * time.Second,
+	})
+	if err != nil {
+		return err
+	}
+	if updated != "" {
+		fmt.Fprintf(stdout, "Sortie is now version %s. Run sortie again to open it.\n", updated) //nolint:errcheck // stdout write failure is unrecoverable
+	}
+	return nil
+}
+
+func setupTrackers() []setup.Tracker {
 	var trackers []setup.Tracker
 	for _, kind := range registry.Trackers.Kinds() {
 		if meta, _ := registry.Trackers.Meta(kind); meta.Setup != nil {
 			trackers = append(trackers, setup.Tracker{Kind: kind, TrackerSetup: *meta.Setup})
 		}
 	}
+	return trackers
+}
 
-	// A log line would break the screen.
-	logging.Setup(io.Discard, slog.LevelError, logging.FormatText)
+// connectProject opens the project's tracker with the token of its .env file.
+func connectProject(s project.Settings) (domain.TrackerAdapter, error) {
+	token, err := config.ResolveFromEnvFile(s.TokenReference(), s.EnvFile)
+	if err != nil {
+		return nil, fmt.Errorf("token: %w", err)
+	}
+	redact.Add("tracker.api_key", token)
+	return newSetupTracker(config.TrackerConfig{
+		Kind: s.Kind, Endpoint: s.Endpoint, Project: s.Project, APIKey: token, QueryFilter: s.QueryFilter,
+		ActiveStates: project.StatesFor(s.States, project.RoleStart, project.RoleWorking),
+	}, nil)
+}
 
-	var envFile string
-	done, err := setup.Run(ctx, setup.Options{
-		Trackers: trackers,
-		Kind:     setup.Setting{Value: known.Tracker.Kind, Source: "SORTIE_TRACKER_KIND"},
-		Endpoint: setup.Setting{Value: known.Tracker.Endpoint, Source: "SORTIE_TRACKER_ENDPOINT"},
-		Project:  setup.Setting{Value: known.Tracker.Project, Source: "SORTIE_TRACKER_PROJECT"},
-		Token:    setup.Setting{Value: known.Tracker.APIKey, Source: tokenVariable},
-		Comment:  "Published to {{ .branch }} in commit {{ .merge }}.",
-		Connect: func(plan setup.Plan) (domain.TrackerAdapter, error) {
-			redact.Add("tracker.api_key", plan.Token)
-			return newSetupTracker(config.TrackerConfig{Kind: plan.Kind, Endpoint: plan.Endpoint, Project: plan.Project, APIKey: plan.Token}, nil)
-		},
-		Write: func(plan setup.Plan) error {
-			var err error
-			envFile, err = writeSetup(plan, path, known.Tracker.APIKey == "")
-			return err
-		},
-	})
+// checkProjectCI reads the CI of the shared branch as a publish will.
+func checkProjectCI(ctx context.Context, s project.Settings) error {
+	slash := strings.LastIndex(s.CIRepository, "/")
+	if slash <= 0 || slash == len(s.CIRepository)-1 {
+		return errors.New("ci repository: write it as owner/name")
+	}
+	provider, err := publishCI(ctx, config.ServiceConfig{}, &publish.Automatic{CI: s.CI, TokenCommand: s.CITokenCommand})
 	if err != nil {
 		return err
 	}
-	if !done {
-		fmt.Fprintln(stdout, "Cancelled. Nothing was written.") //nolint:errcheck // stdout write failure is unrecoverable
-		return nil
+	result, err := provider.FetchCIStatus(ctx, s.CIRepository[:slash], s.CIRepository[slash+1:], s.Branch)
+	if err != nil {
+		return err
 	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "Wrote %s\n", path)
-	if envFile != "" {
-		fmt.Fprintf(&b, "Saved the token in %s, readable only by you\n", envFile)
+	if len(result.CheckRuns) == 0 {
+		return setup.ErrNoCI
 	}
-	b.WriteString("\nNext:\n")
-	if envFile != "" {
-		fmt.Fprintf(&b, "  export SORTIE_ENV_FILE=%q\n", envFile)
-	}
-	fmt.Fprintf(&b, "  sortie --dry-run %q    See which issues it would start\n  sortie %q              Start working\n", path, path)
-	_, err = io.WriteString(stdout, b.String())
-	return err
+	return nil
 }
 
 func isTerminal(f *os.File) bool {
@@ -137,52 +195,6 @@ func newSetupTracker(tracker config.TrackerConfig, cfg *config.ServiceConfig) (d
 	return construct(settings)
 }
 
-// writeSetup writes the plan's workflow to path and, with saveToken, its token
-// to a file of its own, whose path it returns. It replaces no file, and a
-// failure leaves neither behind.
-func writeSetup(plan setup.Plan, path string, saveToken bool) (envFile string, err error) {
-	text, err := setup.Render(plan)
-	if err != nil {
-		return "", err
-	}
-	if err := checkRendered(text); err != nil {
-		return "", err
-	}
-
-	if saveToken {
-		dir, dirErr := os.UserConfigDir()
-		if dirErr != nil {
-			return "", dirErr
-		}
-		envFile = filepath.Join(dir, "sortie", plan.Name()+".env")
-		if err := os.MkdirAll(filepath.Dir(envFile), 0o700); err != nil {
-			return "", err
-		}
-		// The reader strips one pair of quotes and nothing else.
-		entry := tokenVariable + `="` + plan.Token + "\"\n"
-		err = writeNew(envFile, entry)
-		if errors.Is(err, os.ErrExist) {
-			saved, readErr := os.ReadFile(envFile) //nolint:gosec // the path is derived from the operator's own configuration directory
-			if readErr != nil || string(saved) != entry {
-				return "", fmt.Errorf("%s holds another token; set SORTIE_ENV_FILE to use it, or delete it to save this one", envFile)
-			}
-		} else if err != nil {
-			return "", err
-		} else {
-			created := envFile
-			defer func() {
-				if err != nil {
-					os.Remove(created) //nolint:errcheck // the write error is the one to report
-				}
-			}()
-		}
-	}
-	if err = writeNew(path, text); err != nil {
-		return "", err
-	}
-	return envFile, nil
-}
-
 // checkRendered loads the text as Sortie will, so an answer the workflow
 // format refuses is reported before anything is written.
 func checkRendered(text string) error {
@@ -192,23 +204,10 @@ func checkRendered(text string) error {
 	}
 	defer os.RemoveAll(dir) //nolint:errcheck // best-effort cleanup
 	path := filepath.Join(dir, "WORKFLOW.md")
-	if err := writeNew(path, text); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		return err
 	}
 	_, _, _, err = loadForSetup(path)
-	return err
-}
-
-// writeNew creates path, readable only by its owner, and fails when it exists.
-func writeNew(path, text string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the operator names the file
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(text)
-	if err = errors.Join(err, f.Close()); err != nil {
-		os.Remove(path) //nolint:errcheck // the write error is the one to report
-	}
 	return err
 }
 

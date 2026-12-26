@@ -37,7 +37,7 @@ Sortie 就是这套基础设施。
 ## 安装
 
 ```bash
-curl -sSL https://get.sortie-ai.com/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Willian-Cueva/ia_agent_4_mcp_kbn/main/install.sh | sh
 ```
 
 或通过 Homebrew 安装：`brew install --cask sortie-ai/tap/sortie`

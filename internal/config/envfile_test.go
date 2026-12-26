@@ -36,6 +36,9 @@ exported=yes
 			t.Errorf("ReadEnvVar(%s) = %q, %v, %v, want %q", name, got, found, err, want)
 		}
 	}
+	if names, err := EnvVarNames(path); err != nil || strings.Join(names, " ") != "FIRST JIRA_TOKEN SINGLE PLAIN TWICE exported" {
+		t.Errorf("EnvVarNames = %q, %v", names, err)
+	}
 	if _, found, err := ReadEnvVar(path, "JIRA"); found || err != nil {
 		t.Errorf("ReadEnvVar of an absent name = %v, %v", found, err)
 	}

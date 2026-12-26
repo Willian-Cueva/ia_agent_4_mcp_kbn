@@ -100,7 +100,7 @@ This section names what the system depends on outside its own process, by role. 
 - SQL storage, embedded and in-process with no external server by default, or a PostgreSQL server the operator selects as the store. See ADR-0002 and ADR-0045.
 - Filesystem event notification, for live reload of the workflow file. Pure Go, no CGo, no external daemon. See ADR-0006.
 - Metrics exposition, for the Prometheus scrape endpoint when the HTTP server is enabled. Pure Go; it does not require an external metrics server to be present. See ADR-0008.
-- Terminal interface library, for the `sortie setup` assistant only. Pure Go, no CGo; the orchestrator does not use it.
+- Terminal interface library, for `sortie ui` only. Pure Go, no CGo; the orchestrator does not use it.
 - CI platform API, reached through whichever CI status provider is configured. Required only when CI feedback is configured.
 - Source-control platform API, reached through whichever SCM adapter is configured. Required only when a reaction that observes or writes to a pull request is configured.
 
