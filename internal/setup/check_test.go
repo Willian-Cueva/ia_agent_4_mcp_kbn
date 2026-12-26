@@ -3,7 +3,6 @@ package setup
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 
@@ -86,5 +85,3 @@ func TestCheck(t *testing.T) {
 		t.Error("Check with an unreadable board = nil error")
 	}
 }
-
-func toText(v any) string { return fmt.Sprint(v) }

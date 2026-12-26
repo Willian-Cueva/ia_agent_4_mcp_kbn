@@ -2,6 +2,7 @@ package project
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,7 +37,7 @@ func ID(repo string) string {
 		return '_'
 	}, filepath.Base(repo))
 	hash := fnv.New32a()
-	hash.Write([]byte(repo)) //nolint:errcheck // never fails
+	_, _ = hash.Write([]byte(repo)) // never fails
 	return fmt.Sprintf("%s-%08x", name, hash.Sum32())
 }
 
@@ -144,7 +145,7 @@ func FreePort() (int, error) {
 		if used[port] {
 			continue
 		}
-		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err == nil {
 			return port, listener.Close()
 		}
@@ -233,7 +234,7 @@ func replaceFile(path string, data []byte) error {
 		err = os.Rename(f.Name(), path)
 	}
 	if err != nil {
-		os.Remove(f.Name()) //nolint:errcheck // the write error is the one to report
+		_ = os.Remove(f.Name()) // the write error is the one to report
 	}
 	return err
 }

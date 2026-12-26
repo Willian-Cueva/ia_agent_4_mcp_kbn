@@ -265,10 +265,7 @@ func (s Settings) Render(repo string) (string, error) {
 	if s.Publish == PublishAutomatic {
 		review = s.Delivered()
 	}
-	atOnce := s.AtOnce
-	if atOnce < 1 {
-		atOnce = 1
-	}
+	atOnce := max(s.AtOnce, 1)
 	var b strings.Builder
 	err = workflowTemplate.Execute(&b, map[string]any{
 		"S":           s,

@@ -3,6 +3,7 @@ package publish
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,9 +16,7 @@ var automaticStates = domain.TrackerStates{Active: []string{"To Do"}, Terminal: 
 
 func automaticBlock(automatic map[string]any) map[string]any {
 	block := map[string]any{"ci": "github", "repository": "acme/shop"}
-	for key, value := range automatic {
-		block[key] = value
-	}
+	maps.Copy(block, automatic)
 	return map[string]any{"branch": "staging", "commands": []any{"test -f new.txt"}, "automatic": block}
 }
 

@@ -244,8 +244,8 @@ func TestFetchCandidates_NormalizationAndBlockers(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/v2/list/12345/task":
+		switch r.URL.Path {
+		case "/v2/list/12345/task":
 			if r.Header.Get("Authorization") != "pk_test_secret" {
 				t.Errorf("Authorization = %q, want the configured token unchanged", r.Header.Get("Authorization"))
 			}
@@ -263,7 +263,7 @@ func TestFetchCandidates_NormalizationAndBlockers(t *testing.T) {
 			d := taskJSON("9arch", "", "Archived", "to do", "open", nil)
 			d = strings.Replace(d, `"archived": false`, `"archived": true`, 1)
 			io.WriteString(w, fmt.Sprintf(`{"tasks":[%s,%s,%s,%s],"last_page":false}`, a, b, c, d)) //nolint:errcheck // test helper
-		case r.URL.Path == "/v2/task/9block":
+		case "/v2/task/9block":
 			io.WriteString(w, taskJSON("9block", "PROJ-9", "Blocker task", "to do", "open", nil)) //nolint:errcheck // test helper
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
@@ -424,11 +424,11 @@ func TestFetchCandidates_AssigneeMeSendsAssignees(t *testing.T) {
 func TestFetchCandidates_UnreadableBlockerNeverFinished(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/v2/list/12345/task":
+		switch r.URL.Path {
+		case "/v2/list/12345/task":
 			a := taskJSON("waiter", "", "Waiter", "to do", "open", []string{"ghost"})
 			io.WriteString(w, fmt.Sprintf(`{"tasks":[%s],"last_page":true}`, a)) //nolint:errcheck // test helper
-		case r.URL.Path == "/v2/task/ghost":
+		case "/v2/task/ghost":
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request %s", r.URL)
@@ -750,7 +750,7 @@ func TestAddAndRemoveLabel(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	writeTask := func(w http.ResponseWriter, r *http.Request) {
+	writeTask := func(w http.ResponseWriter) {
 		var b strings.Builder
 		b.WriteString(`{"id":"9hx","custom_id":null,"name":"A","status":{"status":"to do","type":"open"},"date_created":"1567780450202","date_updated":"1567780450203","tags":[`)
 		for i, name := range tags {
@@ -764,7 +764,7 @@ func TestAddAndRemoveLabel(t *testing.T) {
 	}
 	mux.HandleFunc("/v2/task/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			writeTask(w, r)
+			writeTask(w)
 			return
 		}
 		t.Errorf("unexpected %s %s", r.Method, r.URL)
@@ -829,13 +829,13 @@ func TestFetchBoardStates(t *testing.T) {
 		if r.URL.Path != "/v2/list/12345" {
 			t.Errorf("request = %s", r.URL)
 		}
-		io.WriteString(w, `{"id":"12345","statuses":[
+		_, _ = io.WriteString(w, `{"id":"12345","statuses":[
 			{"status":"to do","orderindex":0,"color":"#d3d3d3","type":"open"},
 			{"status":"in progress","orderindex":1,"color":"#d3d3d3","type":"custom"},
 			{"status":"review","orderindex":2,"color":"#d3d3d3","type":"active"},
 			{"status":"complete","orderindex":3,"color":"#6bc950","type":"closed"},
 			{"status":"to do","orderindex":4,"color":"#d3d3d3","type":"open"}
-		]}`) //nolint:errcheck // test helper
+		]}`)
 	}))
 	defer srv.Close()
 	a := mustAdapter(t, validConfig(srv.URL))
@@ -865,15 +865,15 @@ func TestFindUserAndCommentMentioning(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v2/list/12345/member":
-			io.WriteString(w, `{"members":[
+			_, _ = io.WriteString(w, `{"members":[
 				{"id":812,"username":"John Doe","email":"john@example.com"},
 				{"id":813,"username":"Jane Doe","email":"jane@example.com"}
-			]}`) //nolint:errcheck // test helper
+			]}`)
 		case r.URL.Path == "/v2/team":
-			io.WriteString(w, `{"teams":[{"id":"999","name":"WS","color":"#000","avatar":"","members":[
+			_, _ = io.WriteString(w, `{"teams":[{"id":"999","name":"WS","color":"#000","avatar":"","members":[
 				{"user":{"id":900,"username":"Inherited Person","email":"inherited@example.com"}},
 				{"user":{"id":812,"username":"John Doe","email":"john@example.com"}}
-			]}]}`) //nolint:errcheck // test helper
+			]}]}`)
 		case r.URL.Path == "/v2/task/9hx/comment" && r.Method == http.MethodPost:
 			sent, _ = io.ReadAll(r.Body)
 			io.WriteString(w, `{"id":"77"}`) //nolint:errcheck // test helper
@@ -936,10 +936,10 @@ func TestFindUserAndCommentMentioning(t *testing.T) {
 func TestFindUser_AmbiguousIsPayloadError(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"members":[
+		_, _ = io.WriteString(w, `{"members":[
 			{"id":1,"username":"Sam Smith","email":"sam1@example.com"},
 			{"id":2,"username":"Sam Smith","email":"sam2@example.com"}
-		]}`) //nolint:errcheck // test helper
+		]}`)
 	}))
 	defer srv.Close()
 	a := mustAdapter(t, validConfig(srv.URL))

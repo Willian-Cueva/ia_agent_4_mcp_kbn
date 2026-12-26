@@ -323,8 +323,7 @@ func TestValidateFrontMatterSchedule(t *testing.T) {
 		t.Errorf("unknown schedule key drew no unknown_sub_key warning: %v", ValidateFrontMatter(bad, cfg2))
 	}
 
-	var ce *ConfigError
-	if !errors.As(err, &ce) {
+	if ce, ok := errors.AsType[*ConfigError](err); !ok {
 		_ = ce
 	}
 }

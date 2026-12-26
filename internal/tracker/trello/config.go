@@ -42,7 +42,7 @@ func parseQueryFilter(raw string) (candidateFilter, error) {
 	// Walk the fragment in order so a repeated assignee is a fault and an
 	// unknown key is reported by name. Each pair is decoded explicitly so
 	// an empty value is a fault rather than a silently dropped key.
-	for _, pair := range strings.Split(raw, "&") {
+	for pair := range strings.SplitSeq(raw, "&") {
 		if pair == "" {
 			continue
 		}

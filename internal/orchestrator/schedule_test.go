@@ -34,7 +34,7 @@ func closedScheduleFixture(t *testing.T) (*config.Schedule, time.Time) {
 	return sc, now
 }
 
-func scheduleTickOrchestrator(t *testing.T, sc *config.Schedule, now time.Time, candidates []domain.Issue, store *stubStore) (*Orchestrator, *State, *candidateTrackerAdapter, *mockTrackerAdapter, *bytes.Buffer) {
+func scheduleTickOrchestrator(t *testing.T, sc *config.Schedule, now time.Time, candidates []domain.Issue, store *stubStore) (*Orchestrator, *State, *mockTrackerAdapter, *bytes.Buffer) {
 	t.Helper()
 	cfg := config.ServiceConfig{
 		Tracker: config.TrackerConfig{
@@ -73,7 +73,7 @@ func scheduleTickOrchestrator(t *testing.T, sc *config.Schedule, now time.Time, 
 		PreflightParams: regs,
 	})
 	o.scheduleNow = func() time.Time { return now }
-	return o, state, tracker, mt, &logBuf
+	return o, state, mt, &logBuf
 }
 
 func trackerWrites(mt *mockTrackerAdapter) (transitions, comments int) {
@@ -87,7 +87,7 @@ func TestScheduleClosedTickDispatchesNothingAndWritesNothing(t *testing.T) {
 
 	sc, now := closedScheduleFixture(t)
 	issue := domain.Issue{ID: "iss-1", Identifier: "TEST-1", Title: "title", State: "To Do"}
-	o, state, _, mt, _ := scheduleTickOrchestrator(t, sc, now, []domain.Issue{issue}, &stubStore{})
+	o, state, mt, _ := scheduleTickOrchestrator(t, sc, now, []domain.Issue{issue}, &stubStore{})
 
 	o.handleTick(context.Background())
 
@@ -108,7 +108,7 @@ func TestScheduleOpenTickDispatches(t *testing.T) {
 	sc, _ := closedScheduleFixture(t)
 	openNow := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC) // Monday
 	issue := domain.Issue{ID: "iss-1", Identifier: "TEST-1", Title: "title", State: "To Do"}
-	o, state, _, _, _ := scheduleTickOrchestrator(t, sc, openNow, []domain.Issue{issue}, &stubStore{})
+	o, state, _, _ := scheduleTickOrchestrator(t, sc, openNow, []domain.Issue{issue}, &stubStore{})
 
 	o.handleTick(context.Background())
 
@@ -123,7 +123,7 @@ func TestScheduleAbsentTickDispatches(t *testing.T) {
 
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	issue := domain.Issue{ID: "iss-1", Identifier: "TEST-1", Title: "title", State: "To Do"}
-	o, state, _, _, _ := scheduleTickOrchestrator(t, nil, now, []domain.Issue{issue}, &stubStore{})
+	o, state, _, _ := scheduleTickOrchestrator(t, nil, now, []domain.Issue{issue}, &stubStore{})
 
 	o.handleTick(context.Background())
 
@@ -138,7 +138,7 @@ func TestScheduleClosedTickLogsTransitionOnce(t *testing.T) {
 
 	sc, now := closedScheduleFixture(t)
 	issue := domain.Issue{ID: "iss-1", Identifier: "TEST-1", Title: "title", State: "To Do"}
-	o, _, _, _, logBuf := scheduleTickOrchestrator(t, sc, now, []domain.Issue{issue}, &stubStore{})
+	o, _, _, logBuf := scheduleTickOrchestrator(t, sc, now, []domain.Issue{issue}, &stubStore{})
 
 	o.handleTick(context.Background())
 	o.handleTick(context.Background())
@@ -153,7 +153,7 @@ func TestScheduleOnceIgnoresTheSchedule(t *testing.T) {
 
 	sc, now := closedScheduleFixture(t)
 	issue := domain.Issue{ID: "iss-1", Identifier: "TEST-1", Title: "title", State: "To Do"}
-	o, state, _, _, _ := scheduleTickOrchestrator(t, sc, now, []domain.Issue{issue}, &stubStore{})
+	o, state, _, _ := scheduleTickOrchestrator(t, sc, now, []domain.Issue{issue}, &stubStore{})
 	o.once = newOnceState()
 
 	o.handleTick(context.Background())

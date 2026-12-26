@@ -276,11 +276,6 @@ func (f *fakeTrello) setFailCardsStatus(v int) {
 	defer f.mu.Unlock()
 	f.failCardsStatus = v
 }
-func (f *fakeTrello) setFailCardStatus(v int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.failCardStatus = v
-}
 func (f *fakeTrello) setFailCommentStatus(v int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -358,8 +353,6 @@ func writeJSON(w http.ResponseWriter, v any) {
 	body, _ := json.Marshal(v)
 	_, _ = w.Write(body)
 }
-
-func queryValues(r *http.Request) url.Values { return r.URL.Query() }
 
 func (f *fakeTrello) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
@@ -607,15 +600,6 @@ func cardPayload(c *fakeCard) map[string]any {
 	}
 }
 
-func (f *fakeTrello) addList(name string, closed bool) string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	id := hexID(f.nextListID)
-	f.nextListID++
-	f.lists = append(f.lists, fakeList{ID: id, Name: name, Closed: closed, IDBoard: testBoardID})
-	return id
-}
-
 func (f *fakeTrello) addCatalogLabel(lab fakeLabel) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -833,7 +817,7 @@ func TestParseQueryFilter(t *testing.T) {
 		if got.assigneeValue != wantAssignee {
 			t.Errorf("parseQueryFilter(%q).assignee() = %q, want %q", tc.raw, got.assigneeValue, wantAssignee)
 		}
-		if !slices.Equal(got.labels, tc.labels) && !(len(got.labels) == 0 && len(tc.labels) == 0) {
+		if !slices.Equal(got.labels, tc.labels) && (len(got.labels) != 0 || len(tc.labels) != 0) {
 			t.Errorf("parseQueryFilter(%q).labels = %v, want %v", tc.raw, got.labels, tc.labels)
 		}
 	}

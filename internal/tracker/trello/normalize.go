@@ -190,9 +190,6 @@ func orderComments(comments []domain.Comment) ([]domain.Comment, error) {
 	for i, d := range dated {
 		out[i] = d.Comment
 	}
-	if out == nil {
-		out = []domain.Comment{}
-	}
 	return out, nil
 }
 

@@ -52,12 +52,6 @@ var (
 
 const defaultEndpoint = "https://api.clickup.com/api"
 
-// maxTasksPerPage is the Get Tasks page size the API returns.
-const maxTasksPerPage = 100
-
-// maxListMembersPages bounds member pagination walks.
-const maxListMembersPages = 10
-
 // ClickUpAdapter implements [domain.TrackerAdapter] against the
 // ClickUp API v2. Safe for concurrent use.
 type ClickUpAdapter struct {

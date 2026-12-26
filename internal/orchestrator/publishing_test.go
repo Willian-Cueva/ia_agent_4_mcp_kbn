@@ -215,15 +215,15 @@ func (s *publishScene) tick() {
 	s.orch.state.TrackerOpsWg.Wait()
 }
 
-// want checks the issue's state and the reason it is parked for, "" for none.
-func (s *publishScene) want(when, issueID, state, parked string) {
+// want checks the first issue's state and the reason it is parked for, "" for none.
+func (s *publishScene) want(when, state, parked string) {
 	s.Helper()
 	reason := ""
-	if entry := s.orch.state.Parked[issueID]; entry != nil {
+	if entry := s.orch.state.Parked[pubFirst]; entry != nil {
 		reason = entry.Reason
 	}
-	if got := s.board.state(issueID); got != state || reason != parked {
-		s.Fatalf("%s: %s is in %q parked for %q, want %q parked for %q", when, issueID, got, reason, state, parked)
+	if got := s.board.state(pubFirst); got != state || reason != parked {
+		s.Fatalf("%s: %s is in %q parked for %q, want %q parked for %q", when, pubFirst, got, reason, state, parked)
 	}
 }
 
@@ -241,7 +241,7 @@ func TestFinishedIssueMovesOnlyAfterCIPassed(t *testing.T) {
 
 	s := newPublishScene(t, pubFirst)
 	s.finishWork(pubFirst)
-	s.want("while CI runs", pubFirst, "To Do", parkReasonPublishing)
+	s.want("while CI runs", "To Do", parkReasonPublishing)
 	if len(s.orch.state.Running) != 0 || len(s.orch.state.Claimed) != 0 {
 		t.Error("the wait for CI holds an agent slot")
 	}
@@ -252,16 +252,16 @@ func TestFinishedIssueMovesOnlyAfterCIPassed(t *testing.T) {
 	s.tick()
 	s.restart()
 	s.tick()
-	s.want("after a restart", pubFirst, "To Do", parkReasonPublishing)
+	s.want("after a restart", "To Do", parkReasonPublishing)
 	if want := []string{pubFirst + " "}; !slices.Equal(s.publisher.pushes, want) {
 		t.Errorf("pushes = %q, want %q", s.publisher.pushes, want)
 	}
 
 	s.publisher.passed = true
 	s.tick()
-	s.want("once CI passed", pubFirst, "In Review", parkReasonPublishing)
+	s.want("once CI passed", "In Review", parkReasonPublishing)
 	s.tick()
-	s.want("on the next poll", pubFirst, "In Review", "")
+	s.want("on the next poll", "In Review", "")
 	if records := s.records(); len(records) != 0 {
 		t.Errorf("records left = %+v", records)
 	}
@@ -276,9 +276,9 @@ func TestIssueWithoutWorkMovesWithoutCI(t *testing.T) {
 	s := newPublishScene(t, pubFirst)
 	s.publisher.noWork = true
 	s.finishWork(pubFirst)
-	s.want("after the exit", pubFirst, "Nothing To Do", parkReasonPublishing)
+	s.want("after the exit", "Nothing To Do", parkReasonPublishing)
 	s.tick()
-	s.want("on the next poll", pubFirst, "Nothing To Do", "")
+	s.want("on the next poll", "Nothing To Do", "")
 }
 
 func TestFailedCIReturnsToTheSameSessionThenStops(t *testing.T) {
@@ -299,11 +299,11 @@ func TestFailedCIReturnsToTheSameSessionThenStops(t *testing.T) {
 	if want := []string{"CI failed: build\nthe log"}; !slices.Equal(s.publisher.kept, want) {
 		t.Errorf("kept output = %q, want %q", s.publisher.kept, want)
 	}
-	s.want("while the agent corrects", pubFirst, "To Do", "")
+	s.want("while the agent corrects", "To Do", "")
 
 	s.finishWork(pubFirst)
 	s.tick()
-	s.want("after the last attempt", pubFirst, "To Do", parkReasonPublishFailed)
+	s.want("after the last attempt", "To Do", parkReasonPublishFailed)
 	if want := []string{pubFirst + ": CI failed: build"}; !slices.Equal(s.publisher.stops, want) {
 		t.Errorf("stop comments = %q, want %q", s.publisher.stops, want)
 	}
@@ -326,7 +326,7 @@ func TestFailedCIReturnsToTheSameSessionThenStops(t *testing.T) {
 	s.board.mu.Unlock()
 	s.tick()
 	s.tick()
-	s.want("after the label was removed", pubFirst, "In Review", "")
+	s.want("after the label was removed", "In Review", "")
 	if len(s.resumes) != 0 {
 		t.Error("the agent ran again without a new failure")
 	}
@@ -344,7 +344,7 @@ func TestPublishStopsWhenCIGivesNoResult(t *testing.T) {
 	}
 	s.tick()
 	s.tick()
-	s.want("after the time limit", pubFirst, "To Do", parkReasonPublishFailed)
+	s.want("after the time limit", "To Do", parkReasonPublishFailed)
 	if len(s.publisher.stops) != 1 || !strings.Contains(s.publisher.stops[0], "no result") {
 		t.Errorf("stop comments = %q", s.publisher.stops)
 	}
@@ -357,7 +357,7 @@ func TestPublishRetriesPassingTroubleAndStopsWhenItLasts(t *testing.T) {
 	s.publisher.pushErr = errors.New("network is down")
 	s.finishWork(pubFirst)
 	s.tick()
-	s.want("while the network is down", pubFirst, "To Do", parkReasonPublishing)
+	s.want("while the network is down", "To Do", parkReasonPublishing)
 	if len(s.publisher.pushes) != 2 {
 		t.Errorf("pushes = %d, want one per pass", len(s.publisher.pushes))
 	}
@@ -367,7 +367,7 @@ func TestPublishRetriesPassingTroubleAndStopsWhenItLasts(t *testing.T) {
 	}
 	s.tick()
 	s.tick()
-	s.want("after the time limit", pubFirst, "To Do", parkReasonPublishFailed)
+	s.want("after the time limit", "To Do", parkReasonPublishFailed)
 }
 
 func TestSecondIssueWaitsForTheFirstIssuesCI(t *testing.T) {
@@ -385,7 +385,7 @@ func TestSecondIssueWaitsForTheFirstIssuesCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.tick()
-	s.want("after a person closed it", pubFirst, "Done", "")
+	s.want("after a person closed it", "Done", "")
 	if want := []string{pubFirst + " ", pubSecond + " "}; !slices.Equal(s.publisher.pushes, want) {
 		t.Errorf("pushes = %q, want %q", s.publisher.pushes, want)
 	}
@@ -400,11 +400,11 @@ func TestPublishGoesOnWhenAPersonMovesTheIssueBetweenActiveStates(t *testing.T) 
 		t.Fatal(err)
 	}
 	s.tick()
-	s.want("after the move", pubFirst, "In Progress", parkReasonPublishing)
+	s.want("after the move", "In Progress", parkReasonPublishing)
 	s.publisher.passed = true
 	s.tick()
 	s.tick()
-	s.want("once CI passed", pubFirst, "In Review", "")
+	s.want("once CI passed", "In Review", "")
 	if len(s.publisher.pushes) != 1 || len(s.resumes) != 0 {
 		t.Errorf("pushes = %q and %d sessions, want one push and none", s.publisher.pushes, len(s.resumes))
 	}
@@ -418,5 +418,5 @@ func TestPublishingParkNeedsAPersonOnceAutomaticPublishIsOff(t *testing.T) {
 	s.settings = AutomaticPublish{}
 	s.restart()
 	s.tick()
-	s.want("with the setting off", pubFirst, "To Do", parkReasonPublishFailed)
+	s.want("with the setting off", "To Do", parkReasonPublishFailed)
 }

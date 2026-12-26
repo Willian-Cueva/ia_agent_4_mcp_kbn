@@ -22,16 +22,16 @@ func translatedSite(t *testing.T, statusCode int) (adapter *JiraAdapter, lastJQL
 		if strings.HasSuffix(r.URL.Path, "/status") {
 			statusReads.Add(1)
 			w.WriteHeader(statusCode)
-			w.Write([]byte(`[{"id":"1","name":"Tareas por hacer","untranslatedName":"To Do"},
+			_, _ = w.Write([]byte(`[{"id":"1","name":"Tareas por hacer","untranslatedName":"To Do"},
 				{"id":"2","name":"Tareas por hacer","untranslatedName":"To Do"},
 				{"id":"3","name":"En reparación","untranslatedName":"En reparación"},
-				{"id":"4","name":"To Do"}]`)) //nolint:errcheck // test helper
+				{"id":"4","name":"To Do"}]`))
 			return
 		}
 		jql.Store(r.URL.Query().Get("jql"))
-		w.Write([]byte(`{"issues":[
+		_, _ = w.Write([]byte(`{"issues":[
 			{"id":"10","key":"PROJ-1","fields":{"summary":"a","status":{"name":"Tareas por hacer"}}},
-			{"id":"11","key":"PROJ-2","fields":{"summary":"b","status":{"name":"To Do"}}}]}`)) //nolint:errcheck // test helper
+			{"id":"11","key":"PROJ-2","fields":{"summary":"b","status":{"name":"To Do"}}}]}`))
 	}))
 	t.Cleanup(srv.Close)
 

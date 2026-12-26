@@ -32,7 +32,7 @@ func init() {
 		RequiresAPIKey:        true,
 		ValidateTrackerConfig: validateConfig,
 		BlockerSource:         registry.BlockersUnsupported,
-		Setup: &registry.TrackerSetup{
+		Setup: &registry.TrackerSetup{ //nolint:gosec // G101: names and help texts, no credential
 			Endpoint:     defaultEndpoint,
 			EndpointHelp: "Address of the Trello API. Leave it as it is.",
 			ProjectHelp:  "Address of the board, or the code after /b/ in it.",

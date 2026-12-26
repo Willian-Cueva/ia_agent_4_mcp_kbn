@@ -62,7 +62,7 @@ func Repository(ctx context.Context, dir string) (string, error) {
 // firstSettings returns the settings the interface proposes for a repository
 // that has none, with what can be read from it.
 func firstSettings(ctx context.Context, repo string) project.Settings {
-	s := project.Settings{
+	s := project.Settings{ //nolint:gosec // G101: names and help texts, no credential
 		OnlyMine: true, ExcludeLabel: "manual", AtOnce: 2, Orchestrator: "gentle-orchestrator",
 		Publish: project.PublishAutomatic, CI: "github", CITokenCommand: "gh auth token",
 		Comment: "Published to {{ .branch }} in commit {{ .merge }}.",
@@ -123,7 +123,7 @@ func openCodeLists(ctx context.Context) (orchestrators, models []string, err err
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, line := range strings.Fields(text) {
+	for line := range strings.FieldsSeq(text) {
 		if strings.Contains(line, "/") {
 			models = append(models, line)
 		}
