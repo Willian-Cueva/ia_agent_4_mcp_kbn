@@ -107,7 +107,7 @@ func TestVerifyS1SavedPrecedenceOverwritesHandEdit(t *testing.T) {
 	d := start(t, testOptions(t, repo, &fakeServices{}))
 	d.press(tea.KeyEnter)            // Board
 	d.shows("https://x.example.com") // stored values, not HAND/hand
-	for i := 0; i < 7; i++ {
+	for range 7 {
 		d.press(tea.KeyDown)
 	} // to Save
 	d.press(tea.KeyEnter) // save unchanged
@@ -214,7 +214,7 @@ func TestVerifyS3SprintAnyClearsPreset(t *testing.T) {
 		t.Fatalf("sprint after pick=%q", got)
 	}
 	// Continue: down to last field, down to Continue, enter
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		d.press(tea.KeyDown)
 	}
 	if m := d.m.(model); m.navigation != 1 {
@@ -258,7 +258,7 @@ func TestVerifyProjectViewAlignment(t *testing.T) {
 	}
 	m := model{screen: screenProject, repo: "/tmp/repo", stored: s, at: 0, rows: []row{{repo: "/tmp/repo"}}}
 	body, _ := m.projectView()
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if strings.Contains(line, "Agent") && !strings.Contains(line, "at once") {
 			t.Errorf("Agent row does not show agent values: %q", line)
 		}
