@@ -102,6 +102,9 @@ func boot(ctx context.Context, p bootParams) (bootResult, int) {
 	if len(p.args) > 0 && p.args[0] == "setup" {
 		return bootResult{}, runSetup(ctx, p.args[1:], p.stdout, p.stderr)
 	}
+	if len(p.args) > 0 && p.args[0] == "update" {
+		return bootResult{}, runUpdate(ctx, p.args[1:], p.stdout, p.stderr)
+	}
 	if len(p.args) > 0 && p.args[0] == "publish" {
 		return bootResult{}, runPublish(ctx, p.args[1:], p.stdout, p.stderr)
 	}

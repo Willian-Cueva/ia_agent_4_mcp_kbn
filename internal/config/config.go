@@ -912,8 +912,20 @@ func buildTrackerConfig(m map[string]any, envKeys map[string]bool) (TrackerConfi
 	if fault != nil {
 		return TrackerConfig{}, &ConfigError{Field: "tracker.api_key", Message: fault.Reason()}
 	}
+	envFile, fault := typeutil.StringField(m, "env_file")
+	if fault != nil {
+		return TrackerConfig{}, &ConfigError{Field: "tracker.env_file", Message: fault.Reason()}
+	}
 	if !envKeys["tracker.api_key"] {
-		apiKey = resolveEnv(apiKey)
+		if envFile == "" {
+			apiKey = resolveEnv(apiKey)
+		} else {
+			resolved, err := resolveFromEnvFile(apiKey, envFile)
+			if err != nil {
+				return TrackerConfig{}, &ConfigError{Field: "tracker.env_file", Message: err.Error()}
+			}
+			apiKey = resolved
+		}
 	}
 
 	project, fault := typeutil.StringField(m, "project")

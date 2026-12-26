@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tracker.unblock_states` lists states in which a blocking issue releases the issues that depend on it before it is closed, for example once `sortie publish` has put its work on the shared branch.
 - `sortie setup` writes a workflow for your board in a visual terminal assistant: it reads the board's states, suggests a use for each one, and saves the file you accept. `sortie setup --check` reports the state names and the expert of an existing workflow that the board does not have. It offers Jira, ClickUp and Trello.
 - ClickUp and Trello trackers (`tracker.kind: clickup` and `tracker.kind: trello`). Both can take only the issues assigned to the account of the token, with `query_filter: "assignee=me"`, and both can mention the expert of the `questions` block. ClickUp's "waiting on" relations hold dependent tasks; Trello has no such relation.
+- `tracker.env_file` names the `.env` file that `tracker.api_key` is read from, so each project can use its own credential without exporting it to the agents.
 
 ### Fixed
 

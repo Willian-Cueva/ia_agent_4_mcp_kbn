@@ -48,6 +48,7 @@ var knownFieldsRegistry = map[string]SectionSchema{
 			{Name: "kind", Type: FieldString},
 			{Name: "endpoint", Type: FieldString},
 			{Name: "api_key", Type: FieldString},
+			{Name: "env_file", Type: FieldString},
 			{Name: "project", Type: FieldString},
 			{Name: "active_states", Type: FieldStringList},
 			{Name: "terminal_states", Type: FieldStringList},

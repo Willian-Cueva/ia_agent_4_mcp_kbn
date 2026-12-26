@@ -72,6 +72,9 @@ Fields:
   - May be a literal token or `$VAR_NAME`.
   - If `$VAR_NAME` resolves to an empty string, treat the key as missing.
   - Required for dispatch when the tracker adapter declares it (e.g., Jira requires an API key; a file-based tracker does not).
+- `env_file` (absolute or `~` path)
+  - `.env` file the variables in `api_key` are read from before the process environment. The values are not exported.
+  - An unreadable file, or a variable with no value in either place, is a configuration error.
 - `project` (string)
   - Project identifier. Interpretation is adapter-defined (project key for Jira, `owner/repo` for GitHub, team key for Linear). Required for dispatch when the tracker adapter requires project scoping.
 - `active_states` (list of strings)
