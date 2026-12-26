@@ -84,7 +84,7 @@ func (d *driver) fill(key, value string) {
 	if at < 0 {
 		d.t.Fatalf("no question %s on the screen:\n%s", key, m.View().Content)
 	}
-	for d.m.(model).form.at != at {
+	for d.m.(model).form.at != at || d.m.(model).navigation != 0 {
 		d.press(tea.KeyDown)
 	}
 	d.key("ctrl+u")
@@ -147,7 +147,7 @@ func testOptions(t *testing.T, repo string, services *fakeServices) Options {
 	t.Helper()
 	return Options{
 		Version:  "0.1.0",
-		Trackers: []Tracker{{Kind: "clickup", TrackerSetup: registry.TrackerSetup{Endpoint: "https://click.example.com", TokenURL: "https://click.example.com/tokens"}}, {Kind: "jira", TrackerSetup: registry.TrackerSetup{ProjectHelp: "Project key", TokenHelp: "An API token.", AccountHelp: "Its account.", TokenURL: "https://jira.example.com/tokens"}}},
+		Trackers: []Tracker{{Kind: "clickup", TrackerSetup: registry.TrackerSetup{Endpoint: "https://click.example.com", TokenURL: "https://click.example.com/tokens"}}, {Kind: "jira", TrackerSetup: registry.TrackerSetup{ActiveSprint: "sprint in openSprints()", ProjectHelp: "Project key", TokenHelp: "An API token.", AccountHelp: "Its account.", TokenURL: "https://jira.example.com/tokens"}}},
 		CIKinds:  []string{"github", "gitlab"},
 		Repo:     repo,
 		Connect: func(s project.Settings) (domain.TrackerAdapter, error) {
@@ -195,7 +195,7 @@ func TestSetUpAProject(t *testing.T) {
 		return string(text)
 	}
 	d.shows("1 of 6: Board", "jira", filepath.Join(repo, ".env"), "JIRA_API_TOKEN")
-	d.press(tea.KeyEnter)
+	d.press(tea.KeyDown, tea.KeyEnter)
 	d.shows("Site: fill in this field")
 	d.fill(keyEndpoint, "https://x.example.com/")
 	d.fill(keyProject, "KAN\n")
@@ -210,20 +210,20 @@ func TestSetUpAProject(t *testing.T) {
 	}
 	d.fill(keyToken, "top-secret")
 	d.press(tea.KeyEnter)
-	if want := "DB_PASSWORD=x\nJIRA_API_TOKEN=top-secret\nJIRA_EMAIL=me@example.com\n"; env() != want {
+	if want := "DB_PASSWORD=x\nJIRA_API_TOKEN=top-secret\nJIRA_EMAIL=me@example.com\nJIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\n"; env() != want {
 		t.Errorf(".env = %q, want %q", env(), want)
 	}
 
 	// Going back finds the token in the file.
 	d.press(tea.KeyEsc)
 	d.shows("already in the file", "me@example.com")
-	d.press(tea.KeyEnter)
+	d.press(tea.KeyDown, tea.KeyEnter)
 
 	// States: take the review role away, see it demanded, give it back.
 	d.shows("2 of 6: States", "Por hacer", "Otra", project.RoleStart.String())
-	d.press(tea.KeyDown, tea.KeyRight, tea.KeyEnter)
+	d.press(tea.KeyDown, tea.KeyRight, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.shows("needs a state", project.RoleReview.String())
-	d.press(tea.KeyLeft, tea.KeyEnter)
+	d.press(tea.KeyUp, tea.KeyUp, tea.KeyUp, tea.KeyLeft, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 
 	fakeOpenCode(t, `case "$*" in
 *'--model b/two'*) echo '{"install":"pnpm install","checks":"pnpm test"}' ;;
@@ -247,7 +247,7 @@ esac`)
 	d.press(tea.KeyEnter)
 	d.shows("pnpm install", "pnpm test")
 	d.fill(keyChecks, "make test")
-	d.press(tea.KeyEsc, tea.KeyEnter)
+	d.press(tea.KeyEsc, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.shows("4 of 6: Work", "make test")
 	d.fill(keyExpert, "Nadie")
 	d.fill(keyChecks, "make test")
@@ -265,7 +265,7 @@ esac`)
 	d.shows("5 of 6: Publish", "automatic", "owner/app")
 	d.press(tea.KeyEsc)
 	d.shows("make test")
-	d.press(tea.KeyEnter, tea.KeyEnter)
+	d.press(tea.KeyEnter, tea.KeyUp, tea.KeyUp, tea.KeyEnter)
 
 	d.shows("6 of 6: Hours")
 	d.press(tea.KeyRight)
@@ -277,6 +277,10 @@ esac`)
 	}
 	d.fill(keyFrom, "09:00")
 	d.press(tea.KeyEnter)
+	d.key("x")
+	d.shows("Setup complete", "off")
+	d.press(tea.KeyEnter)
+	d.shows("Start daemon")
 	d.shows("Saved in "+project.Dir, "off", "https://x.example.com")
 
 	got, err := project.Load(repo)
@@ -345,7 +349,7 @@ func TestChangeAndSwitchAProject(t *testing.T) {
 	// A change to the agent needs no restart, a change of the work does.
 	d.press(tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.fill(keyModel, "a/")
-	d.press(tea.KeyEnter)
+	d.press(tea.KeyDown, tea.KeyEnter)
 	d.shows("Saved.", "a/one")
 	if got, _ := project.Load(repo); got.Model != "a/one" || !slices.Equal(services.calls, []string{"on"}) {
 		t.Errorf("model = %q, calls %q", got.Model, services.calls)
@@ -398,7 +402,7 @@ func TestReplaceTheToken(t *testing.T) {
 	}
 	services := &fakeServices{status: service.Status{On: true, Running: true}}
 	d := start(t, testOptions(t, repo, services))
-	d.press(tea.KeyEnter, tea.KeyEnter)
+	d.press(tea.KeyEnter, tea.KeyDown, tea.KeyEnter)
 	d.shows("Saved.")
 	if len(services.calls) != 0 {
 		t.Errorf("nothing changed, calls %q", services.calls)
@@ -417,7 +421,7 @@ func TestReplaceTheToken(t *testing.T) {
 	d.press(tea.KeyEnter)
 	d.shows("bad token")
 	d.press(tea.KeyEsc)
-	if text, _ := os.ReadFile(s.EnvFile); string(text) != "JIRA_TOKEN=me@example.com:new\n" || !slices.Equal(services.calls, []string{"on"}) {
+	if text, _ := os.ReadFile(s.EnvFile); string(text) != "JIRA_TOKEN=me@example.com:new\nJIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\n" || !slices.Equal(services.calls, []string{"on"}) {
 		t.Errorf(".env = %q, calls %q", text, services.calls)
 	}
 }
@@ -438,7 +442,7 @@ func TestReplaceTheTokenOfAnAccount(t *testing.T) {
 	d.fill(keyToken, "new")
 	d.press(tea.KeyEnter)
 	d.shows("Saved.")
-	if text, _ := os.ReadFile(s.EnvFile); string(text) != "JIRA_TOKEN=me@example.com:new\n" {
+	if text, _ := os.ReadFile(s.EnvFile); string(text) != "JIRA_TOKEN=me@example.com:new\nJIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\n" {
 		t.Errorf(".env = %q", text)
 	}
 }
@@ -456,7 +460,7 @@ func TestBoardQuestionsFollowTheTracker(t *testing.T) {
 	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown)
 	d.shows("> Token")
 	d.fill(keyTokenVar, "MINE")
-	d.press(tea.KeyDown)
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown)
 	d.press(tea.KeyRight)
 	d.shows("jira", "MINE")
 }
@@ -526,9 +530,71 @@ func TestLongBoardScrolls(t *testing.T) {
 	}
 	d := &driver{t: t, m: m}
 	d.send(tea.WindowSizeMsg{Width: 200, Height: 20})
-	d.press(tea.KeyUp)
+	d.press(tea.KeyUp, tea.KeyUp, tea.KeyUp)
 	d.shows("State Z")
 	if lines := strings.Count(d.m.View().Content, "\n") + 1; lines > 20 {
 		t.Errorf("screen has %d lines in a terminal of 20", lines)
+	}
+}
+func TestWizardFeedback(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo := testRepository(t)
+	file := filepath.Join(repo, ".env")
+	if err := os.WriteFile(file, []byte("JIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\nJIRA_API_TOKEN=secret\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := start(t, testOptions(t, repo, &fakeServices{}))
+	d.shows("KAN", "https://x.example.com", "Continue", "Back")
+	d.press(tea.KeyDown, tea.KeyEnter, tea.KeyUp, tea.KeyUp, tea.KeyEnter, tea.KeyDown, tea.KeyEnter)
+	d.shows("Search", "a/one", "b/two")
+	d.key("two")
+	d.press(tea.KeyEnter)
+	d.shows("b/two")
+	fakeOpenCode(t, "exit 1")
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.shows("Ctrl+A to retry the proposal")
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.shows("Active sprint")
+	d.press(tea.KeyEsc)
+	d.fill(keyExpert, "Willian Cueva")
+	d.fill(keyChecks, "make test")
+	d.fill(keyFilter, "openSprints()")
+	d.press(tea.KeyEnter)
+	if d.m.(model).draft.ExtraFilter != "sprint in openSprints()" {
+		t.Fatal(d.m.View().Content)
+	}
+}
+
+type scopedServices map[string]service.Status
+
+func (s scopedServices) Status(_ context.Context, repo string) (service.Status, error) {
+	return s[repo], nil
+}
+func (s scopedServices) On(_ context.Context, repo string) (string, error) {
+	s[repo] = service.Status{On: true, Running: true}
+	return "", nil
+}
+func (s scopedServices) Off(_ context.Context, repo string) error { delete(s, repo); return nil }
+
+func TestDaemonActionOnlyTargetsOpenProject(t *testing.T) {
+	repo := savedProject(t)
+	other := testRepository(t)
+	running := service.Status{On: true, Running: true}
+	services := scopedServices{other: running}
+	opts := testOptions(t, repo, &fakeServices{})
+	opts.Services = services
+	d := start(t, opts)
+	d.press(tea.KeyUp, tea.KeyEnter)
+	d.shows("First issue")
+	if services[repo].On {
+		t.Fatal("started before confirmation")
+	}
+	d.press(tea.KeyEnter)
+	if services[repo] != running || services[other] != running {
+		t.Fatal(services)
+	}
+	d.press(tea.KeyEnter)
+	if services[repo].On || services[other] != running {
+		t.Fatal(services)
 	}
 }

@@ -82,7 +82,8 @@ const (
 	screenHome screen = iota
 	screenFolder
 	screenProject
-	screenStart  // confirms what switching on would start
+	screenStart // confirms what switching on would start
+	screenComplete
 	screenAdvice // shows what the configuration agent proposes
 
 	// The sections of a project. A new one goes through them in this order.
@@ -175,6 +176,8 @@ type model struct {
 	orchestrators, models []string
 	listsRead             bool
 	asked                 bool
+	picker                *picker
+	navigation            int
 	advice                Advice
 	ready                 []domain.Issue // what switching on would start
 
@@ -305,9 +308,13 @@ func (m *model) enter(section screen) tea.Cmd {
 	if section == screenAgent && !m.saved && !slices.Contains(m.orchestrators, m.draft.Orchestrator) {
 		m.draft.Orchestrator = "" // the proposed one is not installed
 	}
+	m.navigation = 0
 	m.screen, m.at, m.form = section, 0, form{}
 	if section != screenStates {
 		m.form.fields = m.fields(section)
+		if section == screenWork {
+			m.sprintChoice()
+		}
 	}
 	if section == screenWork && !m.saved && !m.asked {
 		m.asked = true
@@ -319,6 +326,13 @@ func (m *model) enter(section screen) tea.Cmd {
 			m.form.set(keyTokenVar, tokenVar)
 		} else {
 			email = m.inEnvFile(draft.UserVar)
+		}
+		if draft.Kind == "" {
+			for key, name := range map[string]string{keyEndpoint: "SITE", keyProject: "PROJECT"} {
+				if v := m.inEnvFile(variable(m.form.value(keyKind), name)); v != "" {
+					m.form.set(key, v)
+				}
+			}
 		}
 		m.fitBoard()
 		m.form.set(keyEmail, email)
@@ -573,6 +587,14 @@ func (m *model) answerConnection() error {
 	if len(m.secrets) > 0 {
 		s.Credential = token
 	}
+	for name, value := range map[string]string{variable(s.Kind, "SITE"): s.Endpoint, variable(s.Kind, "PROJECT"): s.Project} {
+		if name == s.TokenVar || name == s.UserVar {
+			return fmt.Errorf("reserved board variable: %s", name)
+		}
+		if value != m.inEnvFile(name) {
+			m.secrets[name] = value
+		}
+	}
 	return nil
 }
 
@@ -597,6 +619,11 @@ func (m *model) answer() error {
 	case screenWork:
 		s.Expert, s.OnlyMine = f.value(keyExpert), f.value(keyOnlyMine) == "yes"
 		s.ExcludeLabel, s.ExtraFilter = f.value(keyExclude), f.value(keyFilter)
+		if preset := m.tracker(s.Kind).ActiveSprint; preset != "" {
+			if f.value("sprint") == "Active sprint" || s.ExtraFilter == "openSprints()" {
+				s.ExtraFilter = preset
+			}
+		}
 		s.Branch, s.Install, s.Checks = f.value(keyBranch), f.value(keyInstall), f.value(keyChecks)
 	case screenAgent:
 		n, err := strconv.Atoi(f.value(keyAtOnce))
@@ -661,7 +688,7 @@ func (m *model) next() tea.Cmd {
 			}
 			return func(m *model) tea.Cmd {
 				m.board, m.draft.States = tracker, states
-				m.draft.Credential, m.secrets, m.renewed = "", nil, m.renewed || len(secrets) > 0
+				m.draft.Credential, m.secrets, m.renewed = "", nil, m.renewed || draft.Credential != ""
 				m.draft.QueryFilter = tracker.IssueFilter(domain.IssueFilter{OwnOnly: draft.OnlyMine, ExcludeLabel: draft.ExcludeLabel, Extra: draft.ExtraFilter})
 				if m.saved && project.RolesProblem(states) != "" {
 					return m.enter(screenStates)
@@ -731,6 +758,9 @@ func (m *model) save() tea.Cmd {
 		return func(m *model) tea.Cmd {
 			m.draft, m.stored, m.saved, m.notice, m.renewed = draft, draft, true, notice, false
 			m.screen, m.at = screenProject, 0
+			if !saved {
+				m.screen = screenComplete
+			}
 			return m.look
 		}, nil
 	})
@@ -769,9 +799,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case resultMsg:
+		busy := m.busy
 		m.busy = ""
 		if msg.err != nil {
 			m.problem = redact.Mask(msg.err.Error())
+			if m.screen == screenWork && strings.HasPrefix(busy, "An agent") {
+				m.problem += " (Ctrl+A to retry the proposal)"
+			}
 			return m, nil
 		}
 		cmd := msg.apply(&m)
@@ -790,7 +824,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case versionMsg:
 		m.newer = msg.newer
 	case tea.PasteMsg:
-		if m.busy == "" && len(m.form.fields) > 0 && m.inForm() {
+		if m.picker != nil {
+			m.pickKey("", msg.Content)
+			return m, nil
+		}
+		if m.navigation == 0 && m.busy == "" && len(m.form.fields) > 0 && m.inForm() {
 			m.edit(msg)
 		}
 	case tea.KeyPressMsg:
@@ -813,11 +851,21 @@ func (m *model) inForm() bool {
 func (m *model) edit(msg tea.Msg) {
 	if m.screen != screenBoard {
 		m.form.edit(msg)
+		if m.form.fields[m.form.at].key == "sprint" && m.form.value("sprint") != "Custom" {
+			m.form.set(keyFilter, "")
+		}
+		if m.form.fields[m.form.at].key == keyFilter {
+			m.form.set("sprint", "Custom")
+		}
 		return
 	}
 	kind := m.form.value(keyKind)
 	oldVar, oldEmail := m.propose()
 	m.form.edit(msg)
+	m.refreshBoard(kind, oldVar, oldEmail)
+}
+
+func (m *model) refreshBoard(kind, oldVar, oldEmail string) {
 	chosen := m.tracker(m.form.value(keyKind))
 	if chosen.Kind != kind && slices.Contains([]string{"", m.tracker(kind).Endpoint}, m.form.value(keyEndpoint)) {
 		m.form.set(keyEndpoint, chosen.Endpoint)
@@ -846,6 +894,67 @@ func (m *model) selected(key string, n int) bool {
 
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	if m.picker != nil {
+		m.pickKey(key, msg.Text)
+		return nil
+	}
+	if m.screen == screenComplete {
+		if key == "esc" {
+			return tea.Quit
+		}
+		if key == "enter" {
+			m.screen = screenProject
+			m.notice = "Saved in " + project.Dir
+		}
+		return nil
+	}
+	if m.screen >= screenBoard {
+		at, n := m.form.at, len(m.form.fields)
+		if m.screen == screenStates {
+			at, n = m.at, len(m.draft.States)
+		}
+		if m.navigation > 0 {
+			switch key {
+			case "enter":
+				if m.navigation == 2 {
+					key = "esc"
+				}
+				m.navigation = 0
+			case "down", "tab", "up", "shift+tab":
+				step := 1
+				if key == "up" || key == "shift+tab" {
+					step = -1
+				}
+				m.navigation += step
+				if m.navigation == 0 || m.navigation == 3 {
+					at = n - 1
+					if m.navigation == 3 {
+						at = 0
+					}
+					m.navigation = 0
+					if m.screen == screenStates {
+						m.at = at
+					} else {
+						m.form.at = at
+					}
+				}
+				return nil
+			case "esc":
+				m.navigation = 0
+			default:
+				return nil
+			}
+		} else if (key == "down" || key == "tab") && at == n-1 {
+			m.navigation = 1
+			return nil
+		} else if (key == "up" || key == "shift+tab") && at == 0 {
+			m.navigation = 2
+			return nil
+		} else if key == "enter" && (m.screen == screenStates || len(m.form.fields[at].choices) > 0) {
+			m.pick()
+			return nil
+		}
+	}
 	switch m.screen {
 	case screenHome:
 		return m.homeKey(key)
@@ -975,13 +1084,16 @@ func (m *model) current() row {
 }
 
 func (m *model) projectKey(key string) tea.Cmd {
-	if m.selected(key, len(sectionNames)) {
+	if m.selected(key, len(sectionNames)+1) {
 		return nil
 	}
 	ctx, repo, stored := m.ctx, m.repo, m.stored
 	switch key {
 	case "enter":
-		return m.enter(screenBoard + screen(m.at))
+		if m.at < len(sectionNames) {
+			return m.enter(screenBoard + screen(m.at))
+		}
+		fallthrough
 	case "s":
 		if m.current().status.On {
 			services := m.opts.Services
@@ -1087,6 +1199,8 @@ func (m model) View() tea.View {
 	case screenProject:
 		title, keys = filepath.Base(m.repo), "up/down move, enter change a section, s switch on or off, esc all projects, q quit"
 		body, help = m.projectView()
+	case screenComplete:
+		title, body, keys = "Setup complete", filepath.Base(m.repo)+": configuration saved. Daemon off.", "Enter: view summary   Esc: exit"
 	case screenStart:
 		title, keys = "Switch on "+filepath.Base(m.repo), "enter switch on, esc back"
 		body = m.startView()
@@ -1102,9 +1216,7 @@ func (m model) View() tea.View {
 			title = fmt.Sprintf("%s: %d of %d: %s", filepath.Base(m.repo), m.screen-screenBoard+1, len(sectionNames), title)
 			keys = strings.Replace(keys, "enter save", "enter continue", 1)
 		}
-		if m.screen == screenWork {
-			keys = "ctrl+a ask an agent to propose the answers, " + keys
-		}
+
 		if m.screen == screenStates {
 			body, help = m.statesView()
 		} else {
@@ -1114,6 +1226,29 @@ func (m model) View() tea.View {
 			// The address is readable too, for a terminal without links.
 			body += "\n\nCreate your " + chosen.Kind + " token here:\n" + linkStyle.Hyperlink(chosen.TokenURL).Render(chosen.TokenURL)
 		}
+	}
+	if m.screen >= screenBoard {
+		action := "Continue"
+		if m.saved || m.screen == screenHours {
+			action = "Save"
+		}
+		for i, label := range []string{action, "Back"} {
+			if m.navigation == i+1 {
+				body += "\n" + selectedStyle.Render("> "+label)
+			} else {
+				body += "\n  " + label
+			}
+		}
+		keys = "up/down move, enter select, left/right change, esc back, ctrl+c quit"
+		if m.screen == screenWork {
+			keys = "Ctrl+A: propose commands. " + keys
+		}
+	}
+	if m.picker != nil {
+		title = "Search: " + m.picker.query + "_"
+		body = m.picker.view(m.height)
+		help = ""
+		keys = "up/down move, enter select, esc cancel"
 	}
 	status := goodStyle.Render(m.notice)
 	if m.problem != "" {
@@ -1203,8 +1338,8 @@ func (m model) projectView() (body, help string) {
 	for i, value := range []string{
 		fmt.Sprintf("%s on %s, token %s in %s", s.Project, s.Endpoint, s.TokenVar, s.EnvFile),
 		strings.Join(project.StatesFor(s.States, project.RoleStart, project.RoleWorking), ", ") + " to " + s.Delivered(),
-		strings.Join(work, ", "),
 		fmt.Sprintf("%s, model %s, %d at once", orBuiltIn(s.Orchestrator, "default orchestrator"), orBuiltIn(s.Model, "of the orchestrator"), s.AtOnce),
+		strings.Join(work, ", "),
 		publish,
 		hours,
 	} {
@@ -1214,6 +1349,16 @@ func (m model) projectView() (body, help string) {
 		}
 		lines = append(lines, marker+name+" "+value)
 	}
+	action := "Start daemon"
+	if m.current().status.On {
+		action = "Stop daemon"
+	}
+	if m.at == len(sectionNames) {
+		action = selectedStyle.Render("> " + action)
+	} else {
+		action = "  " + action
+	}
+	lines = append(lines, action+" (s)")
 	return strings.Join(lines, "\n"), "Changes to the agent and the hours apply to the next issue. Any other change starts Sortie again; an agent at work continues where it was."
 }
 
@@ -1246,7 +1391,7 @@ func (m model) adviceView() string {
 
 // statesView shows as many states as fit around the selected one.
 func (m model) statesView() (body, help string) {
-	const around = 11 // lines the rest of the screen can take
+	const around = 13 // lines the rest of the screen can take
 	states := m.draft.States
 	first, last := 0, len(states)
 	if rows := max(m.height-around, 3); m.height > 0 && last > rows {
@@ -1270,4 +1415,22 @@ func (m model) statesView() (body, help string) {
 		}
 	}
 	return strings.Join(lines, "\n"), help
+}
+func (m *model) sprintChoice() {
+	preset := m.tracker(m.draft.Kind).ActiveSprint
+	if preset == "" {
+		return
+	}
+	f := &m.form
+	i := slices.IndexFunc(f.fields, func(v field) bool { return v.key == keyFilter })
+	choice := "Custom"
+	switch f.value(keyFilter) {
+	case "":
+		choice = "Any sprint"
+	case preset, "openSprints()":
+		choice = "Active sprint"
+		f.set(keyFilter, "")
+	}
+	f.fields[i].label = "Advanced filter"
+	f.fields = slices.Insert(f.fields, i, field{key: "sprint", label: "Filter", choices: []string{"Any sprint", "Active sprint", "Custom"}, value: choice, help: "Choose Active sprint or type an advanced filter below."})
 }

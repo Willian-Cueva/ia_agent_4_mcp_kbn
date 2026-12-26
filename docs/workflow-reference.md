@@ -5529,6 +5529,10 @@ publish:
 
 `sortie ui [folder]` is a terminal interface for your projects. `sortie` alone opens it too, in a terminal and a folder without a `WORKFLOW.md`. Inside a Git repository it opens that project, or starts its setup when it has none. `sortie setup` is an earlier name of the same command.
 
+Use Continue and Back to navigate. Enter opens a searchable list on a choice, including state roles and models sorted by provider. Type to filter, Enter to select or Esc to cancel. On completion, Enter opens the summary and Esc exits. Start daemon previews eligible issues before confirmation; Stop daemon stops only this project. Both actions also use `s`.
+
+Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them after validation, using the tracker prefix for other boards. Saved settings take precedence. In Work, Active sprint supplies `sprint in openSprints()`; Custom accepts advanced JQL.
+
 **Sections.** A new project goes through six sections, and each can be changed later:
 
 | Section | What it asks |

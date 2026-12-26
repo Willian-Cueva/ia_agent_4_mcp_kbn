@@ -44,6 +44,7 @@ func init() {
 			TokenURL:     "https://id.atlassian.com/manage-profile/security/api-tokens",
 			AccountHelp:  "Email of the account that owns the token. Leave it empty only for a personal access token of Jira Data Center.",
 			FilterHelp:   "JQL, for example: sprint in openSprints()",
+			ActiveSprint: "sprint in openSprints()",
 		},
 	})
 }

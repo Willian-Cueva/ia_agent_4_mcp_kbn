@@ -170,6 +170,7 @@ type TrackerSetup struct {
 	TokenURL     string // page where a person creates the token
 	AccountHelp  string // whose email goes with the token; empty when the token is enough
 	FilterHelp   string // example of an extra condition for tracker.query_filter
+	ActiveSprint string // optional complete condition for the tracker’s active sprint
 }
 
 // BlockerSource declares where a tracker adapter's blocker data comes
