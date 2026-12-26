@@ -225,7 +225,30 @@ func TestSetUpAProject(t *testing.T) {
 	d.shows("needs a state", project.RoleReview.String())
 	d.press(tea.KeyLeft, tea.KeyEnter)
 
-	d.shows("3 of 6: Work", "manual", "staging")
+	fakeOpenCode(t, `case "$*" in
+*'--model b/two'*) echo '{"install":"pnpm install","checks":"pnpm test"}' ;;
+*) exit 1 ;;
+esac`)
+	d.shows("3 of 6: Agent", "gentle-orchestrator", "the one gentle-ai or OpenCode set")
+	d.fill(keyModel, "two")
+	d.fill(keyAtOnce, "0")
+	d.press(tea.KeyEnter)
+	d.shows("write a number from 1")
+	d.fill(keyAtOnce, "3")
+	d.press(tea.KeyEnter)
+
+	d.shows("What the agent proposes", "pnpm install", "pnpm test")
+	d.press(tea.KeyEsc)
+	d.shows("4 of 6: Work", "manual", "staging")
+	if d.m.(model).form.value(keyChecks) != "" || d.m.(model).form.value(keyInstall) != "" {
+		t.Fatal("rejected commands were applied")
+	}
+	d.key("ctrl+a")
+	d.press(tea.KeyEnter)
+	d.shows("pnpm install", "pnpm test")
+	d.fill(keyChecks, "make test")
+	d.press(tea.KeyEsc, tea.KeyEnter)
+	d.shows("4 of 6: Work", "make test")
 	d.fill(keyExpert, "Nadie")
 	d.fill(keyChecks, "make test")
 	d.press(tea.KeyEnter)
@@ -238,18 +261,10 @@ func TestSetUpAProject(t *testing.T) {
 	d.fill(keyInstall, "npm ci")
 	d.press(tea.KeyEnter)
 
-	d.shows("4 of 6: Agent", "gentle-orchestrator", "the one gentle-ai or OpenCode set")
-	d.fill(keyModel, "two")
-	d.fill(keyAtOnce, "0")
-	d.press(tea.KeyEnter)
-	d.shows("write a number from 1")
-	d.fill(keyAtOnce, "3")
-	d.press(tea.KeyEnter)
-
 	// A person can go back and finds the answers there.
 	d.shows("5 of 6: Publish", "automatic", "owner/app")
 	d.press(tea.KeyEsc)
-	d.shows("b/two")
+	d.shows("make test")
 	d.press(tea.KeyEnter, tea.KeyEnter)
 
 	d.shows("6 of 6: Hours")
@@ -328,20 +343,20 @@ func TestChangeAndSwitchAProject(t *testing.T) {
 	d.shows("The project is on")
 
 	// A change to the agent needs no restart, a change of the work does.
-	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.fill(keyModel, "a/")
 	d.press(tea.KeyEnter)
 	d.shows("Saved.", "a/one")
 	if got, _ := project.Load(repo); got.Model != "a/one" || !slices.Equal(services.calls, []string{"on"}) {
 		t.Errorf("model = %q, calls %q", got.Model, services.calls)
 	}
-	d.press(tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.fill(keyChecks, "make check")
 	d.press(tea.KeyEsc)
 	if got, _ := project.Load(repo); got.Checks != "make test" {
 		t.Error("leaving a section without saving changed it")
 	}
-	d.press(tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.shows("make test")
 	d.fill(keyChecks, "make check")
 	d.fill(keyFilter, "sprint")

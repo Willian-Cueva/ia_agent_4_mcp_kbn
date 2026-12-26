@@ -88,8 +88,8 @@ const (
 	// The sections of a project. A new one goes through them in this order.
 	screenBoard
 	screenStates
-	screenWork
 	screenAgent
+	screenWork
 	screenPublish
 	screenHours
 )
@@ -174,6 +174,7 @@ type model struct {
 
 	orchestrators, models []string
 	listsRead             bool
+	asked                 bool
 	advice                Advice
 	ready                 []domain.Issue // what switching on would start
 
@@ -272,7 +273,7 @@ func (m *model) open(folder string) tea.Cmd {
 		}
 		return func(m *model) tea.Cmd {
 			m.repo, m.saved, m.stored, m.draft, m.board, m.at = repo, saved, settings, settings, nil, 0
-			m.renewed = false
+			m.renewed, m.asked = false, false
 			if saved {
 				m.screen = screenProject
 				return m.look
@@ -307,6 +308,10 @@ func (m *model) enter(section screen) tea.Cmd {
 	m.screen, m.at, m.form = section, 0, form{}
 	if section != screenStates {
 		m.form.fields = m.fields(section)
+	}
+	if section == screenWork && !m.saved && !m.asked {
+		m.asked = true
+		return m.askAdvice()
 	}
 	if section == screenBoard {
 		tokenVar, email := m.propose()
@@ -888,11 +893,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "ctrl+a":
 		if m.screen == screenWork {
-			ctx, repo, chosen := m.ctx, m.repo, m.draft.Model
-			return m.do("An agent is reading how the repository is built. It can take some minutes...", func() (func(*model) tea.Cmd, error) {
-				advice, err := advise(ctx, repo, chosen)
-				return func(m *model) tea.Cmd { m.advice, m.screen = advice, screenAdvice; return nil }, err
-			})
+			return m.askAdvice()
 		}
 	}
 	if m.screen == screenStates {
@@ -1017,6 +1018,14 @@ func (m *model) switchOn() tea.Cmd {
 			}
 			return m.look
 		}, err
+	})
+}
+
+func (m *model) askAdvice() tea.Cmd {
+	ctx, repo, chosen := m.ctx, m.repo, m.draft.Model
+	return m.do("An agent is reading how the repository is built. It can take some minutes...", func() (func(*model) tea.Cmd, error) {
+		advice, err := advise(ctx, repo, chosen)
+		return func(m *model) tea.Cmd { m.advice, m.screen = advice, screenAdvice; return nil }, err
 	})
 }
 
