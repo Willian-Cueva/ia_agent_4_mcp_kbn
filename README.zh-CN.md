@@ -40,8 +40,6 @@ Sortie 就是这套基础设施。
 curl -fsSL https://raw.githubusercontent.com/Willian-Cueva/ia_agent_4_mcp_kbn/main/install.sh | sh
 ```
 
-或通过 Homebrew 安装：`brew install --cask sortie-ai/tap/sortie`
-
 先用模拟智能体[在本地体验](https://docs.sortie-ai.com/getting-started/quick-start/)，无需连接外部服务；也可以[连接你的工单系统和编程智能体](https://docs.sortie-ai.com/getting-started/)。
 
 ## 运行原理

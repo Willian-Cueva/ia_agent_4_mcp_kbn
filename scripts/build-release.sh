@@ -16,7 +16,7 @@ version=${1:?usage: build-release.sh <version> <outdir>}
 version=${version#[vV]}
 case "$version" in
 '' | *[!0-9A-Za-z.-]*)
-	printf 'build-release.sh: invalid version %q\n' "$1" >&2
+	printf 'build-release.sh: invalid version %s\n' "$1" >&2
 	exit 1
 	;;
 esac

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/sortie-ai/sortie/internal/agent/procutil"
 	"github.com/sortie-ai/sortie/internal/project"
@@ -86,6 +87,9 @@ func (m Manager) On(ctx context.Context, repo string) (note string, err error) {
 	if err != nil {
 		return "", err
 	}
+	if strings.ContainsFunc(repo, unicode.IsControl) {
+		return "", fmt.Errorf("systemd cannot run a project whose folder has a line break or another control character in its name: %q", repo)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return "", err
 	}
@@ -141,6 +145,14 @@ func (m Manager) RestartAll(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		status, err := m.Status(ctx, repo)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if !status.On {
 			continue
 		}
 		if _, err := m.command(ctx, "systemctl", "--user", "restart", Unit(repo)); err != nil {

@@ -70,7 +70,7 @@ func (u Updater) redirectPolicy(after func(*url.URL)) func(*http.Request, []*htt
 		if len(via) >= maxRedirects {
 			return errors.New("too many redirects")
 		}
-		if req.URL.Scheme != "https" && !(u.baseScheme() == "http" && req.URL.Scheme == "http") {
+		if req.URL.Scheme != "https" && (u.baseScheme() != "http" || req.URL.Scheme != "http") {
 			return fmt.Errorf("refusing redirect to %s URL %s", req.URL.Scheme, req.URL)
 		}
 		if after != nil {
@@ -91,6 +91,9 @@ func (u Updater) client(after func(*url.URL)) *http.Client {
 		CheckRedirect: u.redirectPolicy(after),
 	}
 }
+
+// ErrNoRelease reports that the project has published no release.
+var ErrNoRelease = errors.New("no version has been published yet")
 
 // Latest returns the newest published release version, without a leading
 // v, read from where the release page's latest address redirects. The
@@ -119,6 +122,9 @@ func (u Updater) Latest(ctx context.Context) (string, error) {
 	}
 	tag := strings.TrimSpace(final.Path[strings.LastIndex(final.Path, "/")+1:])
 	version := strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V")
+	if tag == "releases" {
+		return "", ErrNoRelease
+	}
 	if !isSemver(version) {
 		return "", fmt.Errorf("check for the latest release: redirect landed on %q, not a release tag", final)
 	}
@@ -185,7 +191,7 @@ func (u Updater) download(ctx context.Context, rawURL string, limit int64) ([]by
 
 func verifyChecksum(archiveName string, archive, checksums []byte) error {
 	want := ""
-	for _, line := range strings.Split(string(checksums), "\n") {
+	for line := range strings.SplitSeq(string(checksums), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[1] == archiveName {
 			want = fields[0]
@@ -222,7 +228,7 @@ func extractBinary(archive []byte) ([]byte, error) {
 		if name != "sortie" {
 			continue
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, maxBinaryBytes+1))

@@ -46,11 +46,12 @@ func fakeTarball(t *testing.T, version string) []byte {
 
 // stubUpdateDeps pins the running version, the fake release server, and
 // the executable path for one test, restoring them afterwards.
-func stubUpdateDeps(t *testing.T, current, latest string) (target string, installed *[]string, restore func()) {
+func stubUpdateDeps(t *testing.T, current string) (target string, restore func()) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("fake archives target Linux")
 	}
+	const latest = "0.2.0"
 	archive := fakeTarball(t, latest)
 	name := "sortie_" + latest + "_linux_" + runtime.GOARCH + ".tar.gz"
 	sum := sha256.Sum256(archive)
@@ -80,7 +81,6 @@ func stubUpdateDeps(t *testing.T, current, latest string) (target string, instal
 	if err := os.WriteFile(target, []byte(fakeScript(current)), 0o755); err != nil {
 		t.Fatalf("write fake binary: %v", err)
 	}
-	seen := []string{}
 
 	prevCurrent, prevNew, prevExec := currentVersion, newUpdater, executablePath
 	currentVersion = func() string { return current }
@@ -91,11 +91,11 @@ func stubUpdateDeps(t *testing.T, current, latest string) (target string, instal
 		newUpdater = prevNew
 		executablePath = prevExec
 	}
-	return target, &seen, restore
+	return target, restore
 }
 
 func TestRunUpdateCheckPrintsVersions(t *testing.T) {
-	_, _, restore := stubUpdateDeps(t, "0.1.0", "0.2.0")
+	_, restore := stubUpdateDeps(t, "0.1.0")
 	defer restore()
 
 	var stdout, stderr bytes.Buffer
@@ -110,8 +110,9 @@ func TestRunUpdateCheckPrintsVersions(t *testing.T) {
 }
 
 func TestRunUpdateDevBuildNotReplaced(t *testing.T) {
-	target, _, restore := stubUpdateDeps(t, "dev", "0.2.0")
+	target, restore := stubUpdateDeps(t, "dev")
 	defer restore()
+	newUpdater = func() selfupdate.Updater { return selfupdate.Updater{BaseURL: "http://127.0.0.1:0"} }
 
 	var stdout, stderr bytes.Buffer
 	code := runUpdate(context.Background(), nil, &stdout, &stderr)
@@ -131,7 +132,7 @@ func TestRunUpdateDevBuildNotReplaced(t *testing.T) {
 }
 
 func TestRunUpdateAlreadyUpToDate(t *testing.T) {
-	_, _, restore := stubUpdateDeps(t, "0.2.0", "0.2.0")
+	_, restore := stubUpdateDeps(t, "0.2.0")
 	defer restore()
 
 	var stdout, stderr bytes.Buffer
@@ -145,7 +146,7 @@ func TestRunUpdateAlreadyUpToDate(t *testing.T) {
 }
 
 func TestRunUpdateInstallsAndRestarts(t *testing.T) {
-	target, _, restore := stubUpdateDeps(t, "0.1.0", "0.2.0")
+	target, restore := stubUpdateDeps(t, "0.1.0")
 	defer restore()
 
 	restarted := false

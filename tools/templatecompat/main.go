@@ -7,22 +7,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/sortie-ai/sortie/internal/notify/render"
 )
 
 const listingPath = "docs/notification-templates.json"
-
-var releaseTagRE = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 func main() {
 	os.Exit(run(os.Stdout, os.Stderr))
@@ -53,6 +49,10 @@ func compareWithLatestRelease(ctx context.Context, stdout, stderr io.Writer) (bo
 	tag, err := latestReleaseTag(ctx, root)
 	if err != nil {
 		return false, err
+	}
+	if tag == "" {
+		fmt.Fprintln(stderr, "this repository has published no release; nothing to compare") //nolint:errcheck // stderr write failure is unrecoverable
+		return false, nil
 	}
 	oldData, listed, err := listingAtTag(ctx, root, tag)
 	if err != nil {
@@ -115,17 +115,11 @@ func repositoryRoot(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// latestReleaseTag returns the tag of this repository's latest release, or ""
+// when it has published none.
 func latestReleaseTag(ctx context.Context, root string) (string, error) {
-	out, err := git(ctx, root, "tag", "--list", "v*", "--sort=-version:refname")
-	if err != nil {
-		return "", err
-	}
-	for tag := range strings.SplitSeq(string(out), "\n") {
-		if releaseTagRE.MatchString(tag) {
-			return tag, nil
-		}
-	}
-	return "", errors.New("this clone holds no release tag; git fetch --tags fetches them")
+	out, err := output(ctx, root, filepath.Join(root, "scripts", "latest-release.sh"))
+	return strings.TrimSpace(string(out)), err
 }
 
 // listingAtTag returns the listing's content at tag and whether the tag
@@ -140,13 +134,17 @@ func listingAtTag(ctx context.Context, root, tag string) ([]byte, bool, error) {
 }
 
 func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: the arguments are built from fixed strings and a release tag name
+	return output(ctx, dir, "git", args...)
+}
+
+func output(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: fixed programs, with fixed arguments and a release tag name
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%s: %w: %s", strings.Join(append([]string{filepath.Base(name)}, args...), " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }

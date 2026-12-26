@@ -76,6 +76,11 @@ func TestOnAndOff(t *testing.T) {
 		t.Errorf("unit after Off: %v", err)
 	}
 
+	system.calls = nil
+	if _, err := m.On(t.Context(), "/srv/a\nb"); err == nil || len(system.calls) != 0 {
+		t.Errorf("On of a folder with a line break = %v, %q", err, system.calls)
+	}
+
 	system.fail = "loginctl"
 	if note, err := m.On(t.Context(), repo); err != nil || !strings.Contains(note, "enable-linger") {
 		t.Errorf("On without linger = %q, %v", note, err)
@@ -114,20 +119,25 @@ func TestStatus(t *testing.T) {
 
 func TestRestartAll(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	on, off := t.TempDir(), t.TempDir()
-	for _, repo := range []string{on, off} {
+	on, stopped, never := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, repo := range []string{on, stopped, never} {
 		if err := project.Save(repo, project.Settings{}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	system := &fakeSystem{}
+	system := &fakeSystem{answers: map[string]string{
+		"systemctl --user show " + Unit(on):      "UnitFileState=enabled",
+		"systemctl --user show " + Unit(stopped): "UnitFileState=disabled",
+	}}
 	m := Manager{Program: "/bin/sortie", run: system.run}
-	if _, err := m.On(t.Context(), on); err != nil {
-		t.Fatal(err)
+	for _, repo := range []string{on, stopped} {
+		if _, err := m.On(t.Context(), repo); err != nil {
+			t.Fatal(err)
+		}
 	}
 	system.calls = nil
 	got, err := m.RestartAll(t.Context())
-	if err != nil || !slices.Equal(got, []string{on}) || len(system.calls) != 1 {
+	if err != nil || !slices.Equal(got, []string{on}) || slices.Contains(system.calls, "systemctl --user restart "+Unit(stopped)) {
 		t.Errorf("RestartAll = %q, %v, commands %q", got, err, system.calls)
 	}
 }

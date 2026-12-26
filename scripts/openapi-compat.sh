@@ -19,18 +19,14 @@ TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sortie-openapi-compat.XXXXXX")
 trap 'rm -rf "$TMP_DIR"' EXIT
 trap 'exit 1' HUP INT TERM
 
-tag=$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
-_repo=$(git remote get-url origin 2>/dev/null | sed -n 's#.*github\.com[:/]\(.*\)\.git#\1#p')
-if command -v gh >/dev/null 2>&1; then
-	_release_tag=$(gh release view --repo "${_repo}" --json tagName --jq .tagName 2>/dev/null) || _release_tag=__none__
-	case "$_release_tag" in
-	v[0-9]*.[0-9]*.[0-9]*) tag=$_release_tag ;;
-	__none__) tag="" ;;
-	esac
-fi
+tag=$(scripts/latest-release.sh)
 if [ -z "$tag" ]; then
 	log "this repository has published no release; nothing to compare"
 	exit 0
+fi
+if ! git rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null; then
+	log "this clone lacks the release tag ${tag}; git fetch origin --tags fetches it"
+	exit 1
 fi
 if ! git cat-file -e "${tag}:docs/openapi.json" 2>/dev/null; then
 	log "${tag} holds no docs/openapi.json; nothing to compare"

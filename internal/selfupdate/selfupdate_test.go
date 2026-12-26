@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,21 +30,21 @@ func fakeBinaryScript(version string) string {
 		"exit 0\n"
 }
 
-func writeFakeBinary(t *testing.T, path, version string) {
+func writeFakeBinary(t *testing.T, path string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(fakeBinaryScript(version)), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte(fakeBinaryScript("0.1.0")), 0o755); err != nil {
 		t.Fatalf("write fake binary: %v", err)
 	}
 }
 
 // newReleaseTestServer serves the release paths the updater fetches:
-// /releases/latest redirects to /releases/tag/v<version>, and assets are
-// served under /releases/download/v<version>/<name>.
-func newReleaseTestServer(t *testing.T, version string, assets map[string][]byte) *httptest.Server {
+// /releases/latest redirects to /releases/tag/v0.2.0, and assets are
+// served under /releases/download/v0.2.0/<name>.
+func newReleaseTestServer(t *testing.T, assets map[string][]byte) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/releases/latest", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/releases/tag/v"+version, http.StatusFound)
+		http.Redirect(w, r, "/releases/tag/v0.2.0", http.StatusFound)
 	})
 	mux.HandleFunc("/releases/tag/", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -155,7 +156,7 @@ func TestDefaultBaseURL(t *testing.T) {
 
 func TestLatestReadsRedirect(t *testing.T) {
 	t.Parallel()
-	server := newReleaseTestServer(t, "0.2.0", map[string][]byte{})
+	server := newReleaseTestServer(t, map[string][]byte{})
 	u := Updater{BaseURL: server.URL}
 	got, err := u.Latest(context.Background())
 	if err != nil {
@@ -172,10 +173,10 @@ func TestInstallReplacesTarget(t *testing.T) {
 	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "sortie")
-	writeFakeBinary(t, target, "0.1.0")
+	writeFakeBinary(t, target)
 	archive := tarball(t, map[string]string{"sortie": fakeBinaryScript("0.2.0")})
 	name := "sortie_0.2.0_linux_" + runtime.GOARCH + ".tar.gz"
-	server := newReleaseTestServer(t, "0.2.0", map[string][]byte{
+	server := newReleaseTestServer(t, map[string][]byte{
 		name:            archive,
 		"checksums.txt": []byte(checksumOf(archive) + "  " + name + "\n"),
 	})
@@ -202,10 +203,10 @@ func TestInstallChecksumMismatchLeavesTarget(t *testing.T) {
 	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "sortie")
-	writeFakeBinary(t, target, "0.1.0")
+	writeFakeBinary(t, target)
 	archive := tarball(t, map[string]string{"sortie": fakeBinaryScript("0.2.0")})
 	name := "sortie_0.2.0_linux_" + runtime.GOARCH + ".tar.gz"
-	server := newReleaseTestServer(t, "0.2.0", map[string][]byte{
+	server := newReleaseTestServer(t, map[string][]byte{
 		name:            archive,
 		"checksums.txt": []byte(strings.Repeat("0", 64) + "  " + name + "\n"),
 	})
@@ -228,10 +229,10 @@ func TestInstallWrongVersionLeavesTarget(t *testing.T) {
 	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "sortie")
-	writeFakeBinary(t, target, "0.1.0")
+	writeFakeBinary(t, target)
 	archive := tarball(t, map[string]string{"sortie": fakeBinaryScript("0.9.9")})
 	name := "sortie_0.2.0_linux_" + runtime.GOARCH + ".tar.gz"
-	server := newReleaseTestServer(t, "0.2.0", map[string][]byte{
+	server := newReleaseTestServer(t, map[string][]byte{
 		name:            archive,
 		"checksums.txt": []byte(checksumOf(archive) + "  " + name + "\n"),
 	})
@@ -256,8 +257,8 @@ func TestInstallMissingAssetLeavesTarget(t *testing.T) {
 	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "sortie")
-	writeFakeBinary(t, target, "0.1.0")
-	server := newReleaseTestServer(t, "0.2.0", map[string][]byte{})
+	writeFakeBinary(t, target)
+	server := newReleaseTestServer(t, map[string][]byte{})
 	u := Updater{BaseURL: server.URL}
 	err := u.Install(context.Background(), "0.2.0", target)
 	if err == nil {
@@ -274,10 +275,10 @@ func TestInstallUnwritableDirLeavesTarget(t *testing.T) {
 	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "sortie")
-	writeFakeBinary(t, target, "0.1.0")
+	writeFakeBinary(t, target)
 	archive := tarball(t, map[string]string{"sortie": fakeBinaryScript("0.2.0")})
 	name := "sortie_0.2.0_linux_" + runtime.GOARCH + ".tar.gz"
-	server := newReleaseTestServer(t, "0.2.0", map[string][]byte{
+	server := newReleaseTestServer(t, map[string][]byte{
 		name:            archive,
 		"checksums.txt": []byte(checksumOf(archive) + "  " + name + "\n"),
 	})
@@ -305,14 +306,14 @@ func TestInstallThroughSymlinkReplacesRealFile(t *testing.T) {
 	}
 	dir := t.TempDir()
 	real := filepath.Join(dir, "real-sortie")
-	writeFakeBinary(t, real, "0.1.0")
+	writeFakeBinary(t, real)
 	link := filepath.Join(dir, "sortie")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
 	archive := tarball(t, map[string]string{"sortie": fakeBinaryScript("0.2.0")})
 	name := "sortie_0.2.0_linux_" + runtime.GOARCH + ".tar.gz"
-	server := newReleaseTestServer(t, "0.2.0", map[string][]byte{
+	server := newReleaseTestServer(t, map[string][]byte{
 		name:            archive,
 		"checksums.txt": []byte(checksumOf(archive) + "  " + name + "\n"),
 	})
@@ -338,10 +339,10 @@ func TestInstallRunsNewBinary(t *testing.T) {
 	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "sortie")
-	writeFakeBinary(t, target, "0.1.0")
+	writeFakeBinary(t, target)
 	archive := tarball(t, map[string]string{"sortie": fakeBinaryScript("0.2.0")})
 	name := "sortie_0.2.0_linux_" + runtime.GOARCH + ".tar.gz"
-	server := newReleaseTestServer(t, "0.2.0", map[string][]byte{
+	server := newReleaseTestServer(t, map[string][]byte{
 		name:            archive,
 		"checksums.txt": []byte(checksumOf(archive) + "  " + name + "\n"),
 	})
@@ -356,5 +357,18 @@ func TestInstallRunsNewBinary(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "0.2.0") {
 		t.Errorf("installed binary --version = %q, want it to name 0.2.0", out)
+	}
+}
+
+func TestLatestWithoutReleases(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.Handle("/releases/latest", http.RedirectHandler("/releases", http.StatusFound))
+	mux.HandleFunc("/releases", func(http.ResponseWriter, *http.Request) {})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	if got, err := (Updater{BaseURL: server.URL}).Latest(t.Context()); !errors.Is(err, ErrNoRelease) {
+		t.Errorf("Latest = %q, %v, want ErrNoRelease", got, err)
 	}
 }

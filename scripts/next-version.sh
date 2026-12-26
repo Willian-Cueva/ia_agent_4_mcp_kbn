@@ -47,19 +47,7 @@ if [ $# -gt 0 ] && [ -n "${1-}" ]; then
 	exit 0
 fi
 
-repo=${GITHUB_REPOSITORY:-}
-if [ -z "$repo" ]; then
-	repo=$(git remote get-url origin 2>/dev/null | sed -n 's#.*github\.com[:/]\(.*\)\.git#\1#p')
-fi
-[ -n "$repo" ] || fail "cannot tell which repository to ask; set GITHUB_REPOSITORY=owner/repo"
-
-latest=""
-if command -v gh >/dev/null 2>&1; then
-	latest=$(gh release view --repo "$repo" --json tagName --jq .tagName 2>/dev/null || true)
-fi
-if [ -z "$latest" ]; then
-	latest=$(curl -fsSL "https://github.com/${repo}/releases/latest" -o /dev/null -w '%{redirect_url}' | sed -n 's#.*/releases/tag/##p')
-fi
+latest=$(sh "$(dirname -- "$0")/latest-release.sh")
 if [ -z "$latest" ]; then
 	printf '0.1.0\n'
 	exit 0

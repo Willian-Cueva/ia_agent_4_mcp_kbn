@@ -71,6 +71,10 @@ func runUpdate(ctx context.Context, args []string, stdout io.Writer, stderr io.W
 
 	updater := newUpdater()
 	current := currentVersion()
+	if !check && (current == "dev" || current == "") {
+		fmt.Fprintf(stdout, "sortie is a development build (%s); update only replaces a released build\n", current) //nolint:errcheck // stdout write failure is unrecoverable
+		return 0
+	}
 	latest, err := updater.Latest(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "sortie update: %s\n", err) //nolint:errcheck // stderr write failure is unrecoverable
@@ -78,10 +82,6 @@ func runUpdate(ctx context.Context, args []string, stdout io.Writer, stderr io.W
 	}
 	if check {
 		fmt.Fprintf(stdout, "current: %s\nlatest:  %s\n", current, latest) //nolint:errcheck // stdout write failure is unrecoverable
-		return 0
-	}
-	if current == "dev" || current == "" {
-		fmt.Fprintf(stdout, "sortie is a development build (%s); update only replaces a released build\n", current) //nolint:errcheck // stdout write failure is unrecoverable
 		return 0
 	}
 	if !selfupdate.Newer(current, latest) {
