@@ -2099,9 +2099,9 @@ func TestIsStaleRetryTimer(t *testing.T) {
 	}
 
 	for _, tt := range tests {
+		// Not parallel: an entry is relative to the time the table was built,
+		// and a paused subtest can wait longer than its delay.
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
 			got := isStaleRetryTimer(tt.entry)
 			if got != tt.want {
 				t.Errorf("isStaleRetryTimer(%+v) = %v, want %v", tt.entry, got, tt.want)
