@@ -48,6 +48,7 @@ Top-level keys:
 - `dispatch`
 - `notifications`
 - `comment_feed`
+- `schedule`
 
 Unknown keys should be ignored for forward compatibility.
 
@@ -57,7 +58,8 @@ Note:
 - Extensions should document their field schema, defaults, validation rules, and whether changes apply dynamically or require restart.
 - Common extensions: `server.port` (integer) overrides the default HTTP server port (7678); `server.host` (string, IP address) overrides the default bind address (`127.0.0.1`). The HTTP server starts unconditionally unless `server.port` or `--port` is `0`. See Section 13.7 for full semantics. `token_rates` (map) holds the operator's rates, keyed by agent kind or by model name; `price_table` (object) governs the shared price tables beneath them: `embedded` (boolean, default `true`) keeps the table embedded in the binary in force, `fetch` (boolean, default `true`) governs the runtime download of the shared table from `fetch_url`, and `replace_file` names an operator table that replaces both shared tables, and `replace_url` names one that replaces them once a download of it has passed validation. Both keys reload live and are parsed whether or not the HTTP server is enabled. See Section 13.5 for the layers, their precedence, and how a run is priced.
 - `publish` configures the `sortie publish` command (branch, checks, states, texts). Without `publish.automatic` the orchestrator does not use it: publishing is a person's action, taken outside the event loop, and the tracker is written only after the push succeeds. With `publish.automatic` (CI provider, repository, token command, limits) the orchestrator publishes a finished issue itself and moves it to the handoff state once CI passed (Section 14.2). That block is read at startup; a change needs a restart. The block is validated by `sortie validate` and by the command itself.
-- `sortie setup` writes a first workflow file from the states of the operator's board, and `sortie setup --check` compares the state names of an existing one with the board. Both run outside the orchestrator, only read the tracker, and need an adapter with the board description operations of Section 11.1.
+- `sortie ui` writes the workflow file of a project from its settings and the states of the operator's board, and `sortie ui --check` compares the state names of an existing one with the board. Both run outside the orchestrator, only read the tracker, and need an adapter with the board description operations of Section 11.1.
+- `schedule` holds the working hours outside which the orchestrator starts no new issue (Section 5.3.12).
 
 #### 5.3.1 `tracker` (object)
 
@@ -863,6 +865,27 @@ The author is the name the tracker reports, or `unknown author` when it reports 
 - A Jira project that grants comment permission broadly widens `members` to match.
 
 A token that cannot ask the question draws one error log per process that names the tracker kind and the adapter's error, and says that `include_authors` or `authors: all` delivers without the lookup. The run makes no further access lookup, and each later comment that needs one is refused for the rest of the run. Such a comment is not delivered until the token gains the access (effective from the next run), the author is listed in `include_authors`, or `authors: all` is set.
+
+#### 5.3.12 `schedule` (object, optional)
+
+An absent, null, or empty block means every hour is open and behavior is unchanged. Fields:
+
+- `days` (list of strings, required)
+  - Non-empty, no duplicates. Each entry is a lowercase `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, or `sun`, naming a day the window starts on.
+- `from` (string, required)
+  - Opening time in `HH:MM` form, quoted so YAML reads it as text. Inclusive.
+- `to` (string, required)
+  - Closing time in `HH:MM` form, or `"24:00"`. Exclusive. Must differ from `from`.
+- `timezone` (string, optional)
+  - An IANA zone name. Absent means the machine's local zone; the binary embeds the zone database, so a machine without zoneinfo files still resolves named zones.
+
+**Window.** `from` is inclusive and `to` exclusive, compared as wall-clock readings in the zone, so a daylight-saving change needs no special case. A `to` earlier than `from` crosses midnight; that window belongs to the day it starts on, so a Friday `22:00` to `06:00` window is open Saturday 05:00.
+
+**Effect.** Outside the window the orchestrator starts no new issue, and a held issue is neither claimed nor moved nor recorded (Section 8.1). Work already begun goes on: a running worker finishes, and its continuation turns, retries, a return to the agent after a failed publish or red CI, automatic publish, CI waits, reconciliation, question polling, and comments all continue. `sortie --once` ignores the window. `sortie --dry-run` reports `schedule_closed` as the skip reason for every candidate and logs one line with the next opening time.
+
+**Questions and releases.** An answered question returns the issue to its active state by the question pass, which runs as usual; the run that follows is an ordinary poll dispatch, so the window holds it until the hours open. A park release by a state change or a label removal reaches the agent the same way. A failed automatic publish, by contrast, returns the issue to the same agent session as a continuation of work already begun, and the window does not hold it (Section 14.2).
+
+**Validation and reload.** An invalid value aborts config construction with an error naming the field (`schedule.from`, and so on); a non-string time is answered by asking for a quoted `HH:MM` value. An unknown key draws the unknown-field warning, as in every other section. The block applies on reload like polling settings. The orchestrator logs one info line when the window closes and one when it opens, and once at the first tick if it starts closed.
 
 ### 5.4 Prompt Template Contract
 

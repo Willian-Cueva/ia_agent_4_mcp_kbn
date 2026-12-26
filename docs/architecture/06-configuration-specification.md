@@ -252,6 +252,11 @@ This section is intentionally redundant so a coding agent can implement the conf
 - `questions`: map, optional; absent or null turns the feature off; any other value that is not a map is rejected; dynamically reloadable
 - `questions.expert`: non-empty string, required in the block; display name or email address of the person mentioned
 - `questions.state`: non-empty string, required in the block; state an issue waits in; rejected when it equals an active, terminal, handoff, or no-change state
+- `schedule`: map, optional; absent, null, or empty means always open; dynamically reloadable like `polling`
+- `schedule.days`: list of strings, required in the block; non-empty, no duplicates; each entry a lowercase `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, or `sun`
+- `schedule.from`: string, required in the block; `HH:MM`, quoted; inclusive opening time
+- `schedule.to`: string, required in the block; `HH:MM` or `"24:00"`, quoted; exclusive closing time; must differ from `schedule.from`; a value earlier than `from` crosses midnight and belongs to the day it starts on
+- `schedule.timezone`: string, optional; IANA zone name; absent is the machine's local zone
 - `server.port` (extension): integer, optional; overrides the default server port (7678); `0` disables the HTTP server; CLI `--port` takes precedence
 - `server.host` (extension): string (IP address), optional; overrides the default bind address (`127.0.0.1`); must be a parseable IP; CLI `--host` takes precedence; restart required
 - `token_rates` (extension): map, optional; keys are agent kinds or model names, each entry a map of `input_per_mtok`, `output_per_mtok`, `cache_read_per_mtok`, and `cache_write_per_mtok` in USD per million tokens; a kind entry prices every model of its kind alike and keeps the input-rate fallback for an unset cache rate; a model entry for a model no table lists should set every rate, and one that does not draws a `sortie validate` warning and prices the classes it sets; applies on reload; see Section 13.5

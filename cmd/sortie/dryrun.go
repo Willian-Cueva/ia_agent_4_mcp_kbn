@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
@@ -27,6 +28,14 @@ func runDryRun(ctx context.Context, cfg config.ServiceConfig, logger *slog.Logge
 	hostPool := orchestrator.NewHostPool(wc.SSHHosts, wc.MaxPerHost)
 
 	orchestrator.LogAdvisories(ctx, logger, append(cfg.Advisories(), wc.Warnings...))
+
+	scheduleNow := time.Now()
+	scheduleClosed := cfg.Schedule != nil && !cfg.Schedule.Open(scheduleNow)
+	if scheduleClosed {
+		logger.Info("dry-run: schedule closed, no new dispatch would start",
+			slog.Time("next_open", cfg.Schedule.NextOpen(scheduleNow)),
+		)
+	}
 
 	issues, err := trackerAdapter.FetchCandidateIssues(ctx)
 	if err != nil {
@@ -77,7 +86,9 @@ func runDryRun(ctx context.Context, cfg config.ServiceConfig, logger *slog.Logge
 		// candidate with no free slot spends no blocker read.
 		wouldDispatch := false
 		skipReason := ""
-		if globalAvail > 0 && stateAvail > 0 {
+		if scheduleClosed {
+			skipReason = "schedule_closed"
+		} else if globalAvail > 0 && stateAvail > 0 {
 			decision := orchestrator.EvaluateCandidate(ctx, issue, state, activeSet, unblockSet, resolver, pass)
 			issue = decision.Issue
 			wouldDispatch = decision.Dispatch

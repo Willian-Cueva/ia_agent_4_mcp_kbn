@@ -22,6 +22,13 @@ Tick sequence:
 12. Delete the acknowledgement of every attention item the state no longer derives (§13.7.2). A tick that ends before the candidate fetch completes deletes none.
 13. Notify observability/status consumers of state changes.
 
+Working-hours gate (`schedule`, Section 5.3.12):
+
+- The gate is read after the settled publishes and before the candidate fetch, and a closed window also skips the absence park of step 10: a held issue is neither claimed nor moved nor recorded. Reconciliation (step 3), the workspace sweep (step 4), and the spend-ceiling evaluation (step 5) have already run, and the retry lane, question polling, and publish passes run on their own paths, so work already begun is never held.
+- A closed window dispatches no candidate except a pending park release whose gesture is a failed automatic publish: settling that publish marked the release before the gate, and its run returns the finished work to the same agent session, a continuation of work begun, not a new issue. Park releases by a state change or a label removal, and an answered question returning an issue to its active state, dispatch through this ordinary poll path and therefore wait for the window.
+- `sortie --once` ignores the gate. `sortie --dry-run` prints `schedule_closed` as each candidate's skip reason.
+- One info line logs when the window closes and one when it opens, and once at the first tick if it starts closed; no line repeats while the state holds.
+
 Stage hop hold:
 
 - After a hop (Section 7.3), the issue holds a hop record that remembers the label the hop added and whether any read has shown it. Until a read does, the issue is dispatched on no rule other than the hop's target, because a candidate listing can lag the label write and would otherwise select the previous stage again.
@@ -75,6 +82,7 @@ An issue is dispatch-eligible only if all are true:
 - It is not already in `running`.
 - It is not already in `claimed`.
 - It is not parked (§14.2).
+- The `schedule` window, when configured, is open at the tick instant (Section 5.3.12), except for a pending release a failed automatic publish created.
 - No instance spend ceiling window holds dispatch (Section 8.4). A candidate that fails any other rule keeps that rule's reason, and the spend reason marks exactly the candidates the hold alone keeps from starting.
 - Global concurrency slots are available.
 - Per-state concurrency slots are available.

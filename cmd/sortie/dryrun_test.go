@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
@@ -568,6 +569,49 @@ func TestRunDryRun_CapacityFullMakesNoBlockerRead(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "would_dispatch=false") {
 		t.Errorf("stderr missing would_dispatch=false: %s", stderr.String())
+	}
+}
+
+// TestRunDryRun_ScheduleClosed pins that a closed working-hours
+// window holds every candidate: skip_reason=schedule_closed and no
+// dispatch, with the closing line logged once.
+func TestRunDryRun_ScheduleClosed(t *testing.T) {
+	t.Parallel()
+
+	// The window starts on tomorrow's weekday, so it is closed at any
+	// instant the test happens to run.
+	names := [...]string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+	tomorrow := names[(int(time.Now().UTC().Weekday())+1)%7]
+	sc, err := config.ParseSchedule(map[string]any{
+		"days":     []any{tomorrow},
+		"from":     "08:00",
+		"to":       "18:00",
+		"timezone": "UTC",
+	})
+	if err != nil {
+		t.Fatalf("ParseSchedule: %v", err)
+	}
+	tracker := &dryRunFakeTracker{issues: []domain.Issue{
+		{ID: "1", Identifier: "X-1", Title: "T", State: "To Do"},
+	}}
+	cfg := dryRunTestConfig(10)
+	cfg.Schedule = sc
+
+	var stderr bytes.Buffer
+	code := runDryRun(context.Background(), cfg, discardStdoutLogger(&stderr), tracker, nil)
+	if code != 0 {
+		t.Fatalf("runDryRun = %d, want 0", code)
+	}
+
+	got := stderr.String()
+	if !strings.Contains(got, "schedule_closed") {
+		t.Errorf("stderr missing schedule_closed skip reason: %s", got)
+	}
+	if !strings.Contains(got, "would_dispatch=false") {
+		t.Errorf("stderr missing would_dispatch=false: %s", got)
+	}
+	if !strings.Contains(got, "schedule closed") {
+		t.Errorf("stderr missing schedule closed line: %s", got)
 	}
 }
 

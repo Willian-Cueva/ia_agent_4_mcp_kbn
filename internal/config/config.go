@@ -102,6 +102,10 @@ type ServiceConfig struct {
 	// Backends) means no notifier backend is configured.
 	Notifications NotificationsConfig
 
+	// Schedule is the parsed working-hours block. Nil means the block
+	// is absent and every hour is open.
+	Schedule *Schedule
+
 	// advisories holds the advisories recorded while this configuration
 	// was built or loaded. Read and written only through
 	// [ServiceConfig.Advisories] and [ServiceConfig.AddAdvisories].
@@ -607,6 +611,7 @@ var knownTopLevelKeys = map[string]bool{
 	"reactions":     true,
 	"dispatch":      true,
 	"notifications": true,
+	"schedule":      true,
 }
 
 // NewServiceConfig converts a raw front matter map into a validated
@@ -808,6 +813,11 @@ func NewServiceConfig(raw map[string]any, opts ...ServiceConfigOption) (ServiceC
 		return ServiceConfig{}, err
 	}
 
+	schedule, err := ParseSchedule(raw["schedule"])
+	if err != nil {
+		return ServiceConfig{}, err
+	}
+
 	registerConfigSecrets(tracker, reactions, notifications, extensions, raw)
 
 	cfg := ServiceConfig{
@@ -826,6 +836,7 @@ func NewServiceConfig(raw map[string]any, opts ...ServiceConfigOption) (ServiceC
 		extensions:              extensions,
 		extensionsPreResolution: preResolution,
 		Notifications:           notifications,
+		Schedule:                schedule,
 		conversions:             conversions,
 		envSet:                  envKeys,
 	}
@@ -920,7 +931,7 @@ func buildTrackerConfig(m map[string]any, envKeys map[string]bool) (TrackerConfi
 		if envFile == "" {
 			apiKey = resolveEnv(apiKey)
 		} else {
-			resolved, err := resolveFromEnvFile(apiKey, envFile)
+			resolved, err := ResolveFromEnvFile(apiKey, envFile)
 			if err != nil {
 				return TrackerConfig{}, &ConfigError{Field: "tracker.env_file", Message: err.Error()}
 			}

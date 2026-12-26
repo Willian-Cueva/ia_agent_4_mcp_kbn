@@ -151,6 +151,14 @@ var knownFieldsRegistry = map[string]SectionSchema{
 			}},
 		},
 	},
+	"schedule": {
+		Fields: []FieldDef{
+			{Name: "days", Type: FieldStringList},
+			{Name: "from", Type: FieldString},
+			{Name: "to", Type: FieldString},
+			{Name: "timezone", Type: FieldString},
+		},
+	},
 }
 
 // staticKnownExtensionKeys lists extension top-level keys defined by

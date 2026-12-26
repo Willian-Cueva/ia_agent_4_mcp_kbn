@@ -397,6 +397,16 @@ type Orchestrator struct {
 	// completed" record, nil before the first. Read and written only by
 	// handleTick.
 	lastTickSummary []slog.Attr
+
+	// scheduleNow, when non-nil, replaces the clock the working-hours
+	// gate reads. Nil reads [time.Now].
+	scheduleNow func() time.Time
+
+	// scheduleOpen records the last observed open or closed state of
+	// the working-hours window, so a transition logs once. It starts
+	// unset, so the first closed tick logs, as a start while closed
+	// must. Read and written only by handleTick.
+	scheduleOpen *bool
 }
 
 // NewOrchestrator creates an [Orchestrator] with all dependencies wired.
@@ -1209,6 +1219,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 	}
 
 	o.settlePublishes(ctx)
+	scheduleClosed := o.scheduleGate(ctx, cfg)
 	issues, err := o.trackerAdapter.FetchCandidateIssues(ctx)
 	if err != nil {
 		pollResult = outcomeError
@@ -1234,7 +1245,9 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 	o.refreshParkedIssues(ctx, sorted, cfg.Tracker.TerminalStates)
 	o.advanceQuestions(ctx)
 	o.advancePublishes(ctx)
-	o.parkExhaustedAbsences(ctx, cfg, sorted)
+	if !scheduleClosed {
+		o.parkExhaustedAbsences(ctx, cfg, sorted)
+	}
 
 	activeSet := stateSet(cfg.Tracker.ActiveStates)
 	terminalSet := stateSet(cfg.Tracker.TerminalStates)
@@ -1258,6 +1271,9 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 	var heldByBlockers, blockersUnresolvedHeld, blockersNotReadHeld, blockersIncompleteHeld int
 	var readFailures int
 	for i, issue := range input {
+		if scheduleClosed && !o.isPublishReturn(issue.ID) {
+			continue
+		}
 		if GlobalAvailableSlots(o.state.MaxConcurrentAgents, len(o.state.Running)) == 0 {
 			held.holdEligible(input[i:], o.state, activeSet, terminalSet, HeldEntry{
 				Reason: SkipAgentSlotsFull,
