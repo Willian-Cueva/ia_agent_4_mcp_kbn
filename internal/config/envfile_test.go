@@ -91,3 +91,56 @@ func TestTrackerEnvFile(t *testing.T) {
 		}
 	})
 }
+
+func TestSetEnvVars(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := SetEnvVars(path, map[string]string{"JIRA_API_TOKEN": "a=b", "JIRA_EMAIL": "me@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("new file: %v, %v", info, err)
+	}
+
+	// What else the file holds stays, and so do its permissions.
+	before := "# app\r\nDB=x # note\r\nexport TOKEN=old\r\nLAST=1"
+	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil { //nolint:gosec // the permissions a project gave its file
+		t.Fatal(err)
+	}
+	if err := SetEnvVars(path, map[string]string{"TOKEN": "new #1", "MORE": "it's"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if want := "# app\r\nDB=x # note\r\nexport TOKEN='new #1'\r\nLAST=1\r\nMORE=\"it's\"\r\n"; err != nil || string(got) != want {
+		t.Errorf("file = %q, %v\nwant   %q", got, err, want)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("changed file: %v, %v", info, err)
+	}
+	for name, want := range map[string]string{"TOKEN": "new #1", "MORE": "it's", "DB": "x"} {
+		if value, _, err := ReadEnvVar(path, name); err != nil || value != want {
+			t.Errorf("%s = %q, %v", name, value, err)
+		}
+	}
+
+	link := filepath.Join(t.TempDir(), ".env")
+	if err := os.Symlink("missing", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetEnvVars(link, map[string]string{"TOKEN": "x"}); err == nil {
+		t.Error("a link to a missing file was replaced")
+	}
+
+	for name, value := range map[string]string{"NOT A NAME": "x", "QUOTES": `'top" secret`, "LINES": "top\nsecret"} {
+		if err := SetEnvVars(path, map[string]string{name: value}); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("SetEnvVars(%q) = %v", name, err)
+		}
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(got) {
+		t.Errorf("a refused value changed the file: %q", after)
+	}
+}

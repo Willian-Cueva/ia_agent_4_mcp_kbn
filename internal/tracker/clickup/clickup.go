@@ -32,11 +32,12 @@ func init() {
 		RequiresAPIKey:        true,
 		ValidateTrackerConfig: validateConfig,
 		BlockerSource:         registry.BlockersFromCandidates,
-		Setup: &registry.TrackerSetup{
+		Setup: &registry.TrackerSetup{ //nolint:gosec // G101: names and help texts, no credential
 			Endpoint:     defaultEndpoint,
 			EndpointHelp: "Address of the ClickUp API. Leave it as it is.",
 			ProjectHelp:  "List id: the number at the end of the List address, after /li/.",
-			TokenHelp:    "ClickUp personal token: Settings, Apps. It starts with pk_.",
+			TokenHelp:    "ClickUp personal token. It starts with pk_.",
+			TokenURL:     "https://app.clickup.com/settings/apps",
 			FilterHelp:   "For example: label=backend",
 		},
 	})

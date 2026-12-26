@@ -144,11 +144,15 @@ func setupTrackers() []setup.Tracker {
 	return trackers
 }
 
-// connectProject opens the project's tracker with the token of its .env file.
+// connectProject opens the project's tracker with the token of its .env file,
+// or with the one a person just typed.
 func connectProject(s project.Settings) (domain.TrackerAdapter, error) {
-	token, err := config.ResolveFromEnvFile(s.TokenReference(), s.EnvFile)
-	if err != nil {
-		return nil, fmt.Errorf("token: %w", err)
+	token := s.Credential
+	if token == "" {
+		var err error
+		if token, err = config.ResolveFromEnvFile(s.TokenReference(), s.EnvFile); err != nil {
+			return nil, fmt.Errorf("token: %w", err)
+		}
 	}
 	redact.Add("tracker.api_key", token)
 	return newSetupTracker(config.TrackerConfig{

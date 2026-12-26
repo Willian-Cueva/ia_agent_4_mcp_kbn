@@ -185,14 +185,17 @@ func updateList(change func([]string) []string) error {
 }
 
 // ignore adds the project folder to the repository's .gitignore.
-func ignore(repo string) error {
+func ignore(repo string) error { return Ignore(repo, "/"+Dir+"/") }
+
+// Ignore adds a pattern to the repository's .gitignore, when it is not there.
+func Ignore(repo, pattern string) error {
 	path := filepath.Join(repo, ".gitignore")
 	data, err := os.ReadFile(path) //nolint:gosec // the operator names the repository
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	for line := range strings.Lines(string(data)) {
-		if strings.Trim(strings.TrimSpace(line), "/") == Dir {
+		if strings.Trim(strings.TrimSpace(line), "/") == strings.Trim(pattern, "/") {
 			return nil
 		}
 	}
@@ -200,7 +203,7 @@ func ignore(repo string) error {
 	if bytes.Contains(data, []byte("\r\n")) {
 		newline = "\r\n"
 	}
-	entry := "/" + Dir + "/" + newline
+	entry := pattern + newline
 	if len(data) > 0 && !bytes.HasSuffix(data, []byte("\n")) {
 		entry = newline + entry
 	}

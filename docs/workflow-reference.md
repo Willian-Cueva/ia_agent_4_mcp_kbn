@@ -5533,7 +5533,7 @@ publish:
 
 | Section | What it asks |
 | --- | --- |
-| Board | Tracker, site, project code, `.env` file, and the variable in it that holds the token. It offers the trackers whose adapter can list the states of a board. |
+| Board | Tracker, site, project code, the email of the account when the tracker needs it, and the token. The `.env` file and the variable that keep the token are proposed. It offers the trackers whose adapter can list the states of a board. |
 | States | What Sortie does with each state of the board. |
 | Work | Expert, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, and checks. |
 | Agent | Orchestrator and model, from the ones OpenCode reports, issues at once, and instructions for every agent. |
@@ -5551,6 +5551,8 @@ publish:
 | Leave alone | Nothing. The workflow does not mention the state. |
 
 The interface only reads the tracker. A model you choose applies to the orchestrator; its subagents keep the ones gentle-ai or OpenCode set. Without a choice, the orchestrator keeps its own too.
+
+**The token.** The Board section links to the page of the tracker where you create it. Once the board accepts the token you type, the interface writes it to the `.env` file, by default the one in the repository, and creates the file when it is not there. The rest of the file stays as it is. A file that Git does not ignore yet is added to `.gitignore`, and one that is committed is refused. The variables are `JIRA_API_TOKEN` and `JIRA_EMAIL`, or the same names for another tracker, unless the file already has one for that token. When the file already has the token, leave the question empty to keep it. A new token restarts a project that is on.
 
 **A proposal from an agent.** In the Work section, `ctrl+a` asks OpenCode for the shared branch, the install command, the checks, and, when the repository has none, a GitHub Actions workflow. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
 

@@ -24,11 +24,48 @@ func TestOwnerAndName(t *testing.T) {
 	}
 }
 
-func TestLikelyVariable(t *testing.T) {
+func TestProposedVariable(t *testing.T) {
 	t.Parallel()
 
-	if got := likelyVariable([]string{"API_TOKEN_KEY", "JIRA_URL", "JIRA_API_TOKEN"}, "jira"); got != "JIRA_API_TOKEN" {
-		t.Errorf("likelyVariable = %q", got)
+	for want, names := range map[string][]string{
+		"JIRA_API_KEY":   {"API_TOKEN_KEY", "JIRA_PROJECT_KEY", "JIRA_API_KEY"},
+		"JIRA_API_TOKEN": {"DB_PASSWORD", "API_TOKEN", "JIRA_URL"}, // never a variable that is for something else
+	} {
+		if got := proposedVariable(names, "jira"); got != want {
+			t.Errorf("proposedVariable(%q) = %q, want %q", names, got, want)
+		}
+	}
+}
+
+func TestKeepOutOfGit(t *testing.T) {
+	t.Parallel()
+
+	repo, other := testRepository(t), testRepository(t)
+	path := filepath.Join(repo, ".env")
+	for range 2 {
+		if err := keepOutOfGit(t.Context(), repo, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if text, err := os.ReadFile(filepath.Join(repo, ".gitignore")); err != nil || string(text) != "/.env\n" {
+		t.Errorf(".gitignore = %q, %v", text, err)
+	}
+	if err := keepOutOfGit(t.Context(), repo, filepath.Join(t.TempDir(), ".env")); err != nil {
+		t.Errorf("a file outside of Git: %v", err)
+	}
+	if err := keepOutOfGit(t.Context(), repo, filepath.Join(other, ".env")); err == nil {
+		t.Error("a file another repository would commit was accepted")
+	}
+
+	tracked := filepath.Join(repo, "tracked.env")
+	if err := os.WriteFile(tracked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(t.Context(), repo, "add", "tracked.env"); err != nil {
+		t.Fatal(err)
+	}
+	if err := keepOutOfGit(t.Context(), repo, tracked); err == nil || !strings.Contains(err.Error(), "Git") {
+		t.Errorf("a tracked file: %v", err)
 	}
 }
 

@@ -96,6 +96,10 @@ type Settings struct {
 	TokenVar string `json:"token_var"`          // its variable
 	UserVar  string `json:"user_var,omitempty"` // variable of the account, when TokenVar holds only the token
 
+	// Credential is one that is still being tried. It is never saved, and
+	// takes the place of the variables until they hold it.
+	Credential string `json:"-"`
+
 	States       []StateRole `json:"states"`
 	OnlyMine     bool        `json:"only_mine"`
 	ExcludeLabel string      `json:"exclude_label,omitempty"`

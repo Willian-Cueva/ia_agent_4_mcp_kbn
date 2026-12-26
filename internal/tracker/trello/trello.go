@@ -36,7 +36,8 @@ func init() {
 			Endpoint:     defaultEndpoint,
 			EndpointHelp: "Address of the Trello API. Leave it as it is.",
 			ProjectHelp:  "Address of the board, or the code after /b/ in it.",
-			TokenHelp:    "Trello API key, a colon, and a token for that key.",
+			TokenHelp:    "Trello API key, a colon, and a token for that key. Both are in your Power-Up, under Trello Auth.",
+			TokenURL:     "https://trello.com/apps/admin",
 			FilterHelp:   "For example: label=backend",
 		},
 	})

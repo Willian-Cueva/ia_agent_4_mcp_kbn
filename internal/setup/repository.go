@@ -65,10 +65,8 @@ func firstSettings(ctx context.Context, repo string) project.Settings {
 	s := project.Settings{ //nolint:gosec // G101: names and help texts, no credential
 		OnlyMine: true, ExcludeLabel: "manual", AtOnce: 2, Orchestrator: "gentle-orchestrator",
 		Publish: project.PublishAutomatic, CI: "github", CITokenCommand: "gh auth token",
+		EnvFile: filepath.Join(repo, ".env"),
 		Comment: "Published to {{ .branch }} in commit {{ .merge }}.",
-	}
-	if path := filepath.Join(repo, ".env"); regular(path) {
-		s.EnvFile = path
 	}
 	if hasBranch(ctx, repo, "staging") {
 		s.Branch = "staging"
@@ -84,6 +82,43 @@ func firstSettings(ctx context.Context, repo string) project.Settings {
 func regular(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
+}
+
+// keepOutOfGit makes sure that Git will not commit the file at path, which is
+// about to receive a token. It adds the file to the .gitignore of repo when
+// nothing ignores it yet.
+func keepOutOfGit(ctx context.Context, repo, path string) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		path = filepath.Join(dir, filepath.Base(path))
+	}
+	dir := filepath.Dir(path)
+	top, err := Repository(ctx, dir)
+	if err != nil {
+		return nil //nolint:nilerr // outside of Git nothing can commit it
+	}
+	if _, err := git(ctx, dir, "ls-files", "--error-unmatch", "--", path); err == nil {
+		return fmt.Errorf("%s is committed to Git, so the token would be too; name another .env file", path)
+	}
+	ignored := func() bool {
+		_, err := git(ctx, dir, "check-ignore", "--quiet", "--", path)
+		return err == nil
+	}
+	if ignored() {
+		return nil
+	}
+	if own, err := Repository(ctx, repo); err == nil && own == top {
+		if name, err := filepath.Rel(top, path); err == nil {
+			if err := project.Ignore(top, "/"+filepath.ToSlash(name)); err != nil {
+				return err
+			}
+		}
+	}
+	if !ignored() {
+		return fmt.Errorf("git does not ignore %s, so the token could be committed; add it to .gitignore or name another file", path)
+	}
+	return nil
 }
 
 func hasBranch(ctx context.Context, repo, branch string) bool {

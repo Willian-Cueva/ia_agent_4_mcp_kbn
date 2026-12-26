@@ -167,6 +167,8 @@ type TrackerSetup struct {
 	EndpointHelp string
 	ProjectHelp  string
 	TokenHelp    string
+	TokenURL     string // page where a person creates the token
+	AccountHelp  string // whose email goes with the token; empty when the token is enough
 	FilterHelp   string // example of an extra condition for tracker.query_filter
 }
 

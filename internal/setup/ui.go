@@ -105,7 +105,8 @@ const (
 	keyProject      = "project"
 	keyEnvFile      = "env-file"
 	keyTokenVar     = "token-var"
-	keyUserVar      = "user-var"
+	keyEmail        = "email"
+	keyToken        = "token"
 	keyExpert       = "expert"
 	keyOnlyMine     = "only-mine"
 	keyExclude      = "exclude"
@@ -163,11 +164,13 @@ type model struct {
 	newer string
 
 	// The project that is open.
-	repo   string
-	saved  bool             // it has settings; otherwise it is being set up
-	stored project.Settings // as saved
-	draft  project.Settings // with the answers of the open section
-	board  board            // of the draft's connection; nil until it is read
+	repo    string
+	saved   bool              // it has settings; otherwise it is being set up
+	stored  project.Settings  // as saved
+	draft   project.Settings  // with the answers of the open section
+	secrets map[string]string // what the .env file is to receive
+	renewed bool              // it received something since the last save
+	board   board             // of the draft's connection; nil until it is read
 
 	orchestrators, models []string
 	listsRead             bool
@@ -269,6 +272,7 @@ func (m *model) open(folder string) tea.Cmd {
 		}
 		return func(m *model) tea.Cmd {
 			m.repo, m.saved, m.stored, m.draft, m.board, m.at = repo, saved, settings, settings, nil, 0
+			m.renewed = false
 			if saved {
 				m.screen = screenProject
 				return m.look
@@ -303,6 +307,16 @@ func (m *model) enter(section screen) tea.Cmd {
 	m.screen, m.at, m.form = section, 0, form{}
 	if section != screenStates {
 		m.form.fields = m.fields(section)
+	}
+	if section == screenBoard {
+		tokenVar, email := m.propose()
+		if draft.TokenVar == "" {
+			m.form.set(keyTokenVar, tokenVar)
+		} else {
+			email = m.inEnvFile(draft.UserVar)
+		}
+		m.fitBoard()
+		m.form.set(keyEmail, email)
 	}
 	return nil
 }
@@ -367,20 +381,17 @@ func (m *model) fields(section screen) []field {
 				s.Kind = "jira"
 			}
 		}
-		chosen := m.tracker(s.Kind)
 		if s.Endpoint == "" {
-			s.Endpoint = chosen.Endpoint
+			s.Endpoint = m.tracker(s.Kind).Endpoint
 		}
-		fields := []field{
+		return []field{
 			{key: keyKind, label: "Tracker", help: "Where your board is.", value: s.Kind, choices: kinds},
 			{key: keyEndpoint, label: "Site", value: s.Endpoint},
 			{key: keyProject, label: "Project", value: s.Project},
-			{key: keyEnvFile, label: ".env file", value: s.EnvFile, help: "File that holds the token. Sortie reads it from there each time and never copies it."},
-			{key: keyTokenVar, label: "Token variable", value: s.TokenVar},
-			{key: keyUserVar, label: "Email variable", value: s.UserVar, none: "(none)", optional: true},
+			{key: keyToken, label: "Token", optional: true, secret: true},
+			{key: keyEnvFile, label: ".env file", value: s.EnvFile, help: "File the token is kept in. It is created when it is not there."},
+			{key: keyTokenVar, label: "Token variable", value: s.TokenVar, help: "Name the token has in that file."},
 		}
-		fitBoard(fields, chosen)
-		return fields
 	case screenWork:
 		var fields []field
 		if project.StateFor(s.States, project.RoleQuestion) != "" {
@@ -436,52 +447,128 @@ func choices(options []string, current string) []string {
 	return out
 }
 
-// fitBoard fits the connection questions to the tracker and to the variables
-// of the .env file.
-func fitBoard(fields []field, chosen Tracker) {
-	f := form{fields: fields}
-	var names []string
-	if path, err := absolute(f.value(keyEnvFile), ""); err == nil && regular(path) {
-		names, _ = config.EnvVarNames(path) //nolint:errcheck // an unreadable file offers no variables, and is reported when connecting
+// fitBoard fits the connection questions to the tracker and to what the .env
+// file already has.
+func (m *model) fitBoard() {
+	f := &m.form
+	chosen := m.tracker(f.value(keyKind))
+	at := slices.IndexFunc(f.fields, func(field field) bool { return field.key == keyEmail })
+	switch {
+	case chosen.AccountHelp != "" && at < 0:
+		at = slices.IndexFunc(f.fields, func(field field) bool { return field.key == keyToken })
+		f.fields = slices.Insert(f.fields, at, field{key: keyEmail, label: "Email", optional: true})
+	case chosen.AccountHelp == "" && at >= 0:
+		f.fields = slices.Delete(f.fields, at, at+1)
 	}
-	for i := range fields {
-		switch field := &fields[i]; field.key {
+	for i := range f.fields {
+		switch field := &f.fields[i]; field.key {
 		case keyEndpoint:
 			field.help = chosen.EndpointHelp
 		case keyProject:
 			field.help = chosen.ProjectHelp
-		case keyTokenVar:
-			field.help, field.choices = "Variable of that file with the token. "+chosen.TokenHelp, names
-			if len(names) > 0 && !slices.Contains(names, field.value) {
-				field.value = likelyVariable(names, chosen.Kind)
-			}
-		case keyUserVar:
-			field.help, field.choices = "Only when the token variable holds the token alone: the variable with the email of its account.", append([]string{""}, names...)
-			if !slices.Contains(field.choices, field.value) {
-				field.value = ""
+		case keyEmail:
+			field.help = chosen.AccountHelp
+		case keyToken:
+			field.help, field.none = chosen.TokenHelp+" Sortie writes it to the .env file, which Git ignores.", ""
+			if m.inEnvFile(f.value(keyTokenVar)) != "" {
+				field.none = "(already in the file)"
+				field.help += " Leave it empty to keep the one there."
 			}
 		}
 	}
 }
 
-// likelyVariable returns the name that looks most like the tracker's token.
-func likelyVariable(names []string, kind string) string {
-	best, points := names[0], 0
-	for _, name := range names {
-		n := 0
-		for _, word := range []string{kind, "TOKEN", "KEY"} {
-			if strings.Contains(strings.ToUpper(name), strings.ToUpper(word)) {
-				n++
+// inEnvFile returns the value a variable has in the .env file on the screen.
+// An unreadable file has none, and is reported when connecting.
+func (m *model) inEnvFile(name string) string {
+	path, err := absolute(m.form.value(keyEnvFile), m.repo)
+	if err != nil || name == "" || !regular(path) {
+		return ""
+	}
+	value, _, _ := config.ReadEnvVar(path, strings.TrimPrefix(name, "$")) //nolint:errcheck // see above
+	return value
+}
+
+// propose returns the variable for the token of the tracker on the screen, and
+// the email the .env file already has for it.
+func (m *model) propose() (tokenVar, email string) {
+	kind := m.form.value(keyKind)
+	var names []string
+	if path, err := absolute(m.form.value(keyEnvFile), m.repo); err == nil && regular(path) {
+		names, _ = config.EnvVarNames(path) //nolint:errcheck // as for inEnvFile
+	}
+	tokenVar = proposedVariable(names, kind)
+	if !strings.Contains(m.inEnvFile(tokenVar), ":") { // otherwise it comes with its account
+		email = m.inEnvFile(variable(kind, "EMAIL"))
+	}
+	return tokenVar, email
+}
+
+// proposedVariable returns the name that is for the tracker's token, or a new
+// one. A variable that may be for something else is not proposed, because a
+// typed token replaces its value.
+func proposedVariable(names []string, kind string) string {
+	for _, word := range []string{"TOKEN", "API_KEY"} {
+		for _, name := range names {
+			if upper := strings.ToUpper(name); strings.Contains(upper, variable(kind, "")) && strings.Contains(upper, word) {
+				return name
 			}
 		}
-		if strings.Contains(strings.ToUpper(name), strings.ToUpper(kind)) {
-			n += 2
-		}
-		if n > points {
-			best, points = name, n
-		}
 	}
-	return best
+	return variable(kind, "API_TOKEN")
+}
+
+func variable(kind, name string) string {
+	return strings.ToUpper(strings.ReplaceAll(kind, "-", "_")) + "_" + name
+}
+
+// answerConnection puts the tracker and its token in the draft, and in
+// m.secrets what the .env file has to receive once the token works.
+func (m *model) answerConnection() error {
+	s, f := &m.draft, m.form
+	file, err := absolute(f.value(keyEnvFile), m.repo)
+	if err != nil {
+		return err
+	}
+	userVar := s.UserVar
+	if userVar == "" || s.Kind != f.value(keyKind) {
+		userVar = variable(f.value(keyKind), "EMAIL")
+	}
+	s.Kind, s.Project, s.EnvFile = f.value(keyKind), f.value(keyProject), file
+	s.Endpoint = strings.TrimRight(f.value(keyEndpoint), "/")
+	s.TokenVar, s.UserVar, s.Credential = strings.TrimPrefix(f.value(keyTokenVar), "$"), "", ""
+	m.secrets = map[string]string{}
+
+	token, email := f.value(keyToken), f.value(keyEmail)
+	if token != "" {
+		// A variable that has the account before the token keeps it.
+		account, _, both := strings.Cut(m.inEnvFile(s.TokenVar), ":")
+		if both && email == "" && !strings.Contains(token, ":") && m.tracker(s.Kind).AccountHelp != "" {
+			token = account + ":" + token
+		}
+		m.secrets[s.TokenVar] = token
+	} else if token = m.inEnvFile(s.TokenVar); token == "" {
+		token = os.Getenv(s.TokenVar)
+	}
+	if token == "" {
+		return errors.New("Token: fill in this field") //nolint:staticcheck // the label of the question, as in form.problem
+	}
+	if email != "" {
+		if strings.Contains(token, ":") {
+			return errors.New("the token already has its account before the colon: clear Email, or write the token alone")
+		}
+		if userVar == s.TokenVar {
+			return fmt.Errorf("token variable: %s is for the email", userVar)
+		}
+		if s.UserVar = userVar; email != m.inEnvFile(userVar) {
+			m.secrets[userVar] = email
+		}
+		token = email + ":" + token
+	}
+	if len(m.secrets) > 0 {
+		s.Credential = token
+	}
+	return nil
 }
 
 // absolute returns the path a person wrote, read from the repository when it
@@ -499,13 +586,9 @@ func (m *model) answer() error {
 	s, f := &m.draft, m.form
 	switch m.screen {
 	case screenBoard:
-		file, err := absolute(f.value(keyEnvFile), m.repo)
-		if err != nil {
+		if err := m.answerConnection(); err != nil {
 			return err
 		}
-		s.Kind, s.Project, s.EnvFile = f.value(keyKind), f.value(keyProject), file
-		s.Endpoint = strings.TrimRight(f.value(keyEndpoint), "/")
-		s.TokenVar, s.UserVar = strings.TrimPrefix(f.value(keyTokenVar), "$"), f.value(keyUserVar)
 	case screenWork:
 		s.Expert, s.OnlyMine = f.value(keyExpert), f.value(keyOnlyMine) == "yes"
 		s.ExcludeLabel, s.ExtraFilter = f.value(keyExclude), f.value(keyFilter)
@@ -560,13 +643,20 @@ func (m *model) next() tea.Cmd {
 		return nil
 	}
 	ctx, repo, draft, tracker := m.ctx, m.repo, m.draft, m.board
+	secrets := m.secrets
 	connect, checkCI := m.opts.Connect, m.opts.CheckCI
 	switch m.screen {
 	case screenBoard:
 		return m.do("Reading the board...", func() (func(*model) tea.Cmd, error) {
 			tracker, states, err := readBoard(ctx, connect, draft)
+			if err == nil && len(secrets) > 0 {
+				if err = keepOutOfGit(ctx, repo, draft.EnvFile); err == nil {
+					err = config.SetEnvVars(draft.EnvFile, secrets)
+				}
+			}
 			return func(m *model) tea.Cmd {
 				m.board, m.draft.States = tracker, states
+				m.draft.Credential, m.secrets, m.renewed = "", nil, m.renewed || len(secrets) > 0
 				m.draft.QueryFilter = tracker.IssueFilter(domain.IssueFilter{OwnOnly: draft.OnlyMine, ExcludeLabel: draft.ExcludeLabel, Extra: draft.ExtraFilter})
 				if m.saved && project.RolesProblem(states) != "" {
 					return m.enter(screenStates)
@@ -609,7 +699,7 @@ func (m *model) leave() tea.Cmd {
 
 // save writes the draft. A Sortie at work gets it too.
 func (m *model) save() tea.Cmd {
-	ctx, repo, draft, stored, saved := m.ctx, m.repo, m.draft, m.stored, m.saved
+	ctx, repo, draft, stored, saved, renewed := m.ctx, m.repo, m.draft, m.stored, m.saved, m.renewed
 	check, services := m.opts.Check, m.opts.Services
 	return m.do("Saving...", func() (func(*model) tea.Cmd, error) {
 		var err error
@@ -624,7 +714,7 @@ func (m *model) save() tea.Cmd {
 		notice := "Saved."
 		if !saved {
 			notice = "Saved in " + project.Dir + ", which Git ignores. Press s to switch the project on."
-		} else if draft.NeedsRestart(stored) {
+		} else if renewed || draft.NeedsRestart(stored) {
 			// An agent at work continues its session afterwards.
 			if status, err := services.Status(ctx, repo); err == nil && status.On {
 				if _, err := services.On(ctx, repo); err != nil {
@@ -634,7 +724,7 @@ func (m *model) save() tea.Cmd {
 			}
 		}
 		return func(m *model) tea.Cmd {
-			m.draft, m.stored, m.saved, m.notice = draft, draft, true, notice
+			m.draft, m.stored, m.saved, m.notice, m.renewed = draft, draft, true, notice, false
 			m.screen, m.at = screenProject, 0
 			return m.look
 		}, nil
@@ -716,16 +806,27 @@ func (m *model) inForm() bool {
 }
 
 func (m *model) edit(msg tea.Msg) {
-	kind := m.form.value(keyKind)
-	m.form.edit(msg)
 	if m.screen != screenBoard {
+		m.form.edit(msg)
 		return
 	}
+	kind := m.form.value(keyKind)
+	oldVar, oldEmail := m.propose()
+	m.form.edit(msg)
 	chosen := m.tracker(m.form.value(keyKind))
 	if chosen.Kind != kind && slices.Contains([]string{"", m.tracker(kind).Endpoint}, m.form.value(keyEndpoint)) {
 		m.form.set(keyEndpoint, chosen.Endpoint)
 	}
-	fitBoard(m.form.fields, chosen)
+	// A proposal the person did not change follows the tracker and the file.
+	// The variable of another tracker is never kept, or its token would go.
+	tokenVar, email := m.propose()
+	if current := m.form.value(keyTokenVar); tokenVar != oldVar && current == oldVar || chosen.Kind != kind && current == m.draft.TokenVar {
+		m.form.set(keyTokenVar, tokenVar)
+	}
+	m.fitBoard()
+	if email != oldEmail && m.form.value(keyEmail) == oldEmail {
+		m.form.set(keyEmail, email)
+	}
 }
 
 // selected moves through n lines.
@@ -946,6 +1047,7 @@ func (m *model) adviceKey(key string) tea.Cmd {
 var (
 	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("13"))
 	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
+	linkStyle     = lipgloss.NewStyle().Underline(true).UnderlineSpaces(true)
 	dimStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	errorStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	goodStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
@@ -998,6 +1100,10 @@ func (m model) View() tea.View {
 			body, help = m.statesView()
 		} else {
 			body, help = m.form.view()
+		}
+		if chosen := m.tracker(m.form.value(keyKind)); m.screen == screenBoard && chosen.TokenURL != "" {
+			// The address is readable too, for a terminal without links.
+			body += "\n\nCreate your " + chosen.Kind + " token here:\n" + linkStyle.Hyperlink(chosen.TokenURL).Render(chosen.TokenURL)
 		}
 	}
 	status := goodStyle.Render(m.notice)

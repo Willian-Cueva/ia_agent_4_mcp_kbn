@@ -158,6 +158,7 @@ Opens the project of the repository you are in, or its setup when it has
 none, and lists the others. The settings of a project are in the folder
 .ia_agent_4_mcp_kbn of its repository, which Git ignores. They name the
 .env file and the variable that hold the tracker's token, never the token.
+The token you type is written to that .env file, which Git must ignore.
 
 A project that is on is a systemd service of your user. It starts with
 the computer.

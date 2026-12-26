@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/project"
 	"github.com/sortie-ai/sortie/internal/registry"
@@ -146,11 +147,15 @@ func testOptions(t *testing.T, repo string, services *fakeServices) Options {
 	t.Helper()
 	return Options{
 		Version:  "0.1.0",
-		Trackers: []Tracker{{Kind: "clickup", TrackerSetup: registry.TrackerSetup{Endpoint: "https://click.example.com"}}, {Kind: "jira", TrackerSetup: registry.TrackerSetup{ProjectHelp: "Project key", TokenHelp: "An API token."}}},
+		Trackers: []Tracker{{Kind: "clickup", TrackerSetup: registry.TrackerSetup{Endpoint: "https://click.example.com", TokenURL: "https://click.example.com/tokens"}}, {Kind: "jira", TrackerSetup: registry.TrackerSetup{ProjectHelp: "Project key", TokenHelp: "An API token.", AccountHelp: "Its account.", TokenURL: "https://jira.example.com/tokens"}}},
 		CIKinds:  []string{"github", "gitlab"},
 		Repo:     repo,
 		Connect: func(s project.Settings) (domain.TrackerAdapter, error) {
-			if s.TokenVar != "JIRA_TOKEN" {
+			credential := s.Credential
+			if credential == "" && regular(s.EnvFile) {
+				credential, _ = config.ResolveFromEnvFile(s.TokenReference(), s.EnvFile)
+			}
+			if strings.Contains(credential, "wrong") {
 				return nil, errors.New("bad token")
 			}
 			return fakeBoard{states: testStates()}, nil
@@ -175,22 +180,43 @@ func start(t *testing.T, opts Options) *driver {
 func TestSetUpAProject(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	repo := testRepository(t)
-	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("DB_PASSWORD=x\nJIRA_TOKEN=top-secret\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("DB_PASSWORD=x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	services := &fakeServices{}
 	d := start(t, testOptions(t, repo, services))
 
-	// Board: the .env of the repository and its likely variable are proposed.
-	d.shows("1 of 6: Board", "jira", filepath.Join(repo, ".env"), "JIRA_TOKEN")
+	// Board: the token is typed, and goes to the .env of the repository.
+	env := func() string {
+		text, err := os.ReadFile(filepath.Join(repo, ".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+	d.shows("1 of 6: Board", "jira", filepath.Join(repo, ".env"), "JIRA_API_TOKEN")
 	d.press(tea.KeyEnter)
 	d.shows("Site: fill in this field")
 	d.fill(keyEndpoint, "https://x.example.com/")
 	d.fill(keyProject, "KAN\n")
-	d.fill(keyTokenVar, "DB_PASS")
+	d.press(tea.KeyEnter)
+	d.shows("Token: ")
+	d.fill(keyEmail, "me@example.com")
+	d.fill(keyToken, "wrong-secret")
 	d.press(tea.KeyEnter)
 	d.shows("bad token")
-	d.fill(keyTokenVar, "jira")
+	if strings.Contains(d.m.View().Content, "wrong-secret") || env() != "DB_PASSWORD=x\n" {
+		t.Errorf("the token is on the screen, or a wrong one was saved: %q", env())
+	}
+	d.fill(keyToken, "top-secret")
+	d.press(tea.KeyEnter)
+	if want := "DB_PASSWORD=x\nJIRA_API_TOKEN=top-secret\nJIRA_EMAIL=me@example.com\n"; env() != want {
+		t.Errorf(".env = %q, want %q", env(), want)
+	}
+
+	// Going back finds the token in the file.
+	d.press(tea.KeyEsc)
+	d.shows("already in the file", "me@example.com")
 	d.press(tea.KeyEnter)
 
 	// States: take the review role away, see it demanded, give it back.
@@ -243,7 +269,7 @@ func TestSetUpAProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := project.Settings{
-		Kind: "jira", Endpoint: "https://x.example.com", Project: "KAN", EnvFile: filepath.Join(repo, ".env"), TokenVar: "JIRA_TOKEN",
+		Kind: "jira", Endpoint: "https://x.example.com", Project: "KAN", EnvFile: filepath.Join(repo, ".env"), TokenVar: "JIRA_API_TOKEN", UserVar: "JIRA_EMAIL",
 		States: got.States, OnlyMine: true, ExcludeLabel: "manual", QueryFilter: "mine without manual",
 		Expert: "Willian Cueva", Branch: "staging", Install: "npm ci", Checks: "make test",
 		Orchestrator: "gentle-orchestrator", Model: "b/two", AtOnce: 3,
@@ -342,6 +368,82 @@ func TestChangeAndSwitchAProject(t *testing.T) {
 	if list, _ := project.List(); !slices.Equal(list, []string{repo}) {
 		t.Errorf("list = %q", list)
 	}
+}
+
+// A project that is on gets a new token without any other change.
+func TestReplaceTheToken(t *testing.T) {
+	repo := savedProject(t)
+	s, err := project.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.EnvFile, s.QueryFilter = filepath.Join(repo, ".env"), "mine without manual"
+	if err := errors.Join(os.WriteFile(s.EnvFile, []byte("JIRA_TOKEN=me@example.com:old\n"), 0o600), project.Save(repo, s, nil)); err != nil {
+		t.Fatal(err)
+	}
+	services := &fakeServices{status: service.Status{On: true, Running: true}}
+	d := start(t, testOptions(t, repo, services))
+	d.press(tea.KeyEnter, tea.KeyEnter)
+	d.shows("Saved.")
+	if len(services.calls) != 0 {
+		t.Errorf("nothing changed, calls %q", services.calls)
+	}
+
+	d.press(tea.KeyEnter)
+	d.fill(keyEmail, "me@example.com")
+	d.press(tea.KeyEnter)
+	d.shows("clear Email")
+	d.fill(keyEmail, "")
+	d.fill(keyToken, "me@example.com:new")
+	d.press(tea.KeyEnter)
+	d.shows("started again")
+	d.press(tea.KeyEnter)
+	d.fill(keyToken, "wrong")
+	d.press(tea.KeyEnter)
+	d.shows("bad token")
+	d.press(tea.KeyEsc)
+	if text, _ := os.ReadFile(s.EnvFile); string(text) != "JIRA_TOKEN=me@example.com:new\n" || !slices.Equal(services.calls, []string{"on"}) {
+		t.Errorf(".env = %q, calls %q", text, services.calls)
+	}
+}
+
+// A variable with the account and the token keeps the account.
+func TestReplaceTheTokenOfAnAccount(t *testing.T) {
+	repo := savedProject(t)
+	s, err := project.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.EnvFile = filepath.Join(repo, ".env")
+	if err := errors.Join(os.WriteFile(s.EnvFile, []byte("JIRA_TOKEN=me@example.com:old\n"), 0o600), project.Save(repo, s, nil)); err != nil {
+		t.Fatal(err)
+	}
+	d := start(t, testOptions(t, repo, &fakeServices{}))
+	d.press(tea.KeyEnter)
+	d.fill(keyToken, "new")
+	d.press(tea.KeyEnter)
+	d.shows("Saved.")
+	if text, _ := os.ReadFile(s.EnvFile); string(text) != "JIRA_TOKEN=me@example.com:new\n" {
+		t.Errorf(".env = %q", text)
+	}
+}
+
+// Each tracker has its own variable, and only some ask for an account.
+func TestBoardQuestionsFollowTheTracker(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	d := start(t, testOptions(t, testRepository(t), &fakeServices{}))
+	d.shows("Email", "JIRA_API_TOKEN", "\x1b]8;;https://jira.example.com/tokens", "Create your jira token here")
+	d.press(tea.KeyRight)
+	d.shows("CLICKUP_API_TOKEN", "\x1b]8;;https://click.example.com/tokens")
+	if strings.Contains(d.m.View().Content, "Email") {
+		t.Error("ClickUp has no use for an email")
+	}
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown)
+	d.shows("> Token")
+	d.fill(keyTokenVar, "MINE")
+	d.press(tea.KeyDown)
+	d.press(tea.KeyRight)
+	d.shows("jira", "MINE")
 }
 
 func TestStatesKeepTheirUse(t *testing.T) {

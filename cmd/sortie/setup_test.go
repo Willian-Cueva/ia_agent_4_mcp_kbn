@@ -123,6 +123,10 @@ func TestInterfaceRejectsUnusableSettings(t *testing.T) {
 	if _, err := connectProject(s); err == nil || !strings.Contains(err.Error(), "ABSENT") {
 		t.Errorf("connectProject without the variable = %v", err)
 	}
+	s.Credential = "me@example.com:typed"
+	if _, err := connectProject(s); err != nil {
+		t.Errorf("connectProject with a typed token = %v", err)
+	}
 	s.CIRepository = "app"
 	if err := checkProjectCI(t.Context(), s); err == nil || !strings.Contains(err.Error(), "owner/name") {
 		t.Errorf("checkProjectCI = %v", err)

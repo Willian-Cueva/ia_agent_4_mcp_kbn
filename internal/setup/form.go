@@ -16,6 +16,7 @@ type field struct {
 	choices          []string // when set, value is one of them
 	none             string   // how a choice with an empty value reads
 	typed            string   // what is being looked for among the choices
+	secret           bool     // the value is not shown
 }
 
 type form struct {
@@ -106,6 +107,9 @@ func (f form) view() (body, help string) {
 	lines := make([]string, len(f.fields))
 	for i, field := range f.fields {
 		value := field.value
+		if field.secret {
+			value = strings.Repeat("*", min(len([]rune(value)), 24))
+		}
 		if value == "" && field.none != "" {
 			value = field.none
 		}
