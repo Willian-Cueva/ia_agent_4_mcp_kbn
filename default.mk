@@ -52,8 +52,8 @@ ACP_VERSION ?= 1.28.0
 # GOARCH stays at the host value: every released target is 64-bit, so the width
 # of int does not vary across them.
 #
-# Keep this list in step with the goos: list in .goreleaser.yaml and with the
-# lint matrices in .github/workflows/ci.yml and .github/workflows/release.yml.
+# Keep this list in step with the platforms scripts/build-release.sh builds
+# and with the lint matrices in the workflows under .github/workflows.
 
 LINT_GOOS ?= linux darwin windows
 

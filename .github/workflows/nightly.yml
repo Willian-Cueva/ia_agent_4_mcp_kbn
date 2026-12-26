@@ -2,9 +2,7 @@
 name: Nightly
 
 on:
-  schedule:
-    - cron: "17 2 * * 0,2,3,5,6"
-    - cron: "17 2 * * 1,4"
+  # By hand only: the jobs need credentials this repository does not hold.
   workflow_dispatch:
 
 permissions:

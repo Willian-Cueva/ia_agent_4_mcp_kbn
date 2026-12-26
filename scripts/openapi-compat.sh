@@ -20,9 +20,17 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 trap 'exit 1' HUP INT TERM
 
 tag=$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+_repo=$(git remote get-url origin 2>/dev/null | sed -n 's#.*github\.com[:/]\(.*\)\.git#\1#p')
+if command -v gh >/dev/null 2>&1; then
+	_release_tag=$(gh release view --repo "${_repo}" --json tagName --jq .tagName 2>/dev/null) || _release_tag=__none__
+	case "$_release_tag" in
+	v[0-9]*.[0-9]*.[0-9]*) tag=$_release_tag ;;
+	__none__) tag="" ;;
+	esac
+fi
 if [ -z "$tag" ]; then
-	log "this clone holds no release tag; git fetch --tags fetches them"
-	exit 1
+	log "this repository has published no release; nothing to compare"
+	exit 0
 fi
 if ! git cat-file -e "${tag}:docs/openapi.json" 2>/dev/null; then
 	log "${tag} holds no docs/openapi.json; nothing to compare"

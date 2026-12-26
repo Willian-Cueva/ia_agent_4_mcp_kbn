@@ -7,9 +7,8 @@
 #   docker build --build-arg VERSION=1.5.0 -t sortie .
 #   docker build --build-arg VERSION=1.5.0 --build-arg REVISION=$(git rev-parse HEAD) -t sortie .
 #
-# Consume in your own Dockerfile:
-#
-#   COPY --from=ghcr.io/sortie-ai/sortie:latest /usr/bin/sortie /usr/bin/sortie
+# The release archives on the project's GitHub releases page are the
+# supported way to install; this image is only for local container use.
 
 # ── Builder stage ─────────────────────────────────────────────────────────────
 
@@ -33,7 +32,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 COPY . .
 
-# Build flags match .goreleaser.yaml: static binary, stripped, version injected.
+# Build flags match the release script: static binary, stripped, version injected.
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
@@ -51,12 +50,11 @@ FROM gcr.io/distroless/static-debian13:nonroot
 ARG VERSION=dev
 ARG REVISION=""
 
-LABEL org.opencontainers.image.source="https://github.com/sortie-ai/sortie" \
+LABEL org.opencontainers.image.source="https://github.com/Willian-Cueva/ia_agent_4_mcp_kbn" \
     org.opencontainers.image.title="sortie" \
     org.opencontainers.image.description="Spec-first orchestration service for coding agents" \
-    org.opencontainers.image.url="https://github.com/sortie-ai/sortie" \
-    org.opencontainers.image.documentation="https://docs.sortie-ai.com/" \
-    org.opencontainers.image.vendor="Sortie AI" \
+    org.opencontainers.image.url="https://github.com/Willian-Cueva/ia_agent_4_mcp_kbn" \
+    org.opencontainers.image.vendor="Willian-Cueva" \
     org.opencontainers.image.licenses="Apache-2.0" \
     org.opencontainers.image.version="${VERSION}" \
     org.opencontainers.image.revision="${REVISION}"

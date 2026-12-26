@@ -288,7 +288,9 @@ jobs:
       - name: Validate OpenAPI description
         run: oasdiff validate docs/openapi.json
 
-      - name: Check compatibility with the latest release
+      - name: Check compatibility with this repository's latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: scripts/openapi-compat.sh
 
   template-contract:
@@ -307,5 +309,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Check compatibility with the latest release
+      - name: Check compatibility with this repository's latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: make template-compat
