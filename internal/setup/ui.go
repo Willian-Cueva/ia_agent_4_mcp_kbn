@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -114,6 +115,7 @@ const (
 	keyBranch       = "branch"
 	keyInstall      = "install"
 	keyChecks       = "checks"
+	keyVariables    = "variables"
 	keyOrchestrator = "orchestrator"
 	keyModel        = "model"
 	keyAtOnce       = "at-once"
@@ -450,6 +452,7 @@ func (m *model) fields(section screen) []field {
 			field{key: keyBranch, label: "Shared branch", value: s.Branch, help: "Branch on origin that work starts from and is published to, for example staging."},
 			field{key: keyInstall, label: "Install", value: s.Install, optional: true, help: "Command that installs the dependencies in the worktree of each issue, for example: npm ci"},
 			field{key: keyChecks, label: "Checks", value: s.Checks, help: "Command that must pass before a publish, for example: npm run lint && npm test"},
+			field{key: keyVariables, label: "Project variables", value: formatVariables(s.Variables), optional: true, help: "Variables for the agent, Install, Checks, and the Git hooks of the repository, for example: SCHEMA_PATH=/home/me/backend/schema.prisma. Use full paths. The agent can read the values."},
 		)
 	case screenAgent:
 		return []field{
@@ -630,6 +633,11 @@ func (m *model) answer() error {
 			return err
 		}
 	case screenWork:
+		variables, err := parseVariables(f.value(keyVariables))
+		if err != nil {
+			return fmt.Errorf("project variables: %w", err)
+		}
+		s.Variables = variables
 		s.Expert, s.OnlyMine = f.value(keyExpert), f.value(keyOnlyMine) == "yes"
 		s.ExcludeLabel, s.ExtraFilter = f.value(keyExclude), f.value(keyFilter)
 		if preset := m.tracker(s.Kind).ActiveSprint; preset != "" {
@@ -1345,6 +1353,9 @@ func (m model) projectView() (body, help string) {
 	}
 	if s.ExcludeLabel != "" {
 		work = append(work, "skips label "+s.ExcludeLabel)
+	}
+	if len(s.Variables) > 0 {
+		work = append(work, "variables: "+strings.Join(slices.Sorted(maps.Keys(s.Variables)), ", "))
 	}
 	for i, value := range []string{
 		fmt.Sprintf("%s on %s, token %s in %s", s.Project, s.Endpoint, s.TokenVar, s.EnvFile),

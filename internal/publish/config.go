@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -30,7 +31,8 @@ type Config struct {
 	TargetState string
 	Commands    []string
 	TimeoutMS   int
-	Exclude     []string // paths never committed besides Sortie's own, matched at any depth
+	Env         map[string]string // variables for Git, with the repository's hooks, and for Commands
+	Exclude     []string          // paths never committed besides Sortie's own, matched at any depth
 
 	// Automatic is nil when a person publishes with the command.
 	Automatic *Automatic
@@ -79,6 +81,8 @@ func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
 			comment, err = stringValue(value)
 		case "commands":
 			cfg.Commands, err = stringList(value)
+		case "env":
+			cfg.Env, err = envValue(value)
 		case "exclude":
 			cfg.Exclude, err = stringList(value)
 		case "timeout_ms":
@@ -278,4 +282,27 @@ func positiveInt(v any) (int, error) {
 		return 0, errors.New("must be a positive integer")
 	}
 	return n, nil
+}
+
+// envName is what a shell accepts as the name of a variable.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// envValue reads variables. No error carries a value.
+func envValue(value any) (map[string]string, error) {
+	m, ok := value.(map[string]any)
+	if !ok {
+		return nil, errors.New("must be a mapping of names to text")
+	}
+	env := make(map[string]string, len(m))
+	for name, value := range m {
+		if !envName.MatchString(name) || strings.HasPrefix(name, "SORTIE_") || slices.Contains(repositoryVars, name) {
+			return nil, fmt.Errorf("%q is not a usable variable name", name)
+		}
+		text, ok := value.(string)
+		if !ok || strings.ContainsRune(text, 0) {
+			return nil, fmt.Errorf("%s: must be text, in quotes when it is a number", name)
+		}
+		env[name] = text
+	}
+	return env, nil
 }

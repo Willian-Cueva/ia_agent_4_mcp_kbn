@@ -214,7 +214,7 @@ func TestVerifyS3SprintAnyClearsPreset(t *testing.T) {
 		t.Fatalf("sprint after pick=%q", got)
 	}
 	// Continue: down to last field, down to Continue, enter
-	for range 5 {
+	for range 6 {
 		d.press(tea.KeyDown)
 	}
 	if m := d.m.(model); m.navigation != 1 {

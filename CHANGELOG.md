@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Project variables: the Work section of the interface takes variables that reach the agent, the install command, the checks, and the Git hooks of the repository, so a hook can find a file outside of the worktree. In a workflow, the new `publish.env` gives them to the checks and to Git.
 - Project setup now offers searchable choices, active sprint filtering, board defaults from the `.env` of the project folder, a completion screen and project-specific daemon controls.
 
 - `agent.resume_sessions` continues an issue's last agent session when the issue is dispatched again after a crash, a restart, or rework, instead of starting a new session.

@@ -107,7 +107,7 @@ func newScene(t *testing.T, commands ...any) *scene {
 
 func (s *scene) git(dir string, args ...string) string {
 	s.t.Helper()
-	out, err := git(s.t.Context(), dir, args...)
+	out, err := new(job).git(s.t.Context(), dir, args...)
 	if err != nil {
 		s.t.Fatal(err)
 	}

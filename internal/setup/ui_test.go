@@ -270,6 +270,10 @@ esac`)
 	d.shows("origin/nope")
 	d.fill(keyBranch, "staging")
 	d.fill(keyInstall, "npm ci")
+	d.fill(keyVariables, "SCHEMA_PATH=../back/schema.prisma")
+	d.press(tea.KeyEnter)
+	d.shows("project variables: SCHEMA_PATH", "full path")
+	d.fill(keyVariables, `SCHEMA_PATH="/srv/the back/schema.prisma"`)
 	d.press(tea.KeyEnter)
 
 	// A person can go back and finds the answers there.
@@ -302,6 +306,7 @@ esac`)
 		Kind: "jira", Endpoint: "https://x.example.com", Project: "KAN", EnvFile: project.EnvPath(repo), TokenVar: "JIRA_API_TOKEN", UserVar: "JIRA_EMAIL",
 		States: got.States, OnlyMine: true, ExcludeLabel: "manual", QueryFilter: "mine without manual",
 		Expert: "Willian Cueva", Branch: "staging", Install: "npm ci", Checks: "make test",
+		Variables:    map[string]string{"SCHEMA_PATH": "/srv/the back/schema.prisma"},
 		Orchestrator: "gentle-orchestrator", Model: "b/two", AtOnce: 3,
 		Publish: project.PublishAutomatic, CI: "github", CIRepository: "owner/app", CITokenCommand: "gh auth token",
 		Comment:  "Published to {{ .branch }} in commit {{ .merge }}.",

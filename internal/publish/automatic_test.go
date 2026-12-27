@@ -96,7 +96,7 @@ func TestAutomatic_ConflictResolvedInWorktree(t *testing.T) {
 
 	// An agent resolves in the index and leaves the commit to Sortie. Taking
 	// one side whole leaves nothing staged against HEAD.
-	if _, err := git(t.Context(), s.worktree, "merge", "origin/staging"); err == nil {
+	if _, err := new(job).git(t.Context(), s.worktree, "merge", "origin/staging"); err == nil {
 		t.Fatal("merge did not conflict")
 	}
 	s.git(s.worktree, "checkout", "--ours", "app.txt")

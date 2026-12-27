@@ -17,19 +17,27 @@ import (
 // gitTimeout ends a command that hangs on the network.
 const gitTimeout = 10 * time.Minute
 
+// repositoryVars point Git at a repository, whatever directory it runs in.
+var repositoryVars = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"}
+
 // git runs one Git command in dir and returns its trimmed standard output. It
 // never prompts, and ignores the repository a surrounding Git hook points at.
-func git(ctx context.Context, dir string, args ...string) (string, error) {
+// The repository's own hooks see the configured variables.
+func (j *job) git(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd, err := workspace.GitCommand(ctx, dir, args...)
 	if err != nil {
 		return "", err
 	}
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
-		return name == "GIT_DIR" || name == "GIT_WORK_TREE" || name == "GIT_INDEX_FILE" || name == "GIT_COMMON_DIR" || name == "GIT_PREFIX"
-	}), "GIT_TERMINAL_PROMPT=0")
+		return slices.Contains(repositoryVars, name)
+	})
+	for name, value := range j.Config.Env {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	var stdout, stderr bytes.Buffer
 	result, err := procutil.RunCapture(ctx, cmd, procutil.DefaultStopGrace, procutil.CaptureParams{Stdout: &stdout, Stderr: &stderr})
 	if err == nil {

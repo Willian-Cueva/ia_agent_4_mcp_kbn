@@ -112,7 +112,7 @@ func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merg
 		target = p.NoChangeState
 	}
 	var err error
-	if j.head, err = git(ctx, j.dir, "rev-parse", published); err != nil {
+	if j.head, err = j.git(ctx, j.dir, "rev-parse", published); err != nil {
 		return err
 	}
 
@@ -155,7 +155,7 @@ func (j *job) unchanged(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	commits, err := git(ctx, j.dir, "rev-list", "HEAD", "^"+j.head, "^"+j.base)
+	commits, err := j.git(ctx, j.dir, "rev-list", "HEAD", "^"+j.head, "^"+j.base)
 	if err != nil {
 		return err
 	}

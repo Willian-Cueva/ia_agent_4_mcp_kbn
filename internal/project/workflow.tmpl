@@ -42,6 +42,9 @@ hooks:
   # Every issue works in its own worktree, on top of what is already published.
   after_create: |
     set -e
+[[- range $name, $value := .S.Variables]]
+    export [[$name]]=[[sh $value]]
+[[- end]]
     git -C [[sh .Repository]] fetch -q origin [[sh .S.Branch]]
     git -C [[sh .Repository]] worktree add -q --no-track -b "task/$SORTIE_ISSUE_IDENTIFIER" "$PWD" origin/[[sh .S.Branch]]
 [[- if .S.Install]]
@@ -73,6 +76,9 @@ agent-client-protocol:
     OPENCODE_DISABLE_AUTOUPDATE: "true"
     OPENCODE_CONFIG_CONTENT: |-
       [[.AgentConfig]]
+[[- range $name, $value := .S.Variables]]
+    [[$name]]: [[yaml $value]]
+[[- end]]
 [[- if .Question]]
 
 questions:
@@ -90,6 +96,12 @@ publish:
 [[- end]]
     - [[yaml .S.Checks]]
   comment: [[yaml .S.Comment]]
+[[- if .S.Variables]]
+  env:
+[[- range $name, $value := .S.Variables]]
+    [[$name]]: [[yaml $value]]
+[[- end]]
+[[- end]]
 [[- if .Automatic]]
   automatic:
     ci: [[yaml .S.CI]]

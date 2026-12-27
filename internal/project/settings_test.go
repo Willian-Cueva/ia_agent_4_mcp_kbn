@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -179,6 +180,35 @@ func TestRenderAutomaticPublishAndSchedule(t *testing.T) {
 	got, _ = frontMatter(t, s)
 	if state := got["publish"].(map[string]any)["target_state"]; state != `Rev "x" | B` {
 		t.Errorf("target_state = %v", state)
+	}
+}
+
+// The variables of the project reach the agent, the install command, and the
+// publish, whatever characters they hold.
+func TestRenderVariables(t *testing.T) {
+	t.Parallel()
+
+	const value = `/srv/it's "mine" $HOME: #1`
+	s := fullSettings()
+	s.Install = `printf %s "$SCHEMA_PATH"`
+	s.Variables = map[string]string{"SCHEMA_PATH": value, "EMPTY": ""}
+	got, _ := frontMatter(t, s)
+	env := got["agent-client-protocol"].(map[string]any)["env"].(map[string]any)
+	if env["SCHEMA_PATH"] != value || env["EMPTY"] != "" || env["OPENCODE_CONFIG_CONTENT"] == nil {
+		t.Errorf("agent env = %v", env)
+	}
+	if env := got["publish"].(map[string]any)["env"]; !reflect.DeepEqual(env, map[string]any{"SCHEMA_PATH": value, "EMPTY": ""}) {
+		t.Errorf("publish.env = %v", env)
+	}
+	hook := "git() { :; }\n" + got["hooks"].(map[string]any)["after_create"].(string)
+	if out, err := exec.Command("sh", "-c", hook).CombinedOutput(); err != nil || string(out) != value { //nolint:gosec // the generated script, with git replaced
+		t.Errorf("install printed %q, %v", out, err)
+	}
+
+	old := s
+	old.Variables = nil
+	if !s.NeedsRestart(old) {
+		t.Error("a running project would keep the old variables")
 	}
 }
 

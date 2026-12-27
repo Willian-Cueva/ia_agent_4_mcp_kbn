@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -127,14 +128,14 @@ func (j *job) locate(ctx context.Context) error {
 	}
 	j.dir = located.Path
 	// Git answers from an enclosing repository when the directory is not one.
-	top, err := git(ctx, j.dir, "rev-parse", "--show-toplevel")
+	top, err := j.git(ctx, j.dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return err
 	}
 	if !sameDir(top, j.dir) {
 		return fmt.Errorf("%s is not the root of a Git worktree", j.dir)
 	}
-	if j.branch, err = git(ctx, j.dir, "symbolic-ref", "--short", "HEAD"); err != nil {
+	if j.branch, err = j.git(ctx, j.dir, "symbolic-ref", "--short", "HEAD"); err != nil {
 		return fmt.Errorf("the worktree is not on a branch: %w", err)
 	}
 	if j.branch == j.Config.Branch {
@@ -145,7 +146,7 @@ func (j *job) locate(ctx context.Context) error {
 
 // commit records everything the worktree holds, except the excluded paths.
 func (j *job) commit(ctx context.Context) error {
-	unmerged, err := git(ctx, j.dir, "ls-files", "--unmerged")
+	unmerged, err := j.git(ctx, j.dir, "ls-files", "--unmerged")
 	if err != nil {
 		return err
 	}
@@ -154,28 +155,28 @@ func (j *job) commit(ctx context.Context) error {
 	}
 	// The exclusions are unstaged afterwards, not kept from the add: Git
 	// refuses an add that names an ignored path, even to exclude it.
-	if _, err := git(ctx, j.dir, "add", "--all"); err != nil {
+	if _, err := j.git(ctx, j.dir, "add", "--all"); err != nil {
 		return err
 	}
-	if _, err := git(ctx, j.dir, append([]string{"reset", "--quiet", "--"}, j.excluded("top")...)...); err != nil {
+	if _, err := j.git(ctx, j.dir, append([]string{"reset", "--quiet", "--"}, j.excluded("top")...)...); err != nil {
 		return err
 	}
-	staged, err := git(ctx, j.dir, "diff", "--cached", "--name-only")
+	staged, err := j.git(ctx, j.dir, "diff", "--cached", "--name-only")
 	if err != nil {
 		return err
 	}
 	// A resolved merge can equal one of its sides, and is still to be recorded.
-	_, noMerge := git(ctx, j.dir, "rev-parse", "--quiet", "--verify", "MERGE_HEAD")
+	_, noMerge := j.git(ctx, j.dir, "rev-parse", "--quiet", "--verify", "MERGE_HEAD")
 	if staged != "" || noMerge == nil {
 		message, err := render(j.Config.commitMessage, j.facts())
 		if err != nil {
 			return fmt.Errorf("publish.commit_message: %w", err)
 		}
-		if _, err := git(ctx, j.dir, "commit", "--quiet", "-m", message); err != nil {
+		if _, err := j.git(ctx, j.dir, "commit", "--quiet", "-m", message); err != nil {
 			return &Rejection{Summary: "the work could not be committed", Output: err.Error()}
 		}
 	}
-	if j.head, err = git(ctx, j.dir, "rev-parse", "HEAD"); err != nil {
+	if j.head, err = j.git(ctx, j.dir, "rev-parse", "HEAD"); err != nil {
 		return err
 	}
 	if staged != "" {
@@ -185,13 +186,13 @@ func (j *job) commit(ctx context.Context) error {
 }
 
 func (j *job) fetch(ctx context.Context) error {
-	_, err := git(ctx, j.dir, "fetch", "--quiet", "--no-tags", j.Config.Remote, "+refs/heads/"+j.Config.Branch+":"+j.base)
+	_, err := j.git(ctx, j.dir, "fetch", "--quiet", "--no-tags", j.Config.Remote, "+refs/heads/"+j.Config.Branch+":"+j.base)
 	return err
 }
 
 // publishedMerge returns the merge of head an earlier publish pushed, or "".
 func (j *job) publishedMerge(ctx context.Context) (string, error) {
-	merges, err := git(ctx, j.dir, "rev-list", "--merges", "--parents", "--ancestry-path", j.head+".."+j.base)
+	merges, err := j.git(ctx, j.dir, "rev-list", "--merges", "--parents", "--ancestry-path", j.head+".."+j.base)
 	if err != nil {
 		return "", err
 	}
@@ -207,14 +208,14 @@ func (j *job) publishedMerge(ctx context.Context) (string, error) {
 // result, and pushes it. The push is never forced, so it fails when the shared
 // branch moved meanwhile.
 func (j *job) mergeCheckPush(ctx context.Context) error {
-	ahead, err := git(ctx, j.dir, "rev-list", "--count", j.base+".."+j.head)
+	ahead, err := j.git(ctx, j.dir, "rev-list", "--count", j.base+".."+j.head)
 	if err != nil {
 		return err
 	}
 	if ahead == "0" {
 		return fmt.Errorf("%w: %s has no work %s lacks", errNothing, j.branch, j.Config.Branch)
 	}
-	leaked, err := git(ctx, j.dir, append([]string{"diff", "--name-only", j.base + "..." + j.head, "--"}, j.excluded("top")...)...)
+	leaked, err := j.git(ctx, j.dir, append([]string{"diff", "--name-only", j.base + "..." + j.head, "--"}, j.excluded("top")...)...)
 	if err != nil {
 		return err
 	}
@@ -229,22 +230,22 @@ func (j *job) mergeCheckPush(ctx context.Context) error {
 	tree := parent + string(os.PathSeparator) + "tree"
 	defer func() {
 		done := context.WithoutCancel(ctx)
-		git(done, j.dir, "worktree", "remove", "--force", tree) //nolint:errcheck,gosec // the directory goes next, and prune drops the record
-		os.RemoveAll(parent)                                    //nolint:errcheck,gosec // a leftover temporary directory is harmless
-		git(done, j.dir, "worktree", "prune")                   //nolint:errcheck,gosec // best effort
+		j.git(done, j.dir, "worktree", "remove", "--force", tree) //nolint:errcheck,gosec // the directory goes next, and prune drops the record
+		os.RemoveAll(parent)                                      //nolint:errcheck,gosec // a leftover temporary directory is harmless
+		j.git(done, j.dir, "worktree", "prune")                   //nolint:errcheck,gosec // best effort
 	}()
-	if _, err := git(ctx, j.dir, "worktree", "add", "--quiet", "--detach", tree, j.base); err != nil {
+	if _, err := j.git(ctx, j.dir, "worktree", "add", "--quiet", "--detach", tree, j.base); err != nil {
 		return err
 	}
 	message := fmt.Sprintf("Merge %s into %s", j.branch, j.Config.Branch)
-	if _, err := git(ctx, tree, "merge", "--quiet", "--no-ff", "-m", message, j.head); err != nil {
-		conflicts, _ := git(ctx, tree, "diff", "--name-only", "--diff-filter=U") //nolint:errcheck // only adds detail to the merge error
+	if _, err := j.git(ctx, tree, "merge", "--quiet", "--no-ff", "-m", message, j.head); err != nil {
+		conflicts, _ := j.git(ctx, tree, "diff", "--name-only", "--diff-filter=U") //nolint:errcheck // only adds detail to the merge error
 		if conflicts != "" {
 			return &Rejection{Summary: fmt.Sprintf("%s conflicts with %s in %s", j.branch, j.Config.Branch, strings.Join(strings.Split(conflicts, "\n"), ", "))}
 		}
 		return err
 	}
-	if j.merge, err = git(ctx, tree, "rev-parse", "HEAD"); err != nil {
+	if j.merge, err = j.git(ctx, tree, "rev-parse", "HEAD"); err != nil {
 		return err
 	}
 	j.say("merged %s into %s as %s", j.branch, j.Config.Branch, short(j.merge))
@@ -264,7 +265,7 @@ func (j *job) mergeCheckPush(ctx context.Context) error {
 	if !strings.EqualFold(states[j.issue.ID], j.from) {
 		return fmt.Errorf("%s left %q during the checks; nothing was pushed", j.issue.Identifier, j.from)
 	}
-	if _, err := git(ctx, tree, "push", "--quiet", j.Config.Remote, j.merge+":refs/heads/"+j.Config.Branch); err != nil {
+	if _, err := j.git(ctx, tree, "push", "--quiet", j.Config.Remote, j.merge+":refs/heads/"+j.Config.Branch); err != nil {
 		return err
 	}
 	j.say("pushed %s to %s/%s", short(j.merge), j.Config.Remote, j.Config.Branch)
@@ -272,10 +273,15 @@ func (j *job) mergeCheckPush(ctx context.Context) error {
 }
 
 func (j *job) check(ctx context.Context, dir, command string) error {
+	env := maps.Clone(j.Config.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	maps.Copy(env, workspace.HookEnv(j.issue.ID, j.issue.Identifier, dir, 0))
 	_, err := workspace.RunHook(ctx, workspace.HookParams{
 		Script:    command,
 		Dir:       dir,
-		Env:       workspace.HookEnv(j.issue.ID, j.issue.Identifier, dir, 0),
+		Env:       env,
 		TimeoutMS: j.Config.TimeoutMS,
 	})
 	if err == nil {
@@ -323,11 +329,11 @@ func (j *job) tell(ctx context.Context) error {
 // hold nothing but published work. The branch goes too, so a hook can create
 // it again when the issue comes back.
 func (j *job) removeWorktree(ctx context.Context) error {
-	own, err := git(ctx, j.dir, "rev-parse", "--path-format=absolute", "--git-dir")
+	own, err := j.git(ctx, j.dir, "rev-parse", "--path-format=absolute", "--git-dir")
 	if err != nil {
 		return err
 	}
-	common, err := git(ctx, j.dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common, err := j.git(ctx, j.dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return err
 	}
@@ -338,14 +344,14 @@ func (j *job) removeWorktree(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	head, err := git(ctx, j.dir, "rev-parse", "HEAD")
+	head, err := j.git(ctx, j.dir, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
 	if left != "" || head != j.head {
 		return errors.New("it changed after the commit that was published")
 	}
-	ignored, err := git(ctx, j.dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
+	ignored, err := j.git(ctx, j.dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
 	if err != nil {
 		return err
 	}
@@ -357,11 +363,11 @@ func (j *job) removeWorktree(ctx context.Context) error {
 	if len(discarded) != 0 {
 		j.say("discarding ignored files: %s", strings.Join(discarded, ", "))
 	}
-	if _, err := git(ctx, common, "worktree", "remove", "--force", j.dir); err != nil {
+	if _, err := j.git(ctx, common, "worktree", "remove", "--force", j.dir); err != nil {
 		return err
 	}
 	j.say("removed the worktree")
-	if _, err := git(ctx, common, "branch", "--quiet", "-D", j.branch); err != nil {
+	if _, err := j.git(ctx, common, "branch", "--quiet", "-D", j.branch); err != nil {
 		j.say("branch %s kept: %s", j.branch, err)
 	}
 	return nil
@@ -369,7 +375,7 @@ func (j *job) removeWorktree(ctx context.Context) error {
 
 // uncommitted lists the changes in the worktree that a publish would commit.
 func (j *job) uncommitted(ctx context.Context) (string, error) {
-	return git(ctx, j.dir, append([]string{"status", "--porcelain", "--untracked-files=all", "--", "."}, j.excluded("top,exclude")...)...)
+	return j.git(ctx, j.dir, append([]string{"status", "--porcelain", "--untracked-files=all", "--", "."}, j.excluded("top,exclude")...)...)
 }
 
 func (j *job) facts() map[string]any {

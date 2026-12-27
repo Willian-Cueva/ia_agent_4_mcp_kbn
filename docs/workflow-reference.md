@@ -5476,6 +5476,7 @@ publish:
 | `automatic` | map | absent | Publish without a person and wait for CI; see [Automatic publish](#automatic-publish). |
 | `remote` | string | `origin` | Git remote to fetch from and push to. |
 | `timeout_ms` | integer | `600000` (10m) | Limit of each command. |
+| `env` | map of string to string | absent | Variables for `commands` and for every Git command of the publish, and so for the hooks of the repository, such as `pre-commit`. They win over the environment of Sortie. The values are used as written. Names that start with `SORTIE_`, and the ones that point Git at a repository, such as `GIT_DIR`, are refused. |
 | `exclude` | list of strings | `[.atl]` | Paths never published, matched at any depth together with everything below them. A list replaces the default, so repeat `.atl` to keep it. `.sortie` is always excluded. A file the shared branch already tracks stays there; the publish only never adds or changes it. |
 | `commit_message` | template | `feat: {{ .title }} ({{ .identifier }})` | Message of the commit that holds the worktree's uncommitted work. Variables: `.identifier`, `.title`, `.url`. |
 | `comment` | template | `Published to {{ .branch }} in commit {{ .merge }}.` | Comment left on the issue. It must include `.merge`. Also offers `.branch`, `.commit`, and the variables above. |
@@ -5540,7 +5541,7 @@ Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them 
 | Board | Tracker, site, project code, the email of the account when the tracker needs it, and the token. The variable that keeps the token is proposed. It offers the trackers whose adapter can list the states of a board. |
 | States | What Sortie does with each state of the board. |
 | Agent | Orchestrator and model, from the ones OpenCode reports, issues at once, and instructions for every agent. |
-| Work | Expert, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, and checks. |
+| Work | Expert, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, checks, and project variables. |
 | Publish | `publish.automatic` with its CI, or `sortie publish` by hand. |
 | Hours | The [`schedule`](#214-schedule--working-hours) block. |
 
@@ -5562,11 +5563,19 @@ A project set up by an earlier version, which kept these variables in another fi
 
 **A proposal from an agent.** For a new project, Agent comes before Work. On the first visit to Work, Sortie asks automatically using the selected model (or OpenCode’s choice for `build` if left blank). Use `ctrl+a` to ask again or when editing a saved project. This asks OpenCode for the shared branch, the install command, the checks, and, when the repository has none, a GitHub Actions workflow. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
 
+**Project variables.** Each issue is worked on in its own folder, and published from a temporary one, so a file next to your repository is not next to them. When a script or a Git hook needs such a file, or any other setting, give it a variable in the Work section:
+
+```text
+SCHEMA_PATH=~/projects/backend/prisma/schema.prisma MODE="two words"
+```
+
+The agent, the install command, the checks, and the Git hooks of the repository get these variables. Use full paths; only a `~/` at the start of a value is expanded. The values are saved in `project.json` and `WORKFLOW.md`, and the agent can read them, so do not put a production credential here. A change starts a project that is on again.
+
 **Files.** The settings are in the folder `.ia_agent_4_mcp_kbn` of the repository, which the interface adds to `.gitignore`:
 
 | File | Content |
 | --- | --- |
-| `project.json` | The settings. They name the variable of the token, never the token. |
+| `project.json` | The settings. They name the variable of the token, never the token. Project variables are here with their values. |
 | `.env` | The token, its account, the site, and the project code. |
 | `WORKFLOW.md` | The workflow Sortie runs, written again on every change. Do not edit it. |
 | `state.db` | Sortie's database for this project. |
