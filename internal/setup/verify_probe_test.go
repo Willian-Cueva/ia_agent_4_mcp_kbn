@@ -15,8 +15,8 @@ import (
 
 func mustWriteEnv(t *testing.T, repo, text string) string {
 	t.Helper()
-	p := filepath.Join(repo, ".env")
-	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+	p := project.EnvPath(repo)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte(text), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -100,14 +100,14 @@ func TestVerifyS1SavedPrecedenceOverwritesHandEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.EnvFile = filepath.Join(repo, ".env")
+	s.EnvFile = project.EnvPath(repo)
 	if err := errors.Join(os.WriteFile(s.EnvFile, []byte("JIRA_TOKEN=me@example.com:old\nJIRA_SITE=https://hand.example.com\nJIRA_PROJECT=HAND\n"), 0o600), project.Save(repo, s, nil)); err != nil {
 		t.Fatal(err)
 	}
 	d := start(t, testOptions(t, repo, &fakeServices{}))
 	d.press(tea.KeyEnter)            // Board
 	d.shows("https://x.example.com") // stored values, not HAND/hand
-	for range 7 {
+	for range 6 {
 		d.press(tea.KeyDown)
 	} // to Save
 	d.press(tea.KeyEnter) // save unchanged
@@ -196,7 +196,7 @@ func TestVerifyS3SprintAnyClearsPreset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.EnvFile = filepath.Join(repo, ".env")
+	s.EnvFile = project.EnvPath(repo)
 	s.ExtraFilter = "sprint in openSprints()"
 	if err := errors.Join(os.WriteFile(s.EnvFile, []byte("JIRA_TOKEN=x\n"), 0o600), project.Save(repo, s, nil)); err != nil {
 		t.Fatal(err)

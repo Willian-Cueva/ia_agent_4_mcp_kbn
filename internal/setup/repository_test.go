@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sortie-ai/sortie/internal/project"
 )
 
 func TestOwnerAndName(t *testing.T) {
@@ -40,21 +42,16 @@ func TestProposedVariable(t *testing.T) {
 func TestKeepOutOfGit(t *testing.T) {
 	t.Parallel()
 
-	repo, other := testRepository(t), testRepository(t)
-	path := filepath.Join(repo, ".env")
-	for range 2 {
-		if err := keepOutOfGit(t.Context(), repo, path); err != nil {
-			t.Fatal(err)
-		}
+	repo := testRepository(t)
+	path := project.EnvPath(repo)
+	if err := keepOutOfGit(t.Context(), filepath.Join(repo, "open.env")); err == nil {
+		t.Error("a file Git would commit was accepted")
 	}
-	if text, err := os.ReadFile(filepath.Join(repo, ".gitignore")); err != nil || string(text) != "/.env\n" {
-		t.Errorf(".gitignore = %q, %v", text, err)
+	if err := project.MakeDir(repo); err != nil {
+		t.Fatal(err)
 	}
-	if err := keepOutOfGit(t.Context(), repo, filepath.Join(t.TempDir(), ".env")); err != nil {
-		t.Errorf("a file outside of Git: %v", err)
-	}
-	if err := keepOutOfGit(t.Context(), repo, filepath.Join(other, ".env")); err == nil {
-		t.Error("a file another repository would commit was accepted")
+	if err := keepOutOfGit(t.Context(), path); err != nil {
+		t.Error(err)
 	}
 
 	tracked := filepath.Join(repo, "tracked.env")
@@ -64,7 +61,7 @@ func TestKeepOutOfGit(t *testing.T) {
 	if _, err := git(t.Context(), repo, "add", "tracked.env"); err != nil {
 		t.Fatal(err)
 	}
-	if err := keepOutOfGit(t.Context(), repo, tracked); err == nil || !strings.Contains(err.Error(), "Git") {
+	if err := keepOutOfGit(t.Context(), tracked); err == nil || !strings.Contains(err.Error(), "Git") {
 		t.Errorf("a tracked file: %v", err)
 	}
 }

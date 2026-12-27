@@ -104,7 +104,6 @@ const (
 	keyKind         = "kind"
 	keyEndpoint     = "endpoint"
 	keyProject      = "project"
-	keyEnvFile      = "env-file"
 	keyTokenVar     = "token-var"
 	keyEmail        = "email"
 	keyToken        = "token"
@@ -260,7 +259,7 @@ func (m *model) do(text string, work func() (func(*model) tea.Cmd, error)) tea.C
 
 // open shows a project, or starts its setup when it has none.
 func (m *model) open(folder string) tea.Cmd {
-	ctx := m.ctx
+	ctx, check, services := m.ctx, m.opts.Check, m.opts.Services
 	return m.do("Reading the repository...", func() (func(*model) tea.Cmd, error) {
 		repo, err := Repository(ctx, folder)
 		if err != nil {
@@ -274,17 +273,46 @@ func (m *model) open(folder string) tea.Cmd {
 		if err == nil && saved {
 			err = project.Remember(repo)
 		}
+		var notice, problem string
+		if err == nil && saved && settings.EnvFile != project.EnvPath(repo) {
+			var moveErr error
+			if settings, notice, moveErr = adopt(ctx, repo, settings, check, services); moveErr != nil {
+				problem = redact.Mask(moveErr.Error())
+			}
+		}
 		return func(m *model) tea.Cmd {
 			m.repo, m.saved, m.stored, m.draft, m.board, m.at = repo, saved, settings, settings, nil, 0
 			m.renewed, m.asked = false, false
 			if saved {
-				m.screen = screenProject
+				m.screen, m.notice, m.problem = screenProject, notice, problem
 				return m.look
 			}
 			m.notice = "This repository is not set up yet."
 			return m.enter(screenBoard)
 		}, err
 	})
+}
+
+// adopt moves the variables of a saved project to its own folder. It returns
+// the settings that are saved afterwards, whether or not it could.
+func adopt(ctx context.Context, repo string, old project.Settings, check func(string) error, services Services) (project.Settings, string, error) {
+	s, left, err := moveVariables(ctx, repo, old)
+	if err == nil {
+		err = project.Save(repo, s, check)
+	}
+	if err != nil {
+		return old, "", fmt.Errorf("the variables of the tracker could not be moved to %s: %w", project.EnvPath(repo), err)
+	}
+	notice := "The variables of the tracker moved to " + s.EnvFile + "."
+	if len(left) > 0 {
+		notice += " Sortie no longer uses " + strings.Join(left, ", ") + " in " + old.EnvFile + "; remove them there if nothing else does."
+	}
+	if status, err := services.Status(ctx, repo); err == nil && status.On {
+		if _, err := services.On(ctx, repo); err != nil {
+			return s, notice, fmt.Errorf("moved, but Sortie did not start again: %w", err)
+		}
+	}
+	return s, notice, nil
 }
 
 // enter opens a section of the draft, after reading what it shows.
@@ -408,8 +436,7 @@ func (m *model) fields(section screen) []field {
 			{key: keyEndpoint, label: "Site", value: s.Endpoint},
 			{key: keyProject, label: "Project", value: s.Project},
 			{key: keyToken, label: "Token", optional: true, secret: true},
-			{key: keyEnvFile, label: ".env file", value: s.EnvFile, help: "File the token is kept in. It is created when it is not there."},
-			{key: keyTokenVar, label: "Token variable", value: s.TokenVar, help: "Name the token has in that file."},
+			{key: keyTokenVar, label: "Token variable", value: s.TokenVar, help: "Name the token has in " + project.Dir + "/.env."},
 		}
 	case screenWork:
 		var fields []field
@@ -488,7 +515,7 @@ func (m *model) fitBoard() {
 		case keyEmail:
 			field.help = chosen.AccountHelp
 		case keyToken:
-			field.help, field.none = chosen.TokenHelp+" Sortie writes it to the .env file, which Git ignores.", ""
+			field.help, field.none = chosen.TokenHelp+" Sortie writes it to "+project.Dir+"/.env, which Git ignores.", ""
 			if m.inEnvFile(f.value(keyTokenVar)) != "" {
 				field.none = "(already in the file)"
 				field.help += " Leave it empty to keep the one there."
@@ -497,11 +524,11 @@ func (m *model) fitBoard() {
 	}
 }
 
-// inEnvFile returns the value a variable has in the .env file on the screen.
+// inEnvFile returns the value a variable has in the project's .env file.
 // An unreadable file has none, and is reported when connecting.
 func (m *model) inEnvFile(name string) string {
-	path, err := absolute(m.form.value(keyEnvFile), m.repo)
-	if err != nil || name == "" || !regular(path) {
+	path := project.EnvPath(m.repo)
+	if name == "" || !regular(path) {
 		return ""
 	}
 	value, _, _ := config.ReadEnvVar(path, strings.TrimPrefix(name, "$")) //nolint:errcheck // see above
@@ -513,7 +540,7 @@ func (m *model) inEnvFile(name string) string {
 func (m *model) propose() (tokenVar, email string) {
 	kind := m.form.value(keyKind)
 	var names []string
-	if path, err := absolute(m.form.value(keyEnvFile), m.repo); err == nil && regular(path) {
+	if path := project.EnvPath(m.repo); regular(path) {
 		names, _ = config.EnvVarNames(path) //nolint:errcheck // as for inEnvFile
 	}
 	tokenVar = proposedVariable(names, kind)
@@ -545,15 +572,11 @@ func variable(kind, name string) string {
 // m.secrets what the .env file has to receive once the token works.
 func (m *model) answerConnection() error {
 	s, f := &m.draft, m.form
-	file, err := absolute(f.value(keyEnvFile), m.repo)
-	if err != nil {
-		return err
-	}
 	userVar := s.UserVar
 	if userVar == "" || s.Kind != f.value(keyKind) {
 		userVar = variable(f.value(keyKind), "EMAIL")
 	}
-	s.Kind, s.Project, s.EnvFile = f.value(keyKind), f.value(keyProject), file
+	s.Kind, s.Project, s.EnvFile = f.value(keyKind), f.value(keyProject), project.EnvPath(m.repo)
 	s.Endpoint = strings.TrimRight(f.value(keyEndpoint), "/")
 	s.TokenVar, s.UserVar, s.Credential = strings.TrimPrefix(f.value(keyTokenVar), "$"), "", ""
 	m.secrets = map[string]string{}
@@ -596,16 +619,6 @@ func (m *model) answerConnection() error {
 		}
 	}
 	return nil
-}
-
-// absolute returns the path a person wrote, read from the repository when it
-// is relative.
-func absolute(path, repo string) (string, error) {
-	path, err := config.ExpandPath(path, false)
-	if err != nil || filepath.IsAbs(path) || repo == "" {
-		return path, err
-	}
-	return filepath.Join(repo, path), nil
 }
 
 // answer puts the answers of the open section in the draft.
@@ -682,9 +695,7 @@ func (m *model) next() tea.Cmd {
 		return m.do("Reading the board...", func() (func(*model) tea.Cmd, error) {
 			tracker, states, err := readBoard(ctx, connect, draft)
 			if err == nil && len(secrets) > 0 {
-				if err = keepOutOfGit(ctx, repo, draft.EnvFile); err == nil {
-					err = config.SetEnvVars(draft.EnvFile, secrets)
-				}
+				err = writeVariables(ctx, repo, secrets)
 			}
 			return func(m *model) tea.Cmd {
 				m.board, m.draft.States = tracker, states
@@ -978,7 +989,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 			if m.problem = m.form.problem(); m.problem != "" {
 				return nil
 			}
-			folder, err := absolute(m.form.value(keyFolder), "")
+			folder, err := config.ExpandPath(m.form.value(keyFolder), false)
 			if err != nil {
 				m.problem = err.Error()
 				return nil

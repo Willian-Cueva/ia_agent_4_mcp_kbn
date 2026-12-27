@@ -5537,7 +5537,7 @@ Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them 
 
 | Section | What it asks |
 | --- | --- |
-| Board | Tracker, site, project code, the email of the account when the tracker needs it, and the token. The `.env` file and the variable that keep the token are proposed. It offers the trackers whose adapter can list the states of a board. |
+| Board | Tracker, site, project code, the email of the account when the tracker needs it, and the token. The variable that keeps the token is proposed. It offers the trackers whose adapter can list the states of a board. |
 | States | What Sortie does with each state of the board. |
 | Agent | Orchestrator and model, from the ones OpenCode reports, issues at once, and instructions for every agent. |
 | Work | Expert, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, and checks. |
@@ -5556,7 +5556,9 @@ Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them 
 
 The interface only reads the tracker. A model you choose applies to the orchestrator; its subagents keep the ones gentle-ai or OpenCode set. Without a choice, the orchestrator keeps its own too.
 
-**The token.** The Board section links to the page of the tracker where you create it. Once the board accepts the token you type, the interface writes it to the `.env` file, by default the one in the repository, and creates the file when it is not there. The rest of the file stays as it is. A file that Git does not ignore yet is added to `.gitignore`, and one that is committed is refused. The variables are `JIRA_API_TOKEN` and `JIRA_EMAIL`, or the same names for another tracker, unless the file already has one for that token. When the file already has the token, leave the question empty to keep it. A new token restarts a project that is on.
+**The token.** The Board section links to the page of the tracker where you create it. Once the board accepts the token you type, the interface writes it to `.ia_agent_4_mcp_kbn/.env`, next to the other settings of the project, with the site and the project code. The `.env` of your application, in the root of the repository, is neither read nor changed. The interface refuses to write a token to a file that Git would commit. The variables are `JIRA_API_TOKEN` and `JIRA_EMAIL`, or the same names for another tracker, unless the file already has one for that token. When the file already has the token, leave the question empty to keep it. A new token restarts a project that is on.
+
+A project set up by an earlier version, which kept these variables in another file, is moved when you open it: the variables are copied to `.ia_agent_4_mcp_kbn/.env`, and a project that is on starts again. The old file stays as it is, and the interface names the variables you can remove from it.
 
 **A proposal from an agent.** For a new project, Agent comes before Work. On the first visit to Work, Sortie asks automatically using the selected model (or OpenCode’s choice for `build` if left blank). Use `ctrl+a` to ask again or when editing a saved project. This asks OpenCode for the shared branch, the install command, the checks, and, when the repository has none, a GitHub Actions workflow. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
 
@@ -5564,7 +5566,8 @@ The interface only reads the tracker. A model you choose applies to the orchestr
 
 | File | Content |
 | --- | --- |
-| `project.json` | The settings. They name the `.env` file and the variable, never the token. |
+| `project.json` | The settings. They name the variable of the token, never the token. |
+| `.env` | The token, its account, the site, and the project code. |
 | `WORKFLOW.md` | The workflow Sortie runs, written again on every change. Do not edit it. |
 | `state.db` | Sortie's database for this project. |
 

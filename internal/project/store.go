@@ -21,11 +21,25 @@ const Dir = ".ia_agent_4_mcp_kbn"
 const (
 	settingsFile = "project.json"
 	workflowFile = "WORKFLOW.md"
+	envFile      = ".env"
 	firstPort    = 7700
 )
 
 // WorkflowPath returns where the workflow of the repository at repo is.
 func WorkflowPath(repo string) string { return filepath.Join(repo, Dir, workflowFile) }
+
+// EnvPath returns where the tracker's variables of the repository at repo are,
+// apart from the .env its application may have.
+func EnvPath(repo string) string { return filepath.Join(repo, Dir, envFile) }
+
+// MakeDir creates the project folder of the repository at repo, readable only
+// by its owner, and keeps it out of Git.
+func MakeDir(repo string) error {
+	if err := os.MkdirAll(filepath.Join(repo, Dir), 0o700); err != nil {
+		return err
+	}
+	return ignore(repo)
+}
 
 // ID names the repository at the absolute path repo in files and services
 // outside it. Two folders with the same name have different ids.
@@ -73,13 +87,10 @@ func Save(repo string, s Settings, check func(workflow string) error) error {
 	if err != nil {
 		return err
 	}
+	if err := MakeDir(repo); err != nil {
+		return err
+	}
 	dir := filepath.Join(repo, Dir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := ignore(repo); err != nil {
-		return err
-	}
 	// The settings go first: the workflow can always be written from them.
 	if err := replaceFile(filepath.Join(dir, settingsFile), data); err != nil {
 		return err

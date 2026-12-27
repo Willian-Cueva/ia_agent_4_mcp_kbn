@@ -7,14 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
-- Project setup now offers searchable choices, active sprint filtering, board defaults from `.env`, a completion screen and project-specific daemon controls.
+- Project setup now offers searchable choices, active sprint filtering, board defaults from the `.env` of the project folder, a completion screen and project-specific daemon controls.
 
 - `agent.resume_sessions` continues an issue's last agent session when the issue is dispatched again after a crash, a restart, or rework, instead of starting a new session.
 - `sortie publish <issue>` merges an issue's finished work into a shared branch, runs the configured checks on the result, pushes it, and only then comments on the issue and moves it. Settings live in the new `publish` block.
 - Jira: with the new `questions` block, an agent that stops on a business question mentions the configured expert in a comment and leaves the issue in a waiting state. The expert's answer returns the issue and continues the same session.
 - `publish.automatic` publishes a finished issue without a person: Sortie merges, checks, and pushes the work, waits for CI on that commit, and only then comments and moves the issue. A failed check or a red CI goes back to the same agent session, and after `max_attempts` a person is asked.
 - `tracker.unblock_states` lists states in which a blocking issue releases the issues that depend on it before it is closed, for example once `sortie publish` has put its work on the shared branch.
-- A terminal interface, `sortie ui` or `sortie` alone, sets up, changes, and switches on your projects. It reads the board's states and suggests a use for each one, offers the orchestrators and models of OpenCode, and automatically proposes installation and checks for new projects after you choose the model, pending your confirmation. It asks for the tracker's token, links to the page that creates it, and keeps it in the project's `.env`, which it makes sure Git ignores. `sortie ui --check` reports the state names and the expert of a workflow that the board does not have. It offers Jira, ClickUp and Trello.
+- A terminal interface, `sortie ui` or `sortie` alone, sets up, changes, and switches on your projects. It reads the board's states and suggests a use for each one, offers the orchestrators and models of OpenCode, and automatically proposes installation and checks for new projects after you choose the model, pending your confirmation. It asks for the tracker's token, links to the page that creates it, and keeps it in `.ia_agent_4_mcp_kbn/.env`, which it makes sure Git ignores. `sortie ui --check` reports the state names and the expert of a workflow that the board does not have. It offers Jira, ClickUp and Trello.
 - A project switched on in the interface is a `systemd` service of your user and starts with the computer.
 - `sortie update` installs the latest release after verifying it, and `sortie update --check` only looks. The interface announces a new version.
 - `install.sh` installs this fork's releases for Linux on x86-64 and ARM64.
@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Project setup keeps the tracker's variables in `.ia_agent_4_mcp_kbn/.env` and no longer reads or writes the `.env` of your application. A project set up before is moved when you open it, and its old file is left as it was.
 - Jira: states configured under the names a non-English account sees, such as `Tareas por hacer`, now find their issues. Jira searches built-in states only by their English name and reported no error, so those issues were never picked up.
 
 ## [1.33.0] - 2026-12-17

@@ -92,7 +92,7 @@ type Settings struct {
 	Kind     string `json:"tracker"`
 	Endpoint string `json:"site"`
 	Project  string `json:"project"`
-	EnvFile  string `json:"env_file"`           // absolute path of the .env with the token
+	EnvFile  string `json:"env_file"`           // absolute path of the file with the token, see [EnvPath]
 	TokenVar string `json:"token_var"`          // its variable
 	UserVar  string `json:"user_var,omitempty"` // variable of the account, when TokenVar holds only the token
 

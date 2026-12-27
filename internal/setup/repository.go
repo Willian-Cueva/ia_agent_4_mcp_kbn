@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/project"
 )
 
@@ -65,7 +66,7 @@ func firstSettings(ctx context.Context, repo string) project.Settings {
 	s := project.Settings{ //nolint:gosec // G101: names and help texts, no credential
 		OnlyMine: true, ExcludeLabel: "manual", AtOnce: 2, Orchestrator: "gentle-orchestrator",
 		Publish: project.PublishAutomatic, CI: "github", CITokenCommand: "gh auth token",
-		EnvFile: filepath.Join(repo, ".env"),
+		EnvFile: project.EnvPath(repo),
 		Comment: "Published to {{ .branch }} in commit {{ .merge }}.",
 	}
 	if hasBranch(ctx, repo, "staging") {
@@ -84,39 +85,58 @@ func regular(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+// writeVariables puts values in the file of the project at repo that keeps the
+// tracker's variables.
+func writeVariables(ctx context.Context, repo string, values map[string]string) error {
+	path := project.EnvPath(repo)
+	if err := project.MakeDir(repo); err != nil {
+		return err
+	}
+	if err := keepOutOfGit(ctx, path); err != nil {
+		return err
+	}
+	return config.SetEnvVars(path, values)
+}
+
+// moveVariables takes the variables of a project that keeps them in another
+// file to its own folder, and returns the settings that name them there. The
+// other file stays as it is, because the application may use it too. left
+// holds the names of the tracker's variables that are still in it.
+func moveVariables(ctx context.Context, repo string, s project.Settings) (out project.Settings, left []string, err error) {
+	site, code := variable(s.Kind, "SITE"), variable(s.Kind, "PROJECT")
+	values := map[string]string{}
+	for _, name := range []string{s.TokenVar, s.UserVar, site, code} {
+		value, _, err := config.ReadEnvVar(s.EnvFile, name)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return s, nil, err
+		}
+		if value != "" {
+			values[name], left = value, append(left, name)
+		}
+	}
+	values[site], values[code] = s.Endpoint, s.Project // the saved ones win
+	if err := writeVariables(ctx, repo, values); err != nil {
+		return s, nil, err
+	}
+	s.EnvFile = project.EnvPath(repo)
+	return s, left, nil
+}
+
 // keepOutOfGit makes sure that Git will not commit the file at path, which is
-// about to receive a token. It adds the file to the .gitignore of repo when
-// nothing ignores it yet.
-func keepOutOfGit(ctx context.Context, repo, path string) error {
+// about to receive a token.
+func keepOutOfGit(ctx context.Context, path string) error {
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target
-	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
-		path = filepath.Join(dir, filepath.Base(path))
 	}
 	dir := filepath.Dir(path)
-	top, err := Repository(ctx, dir)
-	if err != nil {
+	if _, err := Repository(ctx, dir); err != nil {
 		return nil //nolint:nilerr // outside of Git nothing can commit it
 	}
 	if _, err := git(ctx, dir, "ls-files", "--error-unmatch", "--", path); err == nil {
-		return fmt.Errorf("%s is committed to Git, so the token would be too; name another .env file", path)
+		return fmt.Errorf("%s is committed to Git, so the token would be too; take it out with git rm --cached", path)
 	}
-	ignored := func() bool {
-		_, err := git(ctx, dir, "check-ignore", "--quiet", "--", path)
-		return err == nil
-	}
-	if ignored() {
-		return nil
-	}
-	if own, err := Repository(ctx, repo); err == nil && own == top {
-		if name, err := filepath.Rel(top, path); err == nil {
-			if err := project.Ignore(top, "/"+filepath.ToSlash(name)); err != nil {
-				return err
-			}
-		}
-	}
-	if !ignored() {
-		return fmt.Errorf("git does not ignore %s, so the token could be committed; add it to .gitignore or name another file", path)
+	if _, err := git(ctx, dir, "check-ignore", "--quiet", "--", path); err != nil {
+		return fmt.Errorf("git does not ignore %s, so the token could be committed; add it to .gitignore", path)
 	}
 	return nil
 }

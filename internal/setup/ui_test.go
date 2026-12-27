@@ -180,21 +180,26 @@ func start(t *testing.T, opts Options) *driver {
 func TestSetUpAProject(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	repo := testRepository(t)
-	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("DB_PASSWORD=x\n"), 0o600); err != nil {
+	// The application's own .env is neither read nor written.
+	const own = "DB_PASSWORD=x\nJIRA_SITE=https://own.example.com\nJIRA_TOKEN=own\n"
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte(own), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	services := &fakeServices{}
 	d := start(t, testOptions(t, repo, services))
 
-	// Board: the token is typed, and goes to the .env of the repository.
+	// Board: the token is typed, and goes to the folder of the project.
 	env := func() string {
-		text, err := os.ReadFile(filepath.Join(repo, ".env"))
-		if err != nil {
+		text, err := os.ReadFile(project.EnvPath(repo))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
 		}
 		return string(text)
 	}
-	d.shows("1 of 6: Board", "jira", filepath.Join(repo, ".env"), "JIRA_API_TOKEN")
+	d.shows("1 of 6: Board", "jira", "JIRA_API_TOKEN")
+	if strings.Contains(d.m.View().Content, "own.example.com") {
+		t.Error("the board was filled in from the application's .env")
+	}
 	d.press(tea.KeyDown, tea.KeyEnter)
 	d.shows("Site: fill in this field")
 	d.fill(keyEndpoint, "https://x.example.com/")
@@ -205,13 +210,19 @@ func TestSetUpAProject(t *testing.T) {
 	d.fill(keyToken, "wrong-secret")
 	d.press(tea.KeyEnter)
 	d.shows("bad token")
-	if strings.Contains(d.m.View().Content, "wrong-secret") || env() != "DB_PASSWORD=x\n" {
+	if strings.Contains(d.m.View().Content, "wrong-secret") || env() != "" {
 		t.Errorf("the token is on the screen, or a wrong one was saved: %q", env())
 	}
 	d.fill(keyToken, "top-secret")
 	d.press(tea.KeyEnter)
-	if want := "DB_PASSWORD=x\nJIRA_API_TOKEN=top-secret\nJIRA_EMAIL=me@example.com\nJIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\n"; env() != want {
+	if want := "JIRA_API_TOKEN=top-secret\nJIRA_EMAIL=me@example.com\nJIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\n"; env() != want {
 		t.Errorf(".env = %q, want %q", env(), want)
+	}
+	if text, err := os.ReadFile(filepath.Join(repo, ".env")); err != nil || string(text) != own {
+		t.Errorf("the application's .env = %q, %v", text, err)
+	}
+	if text, err := os.ReadFile(filepath.Join(repo, ".gitignore")); err != nil || string(text) != "/"+project.Dir+"/\n" {
+		t.Errorf(".gitignore = %q, %v", text, err)
 	}
 
 	// Going back finds the token in the file.
@@ -288,7 +299,7 @@ esac`)
 		t.Fatal(err)
 	}
 	want := project.Settings{
-		Kind: "jira", Endpoint: "https://x.example.com", Project: "KAN", EnvFile: filepath.Join(repo, ".env"), TokenVar: "JIRA_API_TOKEN", UserVar: "JIRA_EMAIL",
+		Kind: "jira", Endpoint: "https://x.example.com", Project: "KAN", EnvFile: project.EnvPath(repo), TokenVar: "JIRA_API_TOKEN", UserVar: "JIRA_EMAIL",
 		States: got.States, OnlyMine: true, ExcludeLabel: "manual", QueryFilter: "mine without manual",
 		Expert: "Willian Cueva", Branch: "staging", Install: "npm ci", Checks: "make test",
 		Orchestrator: "gentle-orchestrator", Model: "b/two", AtOnce: 3,
@@ -396,7 +407,7 @@ func TestReplaceTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.EnvFile, s.QueryFilter = filepath.Join(repo, ".env"), "mine without manual"
+	s.EnvFile, s.QueryFilter = project.EnvPath(repo), "mine without manual"
 	if err := errors.Join(os.WriteFile(s.EnvFile, []byte("JIRA_TOKEN=me@example.com:old\n"), 0o600), project.Save(repo, s, nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +444,7 @@ func TestReplaceTheTokenOfAnAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.EnvFile = filepath.Join(repo, ".env")
+	s.EnvFile = project.EnvPath(repo)
 	if err := errors.Join(os.WriteFile(s.EnvFile, []byte("JIRA_TOKEN=me@example.com:old\n"), 0o600), project.Save(repo, s, nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -444,6 +455,75 @@ func TestReplaceTheTokenOfAnAccount(t *testing.T) {
 	d.shows("Saved.")
 	if text, _ := os.ReadFile(s.EnvFile); string(text) != "JIRA_TOKEN=me@example.com:new\nJIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\n" {
 		t.Errorf(".env = %q", text)
+	}
+}
+
+// A project set up when the token was kept elsewhere takes its variables to its
+// own folder as soon as it is opened, and the old file stays as it was.
+func TestOpeningMovesTheVariables(t *testing.T) {
+	const old = "DB_PASSWORD=x\nJIRA_API_TOKEN='top secret'\nJIRA_EMAIL=me@example.com\nJIRA_SITE=https://hand.example.com\n"
+	const moved = "JIRA_API_TOKEN='top secret'\nJIRA_EMAIL=me@example.com\nJIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\n"
+	for name, on := range map[string]bool{"off": false, "on": true} {
+		t.Run(name, func(t *testing.T) {
+			repo := savedProject(t)
+			s, err := project.Load(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.EnvFile, s.TokenVar, s.UserVar = filepath.Join(repo, ".env"), "JIRA_API_TOKEN", "JIRA_EMAIL"
+			if err := errors.Join(os.WriteFile(s.EnvFile, []byte(old), 0o600), project.Save(repo, s, nil)); err != nil {
+				t.Fatal(err)
+			}
+			services := &fakeServices{status: service.Status{On: on, Running: on}}
+			d := start(t, testOptions(t, repo, services))
+			d.shows(project.EnvPath(repo), "JIRA_API_TOKEN, JIRA_EMAIL, JIRA_SITE in")
+
+			want := s
+			want.EnvFile = project.EnvPath(repo)
+			if got, err := project.Load(repo); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("settings = %+v, %v\nwant %+v", got, err, want)
+			}
+			workflow, err := os.ReadFile(project.WorkflowPath(repo))
+			if err != nil || !strings.Contains(string(workflow), project.EnvPath(repo)) {
+				t.Errorf("the workflow does not name the new file: %v", err)
+			}
+			if text, _ := os.ReadFile(project.EnvPath(repo)); string(text) != moved {
+				t.Errorf("new file = %q, want %q", text, moved)
+			}
+			if info, err := os.Stat(project.EnvPath(repo)); err != nil || info.Mode().Perm() != 0o600 {
+				t.Errorf("new file: %v, %v", info, err)
+			}
+			if text, _ := os.ReadFile(s.EnvFile); string(text) != old {
+				t.Errorf("old file = %q", text)
+			}
+			if restarted := slices.Equal(services.calls, []string{"on"}); restarted != on {
+				t.Errorf("calls = %q", services.calls)
+			}
+
+			// The next time there is nothing to move.
+			d = start(t, testOptions(t, repo, services))
+			if strings.Contains(d.m.View().Content, "moved") || len(services.calls) > 1 {
+				t.Errorf("moved again, calls %q", services.calls)
+			}
+		})
+	}
+}
+
+// A project whose variables cannot be moved still opens, unchanged.
+func TestOpeningWithoutMoving(t *testing.T) {
+	repo := savedProject(t)
+	s, err := project.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.EnvFile = t.TempDir() // a folder cannot be read as a file
+	if err := project.Save(repo, s, nil); err != nil {
+		t.Fatal(err)
+	}
+	d := start(t, testOptions(t, repo, &fakeServices{}))
+	d.shows("could not be moved", "Board")
+	if got, _ := project.Load(repo); got.EnvFile != s.EnvFile {
+		t.Errorf("env file = %q", got.EnvFile)
 	}
 }
 
@@ -539,10 +619,7 @@ func TestLongBoardScrolls(t *testing.T) {
 func TestWizardFeedback(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	repo := testRepository(t)
-	file := filepath.Join(repo, ".env")
-	if err := os.WriteFile(file, []byte("JIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\nJIRA_API_TOKEN=secret\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteEnv(t, repo, "JIRA_PROJECT=KAN\nJIRA_SITE=https://x.example.com\nJIRA_API_TOKEN=secret\n")
 	d := start(t, testOptions(t, repo, &fakeServices{}))
 	d.shows("KAN", "https://x.example.com", "Continue", "Back")
 	d.press(tea.KeyDown, tea.KeyEnter, tea.KeyUp, tea.KeyUp, tea.KeyEnter, tea.KeyDown, tea.KeyEnter)
