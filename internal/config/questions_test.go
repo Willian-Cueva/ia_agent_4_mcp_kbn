@@ -16,6 +16,11 @@ func TestQuestionsConfig(t *testing.T) {
 	}{
 		{"absent", nil, QuestionsConfig{}, ""},
 		{"valid", map[string]any{"expert": " Willian Cueva ", "state": "Bloqueado"}, QuestionsConfig{Expert: "Willian Cueva", State: "Bloqueado"}, ""},
+		{"review", map[string]any{"mode": "review", "expert": "Willian", "state": "Bloqueado"}, QuestionsConfig{Mode: QuestionsReview, Expert: "Willian", State: "Bloqueado"}, ""},
+		{"direct", map[string]any{"mode": "direct", "expert": "Willian", "state": "Bloqueado"}, QuestionsConfig{Mode: QuestionsDirect, Expert: "Willian", State: "Bloqueado"}, ""},
+		{"owner without a name", map[string]any{"mode": "owner", "state": "Bloqueado"}, QuestionsConfig{Mode: QuestionsOwner, State: "Bloqueado"}, ""},
+		{"unknown mode", map[string]any{"mode": "maybe", "expert": "Willian", "state": "Bloqueado"}, QuestionsConfig{}, "questions.mode"},
+		{"review without an expert", map[string]any{"mode": "review", "state": "Bloqueado"}, QuestionsConfig{}, "questions.expert"},
 		{"not a mapping", "Willian", QuestionsConfig{}, "questions"},
 		{"no expert", map[string]any{"state": "Bloqueado"}, QuestionsConfig{}, "questions.expert"},
 		{"no state", map[string]any{"expert": "Willian"}, QuestionsConfig{}, "questions.state"},

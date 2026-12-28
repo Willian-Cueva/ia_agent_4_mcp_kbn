@@ -67,6 +67,9 @@ type fakeStore struct {
 	postedErr error
 	given     []storage.GivenComment
 	earlier   []storage.GivenComment
+
+	answers    []storage.IssueAnswer
+	answersErr error
 }
 
 func (f *fakeStore) ListPostedComments(context.Context, string) ([]string, error) {
@@ -80,6 +83,10 @@ func (f *fakeStore) ListGivenComments(context.Context, string, string) ([]storag
 
 func (f *fakeStore) ListEarlierGivenComments(context.Context, string, string) ([]storage.GivenComment, error) {
 	return f.earlier, nil
+}
+
+func (f *fakeStore) ListIssueAnswers(context.Context, string) ([]storage.IssueAnswer, error) {
+	return f.answers, f.answersErr
 }
 
 func hashOf(text string) [sha256.Size]byte { return sha256.Sum256([]byte(text)) }

@@ -5,12 +5,15 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/notify/route"
+	"github.com/sortie-ai/sortie/internal/storage"
 	"github.com/sortie-ai/sortie/internal/storage/sqlite"
 	"github.com/sortie-ai/sortie/internal/waittest"
 	"github.com/sortie-ai/sortie/internal/workspace"
@@ -78,6 +81,10 @@ func (b *boardTracker) FindUser(_ context.Context, name string) (domain.TrackerU
 	return domain.TrackerUser{ID: "expert-id", Name: name}, nil
 }
 
+func (b *boardTracker) CommentIssue(_ context.Context, _, text string) (string, error) {
+	return b.say("sortie-id", text), nil
+}
+
 func (b *boardTracker) CommentMentioning(_ context.Context, _ string, user domain.TrackerUser, text string) (string, error) {
 	id := b.say("sortie-id", "@"+user.Name+"\n"+text)
 	if b.asked != nil {
@@ -111,6 +118,7 @@ type questionScene struct {
 	store   *sqlite.Store
 	wm      *stubWorkflowManager
 	resumes chan string
+	prompts chan string // the last prompt of each run
 	orch    *Orchestrator
 }
 
@@ -122,10 +130,12 @@ func newQuestionScene(t *testing.T, questions config.QuestionsConfig) *questionS
 		store:   openParkStore(t),
 		wm:      &stubWorkflowManager{config: defaultWorkerConfig(t.TempDir()), template: mustParseTemplate(t, "work")},
 		resumes: make(chan string, 1),
+		prompts: make(chan string, 1),
 	}
 	s.wm.config.Tracker.Kind, s.wm.config.Tracker.APIKey = "mock", "key"
 	s.wm.config.Agent.MaxTurns, s.wm.config.Agent.MaxConcurrentAgents = 1, 1
 	s.wm.config.Questions = questions
+	s.wm.config.CommentFeed = config.CommentFeedConfig{Enabled: true, Authors: config.CommentFeedAuthorsMembers}
 	s.start(exitStateWithIssue(t, boardIssueID, "To Do"))
 	return s
 }
@@ -137,6 +147,9 @@ func (s *questionScene) start(state *State) {
 	agent := &mockAgentAdapter{startSessionFn: func(_ context.Context, params domain.StartSessionParams) (domain.Session, error) {
 		s.resumes <- params.ResumeSessionID
 		return domain.Session{ID: "sess-next"}, nil
+	}, runTurnFn: func(_ context.Context, session domain.Session, params domain.RunTurnParams) (domain.TurnResult, error) {
+		s.prompts <- params.Prompt
+		return domain.TurnResult{SessionID: session.ID, ExitReason: domain.EventTurnCompleted}, nil
 	}}
 	s.orch = NewOrchestrator(OrchestratorParams{
 		State: state, Logger: discardLogger(), TrackerAdapter: s.board, Router: route.NewRouter(s.board, nil, nil, nil),
@@ -275,4 +288,220 @@ func TestBlockedRunWithoutQuestionKeepsParkingLabel(t *testing.T) {
 			}
 		})
 	}
+}
+
+var (
+	reviewFirst = config.QuestionsConfig{Mode: config.QuestionsReview, Expert: "Willian", State: "Blocked"}
+	sendDirect  = config.QuestionsConfig{Mode: config.QuestionsDirect, Expert: "Willian", State: "Blocked"}
+	ownerOnly   = config.QuestionsConfig{Mode: config.QuestionsOwner, State: "Blocked"}
+)
+
+func (s *questionScene) waiting(stage, text string) WaitingQuestion {
+	s.Helper()
+	waiting, err := s.orch.waitingQuestions(s.Context())
+	if err != nil || len(waiting) != 1 || waiting[0].Stage != stage || waiting[0].Text != text || waiting[0].Identifier != "PROJ-1" {
+		s.Fatalf("waiting = %+v, %v, want %q at stage %q", waiting, err, text, stage)
+	}
+	return waiting[0]
+}
+
+func (s *questionScene) resolve(q WaitingQuestion, action QuestionAction, text string, want QuestionStatus) {
+	s.Helper()
+	if got := s.orch.resolveQuestion(s.Context(), q.Identifier, q.AskedAt, action, text); got != want {
+		s.Fatalf("%s = %v, want %v", action, got, want)
+	}
+	s.orch.state.TrackerOpsWg.Wait()
+}
+
+// wantResumed runs the agent again and checks that it is told text.
+func (s *questionScene) wantResumed(text string) {
+	s.Helper()
+	s.tick()
+	if got := waittest.Receive(s.T, s.resumes, "session start"); got != "sess-1" {
+		s.Errorf("resumed session = %q, want sess-1", got)
+	}
+	if got := waittest.Receive(s.T, s.prompts, "prompt"); !strings.Contains(got, text) {
+		s.Errorf("prompt = %q, want it to carry %q", got, text)
+	}
+}
+
+func TestQuestionStartsWhereItsKindAndTheModeSay(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		questions config.QuestionsConfig
+		statement string
+		stage     string
+		text      string
+		comment   string // empty when nothing may be posted
+	}{
+		{"review, business", reviewFirst, "business\nIs VAT included?", storage.QuestionForApproval, "Is VAT included?", ""},
+		{"review, technical", reviewFirst, "technical\nWhich index?", storage.QuestionForOwner, "Which index?", ""},
+		{"review, unclassified", reviewFirst, "Is VAT included?", storage.QuestionForOwner, "Is VAT included?", ""},
+		{"review, doubtful kind", reviewFirst, "business or technical\nWhich?", storage.QuestionForOwner, "business or technical\nWhich?", ""},
+		{"direct, business", sendDirect, " Business \r\nIs VAT included?\n", storage.QuestionForExpert, "Is VAT included?", "@Willian\nIs VAT included?"},
+		{"direct, technical", sendDirect, "technical\nWhich index?", storage.QuestionForOwner, "Which index?", ""},
+		{"direct, unclassified", sendDirect, "Which index?", storage.QuestionForOwner, "Which index?", ""},
+		{"owner, technical", ownerOnly, "technical\nWhich index?", storage.QuestionForExpert, "Which index?", "Which index?"},
+		{"owner with a name", config.QuestionsConfig{Mode: config.QuestionsOwner, Expert: "Willian", State: "Blocked"}, "Which index?", storage.QuestionForExpert, "Which index?", "@Willian\nWhich index?"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := newQuestionScene(t, tt.questions)
+			s.exitBlocked(tt.statement)
+			s.restart()
+			s.tick()
+			s.waiting(tt.stage, tt.text)
+			want := 0
+			if tt.comment != "" {
+				want = 1
+			}
+			s.board.want(t, "with the question open", "Blocked", want)
+			if want == 1 && s.board.comments[0].Body != tt.comment {
+				t.Errorf("comment = %q, want %q", s.board.comments[0].Body, tt.comment)
+			}
+			if len(s.board.labels) != 0 {
+				t.Errorf("labels = %v, want none", s.board.labels)
+			}
+		})
+	}
+}
+
+func TestKindWithoutQuestionKeepsParkingLabel(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, reviewFirst)
+	s.exitBlocked("business\n")
+	s.board.want(t, "after the exit", "To Do", 0)
+	if !slices.Equal(s.board.labels, []string{"needs-human"}) {
+		t.Errorf("labels = %v, want needs-human", s.board.labels)
+	}
+}
+
+func TestApprovedQuestionReachesExpert(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ name, edited, comment, told string }{
+		{"as written", "", "@Willian\nIs VAT included?", "Yes, it is"},
+		{"edited", "Do prices include VAT?", "@Willian\nDo prices include VAT?", "Do prices include VAT?"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := newQuestionScene(t, reviewFirst)
+			s.exitBlocked("business\nIs VAT included?")
+			s.tick()
+			held := s.waiting(storage.QuestionForApproval, "Is VAT included?")
+			s.board.want(t, "before the approval", "Blocked", 0)
+
+			s.resolve(held, QuestionApprove, tt.edited, QuestionDone)
+			s.board.want(t, "after the approval", "Blocked", 1)
+			if got := s.board.comments[0].Body; got != tt.comment {
+				t.Errorf("question = %q, want %q", got, tt.comment)
+			}
+			s.resolve(held, QuestionApprove, "", QuestionNotFound)
+
+			s.board.say("expert-id", "Yes, it is")
+			s.tick()
+			s.board.want(t, "after the expert's answer", "To Do", 2)
+			s.wantResumed(tt.told)
+		})
+	}
+}
+
+func TestOwnerAnswersInsteadOfTheExpert(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, statement, stage string
+		action                 QuestionAction
+	}{
+		{"technical", "technical\nWhich index?", storage.QuestionForOwner, QuestionAnswer},
+		{"business", "business\nWhich index?", storage.QuestionForApproval, QuestionAnswer},
+		{"rejected", "business\nWhich index?", storage.QuestionForApproval, QuestionReject},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := newQuestionScene(t, reviewFirst)
+			s.exitBlocked(tt.statement)
+			s.tick()
+			question := s.waiting(tt.stage, "Which index?")
+			s.resolve(question, tt.action, "  ", QuestionInvalid)
+			s.resolve(question, tt.action, "Use a partial one", QuestionDone)
+			s.board.want(t, "after the owner's answer", "To Do", 0)
+			if waiting, err := s.orch.waitingQuestions(t.Context()); err != nil || len(waiting) != 0 {
+				t.Errorf("waiting = %+v, %v, want none", waiting, err)
+			}
+			s.restart() // the answer is kept
+			s.wantResumed("Use a partial one")
+		})
+	}
+}
+
+func TestOwnerAnswersBeforeTheIssueIsSeenWaiting(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, reviewFirst)
+	s.exitBlocked("technical\nWhich index?")
+	s.resolve(s.waiting(storage.QuestionForOwner, "Which index?"), QuestionAnswer, "Use a partial one", QuestionDone)
+	s.tick()
+	s.board.want(t, "on the next poll", "To Do", 0)
+	s.wantResumed("Use a partial one")
+}
+
+func TestTechnicalQuestionCannotBeSentToTheExpert(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, reviewFirst)
+	s.exitBlocked("technical\nWhich index?")
+	s.tick()
+	question := s.waiting(storage.QuestionForOwner, "Which index?")
+	s.resolve(question, QuestionApprove, "", QuestionNotFound)
+	s.resolve(question, "shrug", "x", QuestionInvalid)
+	question.AskedAt = question.AskedAt.Add(-time.Hour)
+	s.resolve(question, QuestionAnswer, "for an older question", QuestionNotFound)
+	s.board.want(t, "after the refusals", "Blocked", 0)
+}
+
+func TestAnyPersonAnswersWhenNobodyIsNamed(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, ownerOnly)
+	s.exitBlocked("Which index?")
+	s.tick()
+	s.board.want(t, "without an answer", "Blocked", 1)
+	s.board.say("owner-id", "The partial one")
+	s.tick()
+	s.board.want(t, "after the answer", "To Do", 2)
+}
+
+func TestQuestionOfAnIssueMovedByHandNoLongerWaits(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, reviewFirst)
+	s.exitBlocked("business\nIs VAT included?")
+	s.tick()
+	question := s.waiting(storage.QuestionForApproval, "Is VAT included?")
+	s.board.state = "Canceled"
+	s.tick()
+	if waiting, err := s.orch.waitingQuestions(t.Context()); err != nil || len(waiting) != 0 {
+		t.Errorf("waiting = %+v, %v, want none", waiting, err)
+	}
+	s.resolve(question, QuestionApprove, "", QuestionNotFound)
+	s.board.want(t, "after a person moved it", "Canceled", 0)
+}
+
+func TestQuestionOpenBeforeAModeWasChosenIsKept(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, askWillian)
+	s.exitBlocked("Is VAT included?")
+	s.wm.config.Questions = reviewFirst
+	s.restart()
+	s.tick()
+	s.waiting(storage.QuestionForExpert, "Is VAT included?")
+	s.board.say("expert-id", "Yes")
+	s.tick()
+	s.board.want(t, "after the answer", "To Do", 2)
 }

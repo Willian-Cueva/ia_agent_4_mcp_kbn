@@ -1927,7 +1927,7 @@ func newCommentFeed(ctx context.Context, issueID string, cfg config.ServiceConfi
 	return commentfeed.NewRun(commentfeed.RunParams{
 		Config:  cfg.CommentFeed,
 		IssueID: issueID,
-		Source: commentfeed.NewTrackerSource(commentfeed.TrackerSourceParams{
+		Source: commentfeed.WithAnswers(commentfeed.NewTrackerSource(commentfeed.TrackerSourceParams{
 			Tracker:         deps.TrackerAdapter,
 			TrackerKind:     cfg.Tracker.Kind,
 			Store:           deps.CommentFeedStore,
@@ -1936,7 +1936,7 @@ func newCommentFeed(ctx context.Context, issueID string, cfg config.ServiceConfi
 			HasDispatchRead: hasRead,
 			AccessDenied:    deps.CommentFeedAccessDenied,
 			Logger:          logger,
-		}),
+		}), deps.CommentFeedStore),
 		Store:  deps.CommentFeedStore,
 		Report: func(rows []storage.GivenComment) { deps.OnCommentsGiven(issueID, rows) },
 		Logger: logger,

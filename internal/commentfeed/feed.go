@@ -92,11 +92,13 @@ type Recorder interface {
 
 var _ Recorder = (*Run)(nil)
 
-// Store is the read side of the record of posted and given comments.
+// Store is the read side of the record of posted and given comments, and of the
+// answers given outside the tracker.
 type Store interface {
 	ListPostedComments(ctx context.Context, issueID string) ([]string, error)
 	ListGivenComments(ctx context.Context, issueID, conversationID string) ([]storage.GivenComment, error)
 	ListEarlierGivenComments(ctx context.Context, issueID, conversationID string) ([]storage.GivenComment, error)
+	ListIssueAnswers(ctx context.Context, issueID string) ([]storage.IssueAnswer, error)
 }
 
 // RunParams configures [NewRun].

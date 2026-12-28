@@ -5860,6 +5860,11 @@ func (s *countingFeedStore) ListEarlierGivenComments(context.Context, string, st
 	return nil, nil
 }
 
+func (s *countingFeedStore) ListIssueAnswers(context.Context, string) ([]storage.IssueAnswer, error) {
+	s.calls.Add(1)
+	return nil, nil
+}
+
 type postedFeedStore struct {
 	*stubStore
 	posted []string

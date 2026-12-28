@@ -124,6 +124,7 @@ var knownFieldsRegistry = map[string]SectionSchema{
 	},
 	"questions": {
 		Fields: []FieldDef{
+			{Name: "mode", Type: FieldString},
 			{Name: "expert", Type: FieldString},
 			{Name: "state", Type: FieldString},
 		},

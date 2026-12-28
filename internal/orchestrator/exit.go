@@ -765,7 +765,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 			)
 			if drivesIssue {
 				label := params.HandoffParkingLabel
-				if asksExpert(params.Questions, params.TrackerAdapter, followedRun.HandOver.Statement) {
+				if leavesQuestion(params.Questions, params.TrackerAdapter, followedRun.HandOver.Statement) {
 					label = "" // the waiting state shows the park instead
 				}
 				parkIssue(state, parkIssueParams{

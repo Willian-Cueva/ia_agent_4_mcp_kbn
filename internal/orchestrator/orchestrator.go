@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sortie-ai/sortie/internal/commentfeed"
 	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/logging"
@@ -287,6 +288,7 @@ type Orchestrator struct {
 	workflowManager    WorkflowManager
 	store              OrchestratorStore
 	questionPass       sync.Mutex // held by the detached pass of advanceQuestions
+	questionsAway      awayQuestions
 	publishing         publishing
 	runEventRetry      *RunEventRetry
 	metrics            domain.Metrics
@@ -1392,6 +1394,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 		release := o.state.ParkReleases[issue.ID]
 		var posted []string
 		var parkComments []domain.Comment
+		var answers []storage.IssueAnswer
 		if release != nil {
 			comments, err := o.trackerAdapter.FetchIssueComments(ctx, issue.ID)
 			if err != nil {
@@ -1405,6 +1408,14 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 			if err != nil {
 				o.hostPool.ReleaseHost(issue.ID)
 				issueLog.Warn("park release posted-comment record read failed, holding issue", slog.Any("error", err))
+				held.hold(issue, HeldEntry{Reason: SkipParkCommentsUnread})
+				o.once.deferFor(issue.ID, deferTick)
+				continue
+			}
+			answers, err = o.store.ListIssueAnswers(ctx, issue.ID)
+			if err != nil {
+				o.hostPool.ReleaseHost(issue.ID)
+				issueLog.Warn("park release answer read failed, holding issue", slog.Any("error", err))
 				held.hold(issue, HeldEntry{Reason: SkipParkCommentsUnread})
 				o.once.deferFor(issue.ID, deferTick)
 				continue
@@ -1442,7 +1453,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 		resumeSessionID := ""
 		var parkCtx prompt.ParkContext
 		if release != nil {
-			parkCtx = parkContextOf(release, issue.Comments, posted)
+			parkCtx = parkContextOf(release, slices.Concat(issue.Comments, commentfeed.AnswerComments(answers)), posted)
 			dispatchCtx = withParkRender(dispatchCtx, parkCtx)
 			resumeSessionID = resumeSessionFor(release.SessionID,
 				DispatchResolution{AgentKind: release.AgentKind, TemplateID: release.TemplateID},

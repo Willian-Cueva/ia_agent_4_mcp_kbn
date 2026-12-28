@@ -238,6 +238,10 @@ func (s *stubStore) ListGivenComments(_ context.Context, issueID, conversationID
 	return out, nil
 }
 
+func (s *stubStore) ListIssueAnswers(context.Context, string) ([]storage.IssueAnswer, error) {
+	return nil, nil
+}
+
 func (s *stubStore) ListEarlierGivenComments(_ context.Context, issueID, conversationID string) ([]storage.GivenComment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
