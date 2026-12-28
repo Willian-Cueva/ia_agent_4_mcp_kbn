@@ -430,11 +430,11 @@ func TestParseConfig_Repositories(t *testing.T) {
 		{"no branch", "branch", []any{entry("api", map[string]any{"branch": nil})}, nil},
 		{"no checks", "commands", []any{entry("api", map[string]any{"commands": nil})}, nil},
 		{"no CI repository", "repository", []any{entry("api", map[string]any{"repository": nil})}, nil},
-		{"no CI repository with checks only", "", []any{entry("api", map[string]any{"checks_only": true}), entry("web", map[string]any{"checks_only": false})}, nil},
+		{"checks only with a CI repository", "checks_only", []any{entry("api", map[string]any{"checks_only": true})}, nil},
 		{"checks only is no text", "checks_only", []any{entry("api", map[string]any{"checks_only": "yes"})}, nil},
 		{"read-only with checks only", "read_only", []any{entry("api", nil), entry("web", map[string]any{"read_only": true, "checks_only": true, "commands": nil, "repository": nil})}, nil},
 		{"checks only beside", "publish.automatic: checks_only", []any{entry("api", nil)}, map[string]any{"automatic": map[string]any{"ci": "github", "checks_only": true}}},
-		{"no provider for a CI", "ci: required", []any{entry("api", map[string]any{"checks_only": true}), entry("web", nil)}, map[string]any{"automatic": map[string]any{}}},
+		{"no provider for a CI", "ci: required", []any{entry("api", map[string]any{"checks_only": true, "repository": nil}), entry("web", nil)}, map[string]any{"automatic": map[string]any{}}},
 		{"unknown key", "force", []any{entry("api", map[string]any{"force": true})}, nil},
 		{"only read-only", "at least one", []any{entry("api", map[string]any{"read_only": true, "commands": nil, "repository": nil})}, nil},
 		{"read-only with checks", "read_only", []any{entry("api", nil), entry("web", map[string]any{"read_only": true})}, nil},
@@ -563,4 +563,21 @@ func TestRepositories_ChecksOnlyPushesNothingWhenTheyFail(t *testing.T) {
 	_, err := m.publisher.Push(t.Context(), m.tracker.issue, "")
 	wantRejection(t, err, "group/web: check", "broken")
 	m.wantPublished("after the failed check", "")
+}
+
+func TestParseConfig_ChecksOnlyNeedsNoCIRepository(t *testing.T) {
+	cfg, err := ParseConfig(map[string]any{
+		"automatic": map[string]any{"ci": "github"},
+		"repositories": []any{
+			map[string]any{"path": "api", "branch": "staging", "commands": []any{"true"}, "checks_only": true},
+			map[string]any{"path": "web", "branch": "staging", "commands": []any{"true"}, "checks_only": false, "repository": "acme/web"},
+		},
+	}, automaticStates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, web := cfg.Repositories[0], cfg.Repositories[1]
+	if !api.ChecksOnly || api.Repo != "" || web.ChecksOnly || web.Repo != "web" || !cfg.WaitsForCI() {
+		t.Errorf("repositories = %+v, waits for CI = %v", cfg.Repositories, cfg.WaitsForCI())
+	}
 }

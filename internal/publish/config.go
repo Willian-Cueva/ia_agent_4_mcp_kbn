@@ -188,6 +188,9 @@ func (r Repository) validate(automatic bool) error {
 	if len(r.Commands) == 0 {
 		return errors.New("commands: at least one check is required")
 	}
+	if r.ChecksOnly && r.Repo != "" {
+		return errors.New("checks_only: no CI is waited for, so leave out repository, or leave out checks_only to wait for the CI")
+	}
 	if automatic && !r.ChecksOnly && r.Repo == "" {
 		if r.Path == "" {
 			return errors.New("automatic: repository: required")

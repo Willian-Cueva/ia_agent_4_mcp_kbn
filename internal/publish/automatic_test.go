@@ -253,6 +253,7 @@ func TestParseConfig_Automatic(t *testing.T) {
 		{"unknown key", func(b map[string]any) { b["automatic"].(map[string]any)["force"] = true }, "publish.automatic: force"},
 		{"no ci", func(b map[string]any) { delete(b["automatic"].(map[string]any), "ci") }, "ci: required"},
 		{"no repository", func(b map[string]any) { delete(b["automatic"].(map[string]any), "repository") }, "repository: required"},
+		{"checks only with a CI repository", func(b map[string]any) { b["automatic"].(map[string]any)["checks_only"] = true }, "checks_only"},
 		{"bad repository", func(b map[string]any) { b["automatic"].(map[string]any)["repository"] = "shop" }, "owner/name"},
 		{"bad attempts", func(b map[string]any) { b["automatic"].(map[string]any)["max_attempts"] = 0 }, "max_attempts"},
 		{"bad comment", func(b map[string]any) { b["automatic"].(map[string]any)["failure_comment"] = "{{ .nope }}" }, "failure_comment"},

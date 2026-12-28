@@ -5516,7 +5516,7 @@ publish:
 | `branch` | string | _(required)_ | As above, for this repository. |
 | `commands` | list of strings | _(required)_ | Checks, run in this repository. The others are next to it in the same places as in the workspace, with the work of the issue merged, so a path such as `../api/schema.json` works. Not allowed with `read_only`. |
 | `repository` | string | _(required with `automatic`, unless `checks_only`)_ | `owner/name` at the CI provider. |
-| `checks_only` | boolean | `false` | With `automatic`, passing `commands` is enough for this repository, and no CI is waited for. See [Without CI](#automatic-publish). Not allowed with `read_only`. |
+| `checks_only` | boolean | `false` | With `automatic`, passing `commands` is enough for this repository, and no CI is waited for. See [Without CI](#automatic-publish). Not allowed with `read_only` or `repository`. |
 | `read_only` | boolean | `false` | The agent can read it. Changes in it are a failure, and it is never pushed. |
 
 Only the repositories the issue changed are published. All of them are merged and checked before the first push. Then they are pushed in the order of the list, and with `automatic` each one waits for the CI of the one before, unless that one is `checks_only`. The issue moves when all have passed. After a failure or a restart, what is already on its branch is not pushed again.
@@ -5547,7 +5547,7 @@ publish:
 | --- | --- | --- | --- |
 | `ci` | string | _(required, unless every repository is `checks_only`)_ | CI provider that reports on a commit: `github`, `gitlab`, or `gitea`. Its own block, such as `github`, can set `endpoint` and `api_key`. |
 | `repository` | string | _(required, unless `checks_only`)_ | Repository of `branch` on the provider, as `owner/name`. |
-| `checks_only` | boolean | `false` | Passing `commands` before the push is enough, and no CI is waited for. With `publish.repositories`, set it in each entry instead. |
+| `checks_only` | boolean | `false` | Passing `commands` before the push is enough, and no CI is waited for. Not allowed with `repository`. With `publish.repositories`, set it in each entry instead. |
 | `token_command` | string | absent | Shell command that prints the provider's token, run with Sortie's own directory and environment before each read. The token stays in memory: it is not logged and agents do not receive it. Without the command, the provider's block or, for the same kind, the tracker's credentials are used. |
 | `timeout_ms` | integer | `1800000` (30m) | Longest wait for a CI result. Also how long a publish may keep failing for reasons that are not the work's own, such as the network. |
 | `max_attempts` | integer | `3` | Failures of one issue that leave it to a person. |
