@@ -102,26 +102,3 @@ func (m *model) pickKey(key, text string) {
 		}
 	}
 }
-
-func (p *picker) view(height int) string {
-	matches := p.matches()
-	if len(matches) == 0 {
-		return "No matches"
-	}
-	count := min(len(matches), max(1, height-9))
-	if height == 0 {
-		count = min(12, len(matches))
-	}
-	first := min(max(0, p.at-count/2), len(matches)-count)
-	var lines []string
-	for pos, i := range matches[first : first+count] {
-		v := p.options[i]
-		if pos+first == p.at {
-			v = selectedStyle.Render("> " + v)
-		} else {
-			v = "  " + v
-		}
-		lines = append(lines, v)
-	}
-	return strings.Join(lines, "\n")
-}

@@ -84,6 +84,12 @@ func (d *driver) fill(key, value string) {
 	if at < 0 {
 		d.t.Fatalf("no question %s on the screen:\n%s", key, m.View().Content)
 	}
+	if m.form.fields[at].advanced && !m.form.open {
+		for d.m.(model).form.fields[d.m.(model).form.at].key != keyAdvanced || d.m.(model).navigation != 0 {
+			d.press(tea.KeyDown)
+		}
+		d.press(tea.KeyEnter)
+	}
 	for d.m.(model).form.at != at || d.m.(model).navigation != 0 {
 		d.press(tea.KeyDown)
 	}
@@ -196,12 +202,15 @@ func TestSetUpAProject(t *testing.T) {
 		}
 		return string(text)
 	}
-	d.shows("1 of 7: Board", "jira", "JIRA_API_TOKEN")
+	d.shows("Step 1 of 7: Board", "jira", "Token variable")
+	if got := d.m.(model).form.value(keyTokenVar); got != "JIRA_API_TOKEN" {
+		t.Errorf("token variable = %q", got)
+	}
 	if strings.Contains(d.m.View().Content, "own.example.com") {
 		t.Error("the board was filled in from the application's .env")
 	}
 	d.press(tea.KeyDown, tea.KeyEnter)
-	d.shows("Site: fill in this field")
+	d.shows("! Site: fill in this field")
 	d.fill(keyEndpoint, "https://x.example.com/")
 	d.fill(keyProject, "KAN\n")
 	d.press(tea.KeyEnter)
@@ -231,7 +240,7 @@ func TestSetUpAProject(t *testing.T) {
 	d.press(tea.KeyDown, tea.KeyEnter)
 
 	// States: take the review role away, see it demanded, give it back.
-	d.shows("2 of 7: States", "Por hacer", "Otra", project.RoleStart.String())
+	d.shows("Step 2 of 7: States", "Por hacer", "Otra", project.RoleStart.String())
 	d.press(tea.KeyDown, tea.KeyRight, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.shows("needs a state", project.RoleReview.String())
 	d.press(tea.KeyUp, tea.KeyUp, tea.KeyUp, tea.KeyLeft, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
@@ -240,19 +249,22 @@ func TestSetUpAProject(t *testing.T) {
 *'--model b/two'*) echo '{"install":"pnpm install","checks":"pnpm test"}' ;;
 *) exit 1 ;;
 esac`)
-	d.shows("3 of 7: Agent", "gentle-orchestrator", "the one gentle-ai or OpenCode set")
+	d.shows("Step 3 of 7: Agent", "gentle-orchestrator", "the one gentle-ai or OpenCode set")
 	d.fill(keyModel, "two")
 	d.fill(keyAtOnce, "0")
 	d.press(tea.KeyEnter)
 	d.shows("write a number from 1")
 	d.fill(keyAtOnce, "3")
 	d.press(tea.KeyEnter)
-	d.shows("4 of 7: Repositories", "staging", "> Continue")
+	d.shows("Step 4 of 7: Repositories", "staging", "> Continue")
 	d.press(tea.KeyEnter)
 
-	d.shows("What the agent proposes", "pnpm install", "pnpm test")
+	// Nothing is asked of an agent until the person says so.
+	d.shows("Step 5 of 7: Work", "manual", "staging", "Suggest with AI")
+	d.button("Suggest with AI")
+	d.shows("What the agent suggests", "pnpm install", "pnpm test")
 	d.press(tea.KeyEsc)
-	d.shows("5 of 7: Work", "manual", "staging")
+	d.shows("Step 5 of 7: Work")
 	if d.m.(model).form.value(keyChecks) != "" || d.m.(model).form.value(keyInstall) != "" {
 		t.Fatal("rejected commands were applied")
 	}
@@ -261,7 +273,7 @@ esac`)
 	d.shows("pnpm install", "pnpm test")
 	d.fill(keyChecks, "make test")
 	d.press(tea.KeyEsc, tea.KeyEnter)
-	d.shows("5 of 7: Work", "make test")
+	d.shows("Step 5 of 7: Work", "make test")
 	d.fill(keyExpert, "Nadie")
 	d.fill(keyChecks, "make test")
 	d.press(tea.KeyEnter)
@@ -279,12 +291,12 @@ esac`)
 	d.press(tea.KeyEnter)
 
 	// A person can go back and finds the answers there.
-	d.shows("6 of 7: Publish", "automatic", "owner/app")
+	d.shows("Step 6 of 7: Publish", "automatic", "owner/app")
 	d.press(tea.KeyEsc)
 	d.shows("make test")
 	d.press(tea.KeyEnter, tea.KeyUp, tea.KeyUp, tea.KeyEnter)
 
-	d.shows("7 of 7: Hours")
+	d.shows("Step 7 of 7: Hours")
 	d.press(tea.KeyRight)
 	d.fill(keyFrom, "8")
 	d.press(tea.KeyEnter)
@@ -538,8 +550,10 @@ func TestOpeningWithoutMoving(t *testing.T) {
 func TestBoardQuestionsFollowTheTracker(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	d := start(t, testOptions(t, testRepository(t), &fakeServices{}))
+	d.button("Advanced options")
+	d.fill(keyKind, "jira")
 	d.shows("Email", "JIRA_API_TOKEN", "\x1b]8;;https://jira.example.com/tokens", "Create your jira token here")
-	d.press(tea.KeyRight)
+	d.press(tea.KeyLeft)
 	d.shows("CLICKUP_API_TOKEN", "\x1b]8;;https://click.example.com/tokens")
 	if strings.Contains(d.m.View().Content, "Email") {
 		t.Error("ClickUp has no use for an email")
@@ -547,8 +561,7 @@ func TestBoardQuestionsFollowTheTracker(t *testing.T) {
 	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown)
 	d.shows("> Token")
 	d.fill(keyTokenVar, "MINE")
-	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown)
-	d.press(tea.KeyRight)
+	d.fill(keyKind, "jira")
 	d.shows("jira", "MINE")
 }
 
@@ -636,10 +649,14 @@ func TestWizardFeedback(t *testing.T) {
 	d.shows("b/two")
 	fakeOpenCode(t, "exit 1")
 	d.press(tea.KeyDown, tea.KeyDown, tea.KeyEnter)
-	d.shows("4 of 7: Repositories")
+	d.shows("Step 4 of 7: Repositories")
 	d.press(tea.KeyEnter)
-	d.shows("Ctrl+A to retry the proposal")
-	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.button("Suggest with AI")
+	d.shows("no suggestion", "Try again")
+	for m := d.m.(model); m.form.fields[m.form.at].key != "sprint"; m = d.m.(model) {
+		d.press(tea.KeyUp)
+	}
+	d.press(tea.KeyEnter)
 	d.shows("Active sprint")
 	d.press(tea.KeyEsc)
 	d.fill(keyExpert, "Willian Cueva")

@@ -68,14 +68,14 @@ func openRepositories(t *testing.T, folder string, change func(*Options)) *drive
 		change(&opts)
 	}
 	d := start(t, opts)
-	d.shows("1 of 7: Board")
+	d.shows("Step 1 of 7: Board")
 	d.press(tea.KeyDown, tea.KeyEnter)
-	d.shows("2 of 7: States")
+	d.shows("Step 2 of 7: States")
 	d.press(tea.KeyUp, tea.KeyUp, tea.KeyEnter)
-	d.shows("3 of 7: Agent")
+	d.shows("Step 3 of 7: Agent")
 	d.fill(keyModel, "two")
 	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
-	d.shows("4 of 7: Repositories")
+	d.shows("Step 4 of 7: Repositories")
 	return d
 }
 
@@ -107,21 +107,20 @@ func TestSetUpAGeneralFolder(t *testing.T) {
 	d.button("Continue")
 	d.shows("api: fill in Checks")
 
-	// Each repository gets its own proposal, and nothing of it unasked.
-	d.press(tea.KeyDown, tea.KeyEnter)
-	if d.m.(model).screen != screenAdvice {
-		d.press(tea.KeyUp)
-	}
-	for _, name := range []string{"api", "web"} {
-		m := d.m.(model)
-		if m.screen != screenAdvice {
-			at := slices.IndexFunc(m.list, func(r project.Repository) bool { return r.Name() == name })
-			for d.m.(model).at != at || d.m.(model).navigation != 0 {
-				d.press(tea.KeyDown)
-			}
-			d.press(tea.KeyEnter)
+	// Each repository gets its own suggestion, and nothing of it unasked.
+	for i, name := range []string{"api", "", "web"} {
+		if name == "" {
+			continue
 		}
-		d.shows("What the agent proposes", "npm test")
+		for d.m.(model).at != i || d.m.(model).navigation != 0 {
+			d.press(tea.KeyDown)
+		}
+		d.press(tea.KeyEnter)
+		if m := d.m.(model); m.screen != screenRepository || m.form.value(keyChecks) != "" {
+			t.Fatalf("an agent was asked without a request:\n%s", m.View().Content)
+		}
+		d.button("Suggest with AI")
+		d.shows("What the agent suggests", "npm test")
 		d.press(tea.KeyEnter)
 		d.fill(keyRepository, "owner/"+name)
 		if name == "web" {
@@ -133,7 +132,6 @@ func TestSetUpAGeneralFolder(t *testing.T) {
 		d.press(tea.KeyDown)
 	}
 	d.press(tea.KeyEnter)
-	d.press(tea.KeyEsc) // the proposal
 	d.shows("Repository "+docs, "staging")
 	d.fill(keyUse, "read")
 	d.button("Accept")
@@ -149,13 +147,13 @@ func TestSetUpAGeneralFolder(t *testing.T) {
 	d.button("Accept")
 	d.button("Continue")
 
-	d.shows("5 of 7: Work")
+	d.shows("Step 5 of 7: Work")
 	if view := d.m.View().Content; strings.Contains(view, "Checks") || strings.Contains(view, "Shared branch") {
 		t.Errorf("Work asks what each repository already answered:\n%s", view)
 	}
 	d.fill(keyExpert, "Willian Cueva")
 	d.button("Continue")
-	d.shows("6 of 7: Publish")
+	d.shows("Step 6 of 7: Publish")
 	if strings.Contains(d.m.View().Content, "CI repository") {
 		t.Error("Publish asks for one CI repository")
 	}
@@ -224,7 +222,8 @@ func TestRelateARepositoryElsewhere(t *testing.T) {
 	d.button("Accept")
 	d.shows(lib, "fill in Checks")
 	d.press(tea.KeyEnter)
-	d.shows("Ctrl+A to retry the proposal")
+	d.button("Suggest with AI")
+	d.shows("no suggestion")
 	d.fill(keyChecks, "make check")
 	d.fill(keyRepository, "owner/lib")
 	d.button("Accept")

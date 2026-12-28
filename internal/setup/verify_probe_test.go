@@ -171,25 +171,6 @@ func TestVerifyS2BackLabelActsAsEsc(t *testing.T) {
 	}
 }
 
-func TestVerifyS3AdviceFailureHint(t *testing.T) {
-	repo := testRepository(t)
-	m := newModel(context.Background(), testOptions(t, repo, &fakeServices{}))
-	m.screen, m.busy = screenWork, "An agent is reading how the repository is built. It can take some minutes..."
-	d := &driver{t: t, m: m}
-	d.send(resultMsg{err: errors.New("boom")})
-	prob := d.m.(model).problem
-	if !strings.Contains(prob, "boom") || !strings.Contains(prob, "(Ctrl+A to retry the proposal)") {
-		t.Fatalf("problem=%q", prob)
-	}
-	m2 := newModel(context.Background(), testOptions(t, repo, &fakeServices{}))
-	m2.screen, m2.busy = screenHours, "Saving..."
-	d2 := &driver{t: t, m: m2}
-	d2.send(resultMsg{err: errors.New("boom")})
-	if strings.Contains(d2.m.(model).problem, "Ctrl+A") {
-		t.Fatalf("non-advice failure got retry hint: %q", d2.m.(model).problem)
-	}
-}
-
 func TestVerifyS3SprintAnyClearsPreset(t *testing.T) {
 	repo := savedProject(t)
 	s, err := project.Load(repo)
@@ -214,7 +195,7 @@ func TestVerifyS3SprintAnyClearsPreset(t *testing.T) {
 		t.Fatalf("sprint after pick=%q", got)
 	}
 	// Continue: down to last field, down to Continue, enter
-	for range 6 {
+	for range 7 {
 		d.press(tea.KeyDown)
 	}
 	if m := d.m.(model); m.navigation != 1 {
@@ -256,14 +237,16 @@ func TestVerifyProjectViewAlignment(t *testing.T) {
 		States: project.Suggest(testStates()), Branch: "staging", Checks: "make check", Model: "b/two", AtOnce: 2,
 		Publish: project.PublishAutomatic, CIRepository: "owner/app",
 	}
-	m := model{screen: screenProject, repo: "/tmp/repo", stored: s, at: 0, rows: []row{{repo: "/tmp/repo"}}}
-	body, _ := m.projectView()
-	for line := range strings.SplitSeq(body, "\n") {
-		if strings.Contains(line, "Agent") && !strings.Contains(line, "at once") {
-			t.Errorf("Agent row does not show agent values: %q", line)
-		}
-		if strings.Contains(line, "Work") && !strings.Contains(line, "checks:") {
-			t.Errorf("Work row does not show work values: %q", line)
+	got := model{repo: "/tmp/repo", stored: s}.summary()
+	if len(got) != len(sectionNames) {
+		t.Fatalf("%d summaries for %d sections", len(got), len(sectionNames))
+	}
+	for section, want := range map[screen]string{
+		screenBoard: "KAN on", screenStates: "Por hacer", screenAgent: "2 at once", screenRepositories: "this one",
+		screenWork: "checks: make check", screenPublish: "owner/app", screenHours: "any time",
+	} {
+		if text := strings.Join(got[section-screenBoard], "\n"); !strings.Contains(text, want) {
+			t.Errorf("%s = %q, want %q", sectionNames[section], text, want)
 		}
 	}
 }

@@ -5567,7 +5567,20 @@ publish:
 
 `sortie ui [folder]` is a terminal interface for your projects. `sortie` alone opens it too, in a terminal and a folder without a `WORKFLOW.md`. Inside a Git repository it opens that project, or starts its setup when it has none. A folder with several repositories in it can be a project too; see Repositories below. `sortie setup` is an earlier name of the same command.
 
-Use Continue and Back to navigate. Enter opens a searchable list on a choice, including state roles and models sorted by provider. Type to filter, Enter to select or Esc to cancel. On completion, Enter opens the summary and Esc exits. Start daemon previews eligible issues before confirmation; Stop daemon stops only this project. Both actions also use `s`.
+**Moving around.** The keys are the same on every screen, and the last line shows the ones that apply:
+
+| Key | What it does |
+| --- | --- |
+| Up, Down, or Tab | Move between the questions and the buttons. |
+| Left, Right | Change a choice. |
+| Enter | Open a choice as a list to search, press a button, or go on from a text. |
+| `ctrl+u` | Clear a text. |
+| Esc | Go back, or cancel. |
+| F1, or `?` outside of a text | Explain the keys and the symbols. |
+
+The menu shows the open section (`▸`), the ones that are answered (`✓`), and the ones that are pending (`○`). A terminal narrower than 84 columns or lower than 22 lines gets it in one line. Required questions have a `*`, a problem appears next to its question, and **Advanced options** opens the questions few projects need. Set `NO_COLOR=1` to do without colors; nothing depends on them alone.
+
+When the setup is complete, View summary opens the project and Exit leaves. Start daemon previews eligible issues before confirmation; Stop daemon stops only this project. Both actions also use `s`.
 
 Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them after validation, using the tracker prefix for other boards. Saved settings take precedence. In Work, Active sprint supplies `sprint in openSprints()`; Custom accepts advanced JQL.
 
@@ -5616,7 +5629,7 @@ Each issue gets a folder with a worktree of every repository in use, placed to e
 
 A repository that appears later in the general folder is announced when you open the project, and is not used until you say so. While issues still have a workspace, the repositories in use cannot be changed, because those workspaces hold the old ones; the interface names them.
 
-**A proposal from an agent.** For a new project, Agent comes before Work. On the first visit to Work, or with several repositories the first time you open each editable one, Sortie asks automatically using the selected model (or OpenCode’s choice for `build` if left blank). Use `ctrl+a` to ask again or when editing a saved project. This asks OpenCode for the shared branch, the install command, the checks, and, when the repository has none, a GitHub Actions workflow. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
+**Suggest with AI.** In Work, or in each repository when there are several, press **Suggest with AI** (or `ctrl+a`) when you want an agent to find the commands. It never starts by itself. It uses the model you chose in Agent, or OpenCode's choice for `build` if you left it blank. The screen shows how long it has taken, five minutes at most, and Esc cancels it. Then your answers and the suggested ones are shown together: use them, or keep yours. It asks OpenCode for the shared branch, the install command, the checks, and, when the repository has none, a GitHub Actions workflow. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
 
 **Project variables.** Each issue is worked on in its own folder, and published from a temporary one, so a file next to your repository is not next to them. When a script or a Git hook needs such a file, or any other setting, give it a variable in the Work section:
 

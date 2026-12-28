@@ -65,7 +65,7 @@ func (m *model) enterRepositories() tea.Cmd {
 			r.Branch, r.Install, r.Checks, r.CIRepository = s.Branch, s.Install, s.Checks, s.CIRepository
 		}
 	}
-	m.screen, m.at, m.form = screenRepositories, 0, form{}
+	m.screen, m.at, m.form, m.reached = screenRepositories, 0, form{}, max(m.reached, screenRepositories)
 	m.offerContinue()
 	return nil
 }
@@ -164,9 +164,6 @@ func (m *model) repositoriesKey(key string) tea.Cmd {
 	case "enter":
 		m.which, m.screen = m.at, screenRepository
 		m.form = form{fields: m.fields(screenRepository)}
-		if r := m.list[m.which]; r.Use == project.UseEdit && r.Checks == "" && !m.asked[r.Source] {
-			return m.askAdvice()
-		}
 	case "u", "d":
 		to := m.at + map[string]int{"u": -1, "d": 1}[key]
 		if to >= 0 && to < len(m.list) {
@@ -247,43 +244,6 @@ func (m model) sectionTitle() string {
 		return "Add another folder"
 	}
 	return sectionNames[m.screen]
-}
-
-func (m model) repositoriesView() (body, help string) {
-	var lines []string
-	order := 0
-	line := func(at int, text, rest string) {
-		if m.at == at && m.navigation == 0 {
-			lines = append(lines, selectedStyle.Render("> "+text)+" "+rest)
-		} else {
-			lines = append(lines, "  "+text+" "+rest)
-		}
-	}
-	for i, r := range m.list {
-		number, where := "  ", ""
-		if r.Use == project.UseEdit {
-			order++
-			number = fmt.Sprintf("%d.", order)
-		}
-		name := r.Source
-		if rel, err := filepath.Rel(m.repo, r.Source); err == nil && filepath.IsLocal(rel) && rel != "." {
-			name = rel
-		}
-		switch problem := r.Problem(); {
-		case r.Use == project.UseNone:
-		case problem != "" && !m.single():
-			where = errorStyle.Render(problem)
-		default:
-			where = r.Branch
-			if r.Use == project.UseEdit && r.Checks != "" {
-				where += ", checks: " + r.Checks
-			}
-		}
-		line(i, fmt.Sprintf("%s %-28s %-10s", number, name, r.Use), where)
-	}
-	line(len(m.list), "   Add another folder", "")
-	help = "Each issue gets a copy of every repository in use, placed as they are on this computer. Sortie publishes the ones it changed in this order, each after the CI of the one before: put first the one the others need."
-	return strings.Join(lines, "\n"), help
 }
 
 // summary names the repositories in use, in order.

@@ -1,12 +1,12 @@
 package setup
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+
+	"github.com/sortie-ai/sortie/internal/project"
 )
 
 type field struct {
@@ -17,11 +17,57 @@ type field struct {
 	none             string   // how a choice with an empty value reads
 	typed            string   // what is being looked for among the choices
 	secret           bool     // the value is not shown
+
+	group    string   // heading it goes under
+	note     []string // lines that always follow it
+	must     bool     // needed, but checked elsewhere
+	button   bool     // it is pressed, and has no value
+	advanced bool     // shown only when the person asks for it
+	on       string   // key of the question that decides whether it is asked
+	when     []string // values of that question for which it is
 }
 
 type form struct {
 	fields []field
 	at     int
+	open   bool // the advanced questions are shown
+}
+
+// asked reports whether the other answers leave the question open.
+func (f form) asked(q field) bool { return q.on == "" || slices.Contains(q.when, f.value(q.on)) }
+
+func (f form) shown(q field) bool { return f.asked(q) && (f.open || !q.advanced) }
+
+func (f form) first() int { return max(0, slices.IndexFunc(f.fields, f.shown)) }
+
+func (f form) last() int {
+	for i := len(f.fields) - 1; i > 0; i-- {
+		if f.shown(f.fields[i]) {
+			return i
+		}
+	}
+	return 0
+}
+
+// required reports whether the question needs an answer now.
+func (f form) required(q field) bool {
+	if q.key == keyChecks && f.value(keyUse) == project.UseRead {
+		return false
+	}
+	return !q.optional || q.must
+}
+
+// about returns the question a problem is about, or -1.
+func (f form) about(problem string) int {
+	lower := strings.ToLower(problem)
+	return slices.IndexFunc(f.fields, func(q field) bool {
+		if q.button || !f.asked(q) {
+			return false
+		}
+		label := strings.ToLower(q.label)
+		return strings.HasPrefix(lower, label+": ") || lower == "fill in "+label || strings.Contains(lower, "schedule."+q.key) ||
+			q.key == keyFilter && strings.HasPrefix(lower, "extra filter: ")
+	})
 }
 
 func (f form) value(key string) string {
@@ -43,7 +89,7 @@ func (f *form) set(key, value string) {
 
 func (f form) problem() string {
 	for _, field := range f.fields {
-		if !field.optional && strings.TrimSpace(field.value) == "" {
+		if !field.optional && f.asked(field) && strings.TrimSpace(field.value) == "" {
 			return field.label + ": fill in this field"
 		}
 	}
@@ -52,11 +98,18 @@ func (f form) problem() string {
 
 func (f *form) move(step int) {
 	f.fields[f.at].typed = ""
-	f.at = (f.at + step + len(f.fields)) % len(f.fields)
+	for range f.fields {
+		if f.at = (f.at + step + len(f.fields)) % len(f.fields); f.shown(f.fields[f.at]) {
+			return
+		}
+	}
 }
 
 func (f *form) edit(msg tea.Msg) {
 	field := &f.fields[f.at]
+	if field.button {
+		return
+	}
 	var text string
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
@@ -101,31 +154,4 @@ func (f *form) edit(msg tea.Msg) {
 	if i := slices.IndexFunc(field.choices, func(choice string) bool { return strings.Contains(strings.ToLower(choice), wanted) }); i >= 0 {
 		field.value, field.typed = field.choices[i], wanted
 	}
-}
-
-func (f form) view() (body, help string) {
-	lines := make([]string, len(f.fields))
-	for i, field := range f.fields {
-		value := field.value
-		if field.secret {
-			value = strings.Repeat("*", min(len([]rune(value)), 24))
-		}
-		if value == "" && field.none != "" {
-			value = field.none
-		}
-		marker, style := "  ", lipgloss.NewStyle()
-		if i == f.at {
-			marker, style, help = "> ", selectedStyle, field.help
-			if len(field.choices) > 0 {
-				value = "< " + value + " >"
-				if field.typed != "" {
-					value += "  (typed: " + field.typed + ")"
-				}
-			} else {
-				value += "_"
-			}
-		}
-		lines[i] = style.Render(fmt.Sprintf("%s%-18s %s", marker, field.label, value))
-	}
-	return strings.Join(lines, "\n"), help
 }
