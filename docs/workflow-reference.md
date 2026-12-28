@@ -1717,7 +1717,7 @@ Before a reason leaves Sortie, Sortie removes control characters, replaces bytes
 
 | Destination | What it receives |
 | ----------- | ---------------- |
-| `tracker_comment` | Sortie's usual comment, a blank line, and the reason. |
+| `tracker_comment` | Sortie's usual comment, a blank line, and the reason. With a [`questions.mode`](#213-questions-questions-to-an-expert), a `blocked` run's comment leaves the reason out, also from a template. |
 | `slack` | Sortie's usual text, a blank line, and the reason. |
 | `telegram` | The same text as Slack, cut to Telegram's 4096-character limit. |
 | `discord` | The same text as Slack, cut to Discord's 2000-character limit. |
@@ -2110,7 +2110,7 @@ questions:
 | `direct` | Goes to the expert in a comment at once. | Only you see it. |
 | `owner` | A comment on the issue, for one person who answers everything. It mentions `expert` when there is one; otherwise any person can answer. | The same. |
 
-You see, approve, and answer questions in [`sortie ui`](#47-sortie-ui--set-up-and-switch-on-projects), or through [the API](#get-apiv1questions). A question that waits for you leaves no comment on the issue: the board only shows it in the waiting state.
+You see, approve, and answer questions in [`sortie ui`](#47-sortie-ui--set-up-and-switch-on-projects), or through [the API](#get-apiv1questions). A question that waits for you is in no comment on the issue, not even in the one that reports the end of a session: the board only shows the issue in the waiting state. The other [notification destinations](#211-notifications-operator-notification-backends) do receive it, so point them at people who may read it.
 
 The agent asks by writing `blocked` on the first line of `.sortie/status`. With `review` or `direct`, the second line is `business` or `technical`, and the question follows; 1024 bytes in total. A question with any other second line is technical, so one that nobody classified never reaches the expert. Tell the agent so in the prompt template:
 

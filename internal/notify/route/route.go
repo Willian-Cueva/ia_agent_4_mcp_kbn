@@ -343,8 +343,9 @@ func (d Delivery) EventType() domain.EventType {
 // waits for all sends, and returns one outcome per destination:
 // tracker_comment first, then the notifications entries by index. A
 // destination whose templates cover the event sends the template's text;
-// every other destination sends the built-in text. An empty delivery
-// returns nil without sending.
+// every other destination sends the built-in text. Agent text marked private
+// is not in what tracker_comment sends. An empty delivery returns nil without
+// sending.
 func (d Delivery) Deliver(ctx context.Context) Outcomes {
 	if d.Empty() {
 		return nil
@@ -353,11 +354,15 @@ func (d Delivery) Deliver(ctx context.Context) Outcomes {
 	outcomes := make(Outcomes, len(d.targets))
 	var wg sync.WaitGroup
 	for i, t := range d.targets {
+		n := d.notification
+		if t.kind == domain.TrackerCommentKind && n.Message.AgentTextPrivate {
+			n.Message.AgentText = ""
+		}
 		wg.Go(func() {
 			outcomes[i] = Outcome{
 				Destination: t.destination,
 				Kind:        t.kind,
-				Err:         sendTo(ctx, t.notifier, t.templates, d.notification, d.logger),
+				Err:         sendTo(ctx, t.notifier, t.templates, n, d.logger),
 			}
 		})
 	}

@@ -28,8 +28,10 @@ type sessionEvent struct {
 	Agent      string
 
 	// AgentText is the agent's stop statement after publicStatement, empty
-	// when there is none.
-	AgentText string
+	// when there is none. AgentTextPrivate keeps it out of a comment on the
+	// issue.
+	AgentText        string
+	AgentTextPrivate bool
 }
 
 // notification builds the event for t reporting facts. severity overrides
@@ -44,7 +46,7 @@ func (s sessionEvent) notification(t domain.EventType, severity string, facts do
 		Attempt:    s.Attempt,
 		Agent:      s.Agent,
 	}, facts)
-	n.Message.AgentText = s.AgentText
+	n.Message.AgentText, n.Message.AgentTextPrivate = s.AgentText, s.AgentTextPrivate
 	return n
 }
 

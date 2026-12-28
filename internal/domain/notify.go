@@ -200,6 +200,10 @@ type NotificationMessage struct {
 	// carries it under its own key; it is empty on agent.message.
 	AgentText string
 
+	// AgentTextPrivate keeps AgentText out of a comment on the issue. Every
+	// other destination still gets it.
+	AgentTextPrivate bool
+
 	// Facts is the content of an orchestrator event. It is nil on
 	// agent.message.
 	Facts MessageFacts

@@ -1668,7 +1668,7 @@ Minimum endpoints:
   - Lists the questions agents left that nobody has answered, oldest first: `issue_identifier`, `display_identifier`, `title`, `url`, `waits_for` (`approval`, `owner`, or `expert`), `text`, and `asked_at`. The event loop lists the open parks; the store holds the stage and the text.
 
 - `POST /api/v1/questions/{identifier}`
-  - Applies `action` to the question asked at `asked_at`: `approve`, with an optional edited `text`, sends one that waits for approval to the expert; `reject` returns it to the agent with `text`; `answer` gives the agent `text` at any stage. An action never applies to a question other than the one asked at `asked_at`, and of two actions on one question only the first applies.
+  - Applies `action` to the question asked at `asked_at`: `approve`, with an optional edited `text`, sends one that waits for approval to the expert; `reject` returns it to the agent with `text`; `answer` gives the agent `text` at any stage. An action never applies to a question other than the one asked at `asked_at`, and one that no longer applies to the stage of the question changes nothing: after an answer or a rejection, no other does.
   - `400` `invalid_request`, `404` `question_not_waiting`, `500` `questions_failed`, and `503` `questions_unavailable` change nothing.
   - Sortie's HTTP server has no authentication, so anyone who can reach it can approve and answer questions. A deployment that others can reach must sit behind a reverse proxy with authentication or a VPN.
 
