@@ -1518,7 +1518,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 				Run:            run,
 				ObservedState:  observed,
 				Reason:         parkReasonSetupBlocked,
-				Label:          params.HandoffParkingLabel,
+				Label:          cmp.Or(params.HandoffParkingLabel, defaultHandoffParkingLabel),
 				Store:          params.Store,
 				TrackerAdapter: params.TrackerAdapter,
 				Metrics:        metrics,

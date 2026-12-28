@@ -203,9 +203,10 @@ type WorkerResult struct {
 	StartedAt time.Time
 
 	// ObservedIssueState is the most recent tracker state a worker refresh
-	// returned. Empty when no refresh returned a state (a posture that does
-	// not drive issue state, or an exit before the first refresh). On a
-	// soft-stop exit it is the previous turn's observation, because the
+	// returned, or, when workspace preparation failed, the state this run
+	// moved the issue to and no read contradicted. Empty when neither is
+	// known (a posture that does not drive issue state, or another exit
+	// before the first refresh). On a soft-stop exit it is the previous turn's observation, because the
 	// status-file check precedes that turn's refresh. Tested for a terminal
 	// state ahead of the dispatch-time snapshot; not used for active-state
 	// classification.
@@ -858,6 +859,10 @@ func RunWorkerAttempt(ctx context.Context, issue domain.Issue, attempt *int, dep
 		return
 	}
 
+	// movedTo is the state this run moved the issue to, while no later read
+	// showed another one.
+	movedTo := ""
+
 	// Move the issue to the in-progress state before workspace prep.
 	// Failure is non-fatal. A dispatch that does not drive issue state
 	// changes none, so it is suppressed there.
@@ -881,6 +886,7 @@ func RunWorkerAttempt(ctx context.Context, issue domain.Issue, attempt *int, dep
 					slog.String("in_progress_state", cfg.Tracker.InProgressState),
 				)
 				deps.Metrics.IncDispatchTransitions(outcomeSuccess)
+				movedTo = cfg.Tracker.InProgressState
 				if deps.OnIssueRead != nil {
 					readStartedAt := time.Now()
 					reads, readErr := deps.TrackerAdapter.FetchIssueStatesAndLabelsByIDs(ctx, []string{issue.ID})
@@ -890,6 +896,10 @@ func RunWorkerAttempt(ctx context.Context, issue domain.Issue, attempt *int, dep
 						)
 					} else if read, ok := reads[issue.ID]; ok {
 						deps.OnIssueRead(issue.ID, read, readStartedAt)
+						// A tracker that answers late still names the old state.
+						if read.State != "" && !strings.EqualFold(read.State, issue.State) {
+							movedTo = ""
+						}
 					}
 				}
 			}
@@ -1012,18 +1022,20 @@ func RunWorkerAttempt(ctx context.Context, issue domain.Issue, attempt *int, dep
 		cancelledAtEnding = ctx.Err() != nil
 		if err != nil {
 			report(WorkerResult{
-				IssueID:          issue.ID,
-				Identifier:       issue.Identifier,
-				ExitKind:         exitKindAtEnding(ctx, cancelledAtEnding),
-				Error:            fmt.Errorf("workspace preparation: %w", err),
-				AgentAdapter:     agentKind,
-				Attempt:          attempt,
-				SSHHost:          deps.SSHHost,
-				Usage:            localUsage,
-				UsageMeasured:    localMeasured,
-				UnaccountedTurns: localUnaccounted,
-				ModelName:        localModelName,
-				APIRequestCount:  localRequestCount,
+				IssueID:    issue.ID,
+				Identifier: issue.Identifier,
+				ExitKind:   exitKindAtEnding(ctx, cancelledAtEnding),
+				Error:      fmt.Errorf("workspace preparation: %w", err),
+				// A park of this run must not take its own move for a person's.
+				ObservedIssueState: movedTo,
+				AgentAdapter:       agentKind,
+				Attempt:            attempt,
+				SSHHost:            deps.SSHHost,
+				Usage:              localUsage,
+				UsageMeasured:      localMeasured,
+				UnaccountedTurns:   localUnaccounted,
+				ModelName:          localModelName,
+				APIRequestCount:    localRequestCount,
 			})
 			return
 		}

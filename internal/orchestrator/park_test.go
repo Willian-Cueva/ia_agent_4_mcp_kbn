@@ -1097,7 +1097,7 @@ func TestSetupBlockedParksAtTheFirstFailure(t *testing.T) {
 			IssueID: issueID, Identifier: "PROJ-SETUP", ExitKind: WorkerExitError, AgentAdapter: "mock", UnstartedResumeID: "ses-1",
 			Error: fmt.Errorf("workspace preparation: %w", &workspace.HookError{Op: "run", ExitCode: 1, Output: output, Err: errors.New("exit status 1")}),
 		}, HandleWorkerExitParams{
-			Store: store, MaxRetryBackoffMS: 300_000, OnRetryFire: noopRetryFire, Logger: discardLogger(), HandoffParkingLabel: "needs-human",
+			Store: store, MaxRetryBackoffMS: 300_000, OnRetryFire: noopRetryFire, Logger: discardLogger(),
 			NowFunc: func() time.Time { return baseTime.Add(time.Minute) },
 		})
 		state.TrackerOpsWg.Wait()

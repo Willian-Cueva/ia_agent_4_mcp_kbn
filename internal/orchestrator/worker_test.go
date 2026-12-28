@@ -10104,3 +10104,52 @@ func TestRunWorkerAttempt_VerificationAmountsAddToWorkingSessionAmounts(t *testi
 		})
 	}
 }
+
+// A run that moved its issue and lost the read after it names the state it
+// moved the issue to, so that a park of that run does not take the move for the
+// act of a person.
+func TestRunWorkerAttempt_BlockedSetupNamesTheStateItMovedTo(t *testing.T) {
+	t.Parallel()
+
+	const inProgress = "In Progress"
+	for name, tt := range map[string]struct {
+		read map[string]domain.IssueStateAndLabels
+		err  error
+		want string
+	}{
+		"the read failed":         {err: errors.New("no network"), want: inProgress},
+		"the read found no issue": {want: inProgress},
+		"the read came too early": {read: map[string]domain.IssueStateAndLabels{workerTestIssue().ID: {State: workerTestIssue().State}}, want: inProgress},
+		"the read worked":         {read: map[string]domain.IssueStateAndLabels{workerTestIssue().ID: {State: "Doing"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := defaultWorkerConfig(t.TempDir())
+			cfg.Tracker.InProgressState = inProgress
+			cfg.Hooks.AfterCreate = "echo 'sortie-blocked: free the branch'; exit 1"
+			ec := newExitCapture()
+			RunWorkerAttempt(context.Background(), workerTestIssue(), nil, WorkerDeps{
+				TrackerAdapter: &mockTrackerAdapter{
+					fetchStatesAndLabelsFn: func(context.Context, []string) (map[string]domain.IssueStateAndLabels, error) {
+						return tt.read, tt.err
+					},
+				},
+				AgentAdapter:           &mockAgentAdapter{},
+				ConfigFunc:             func() config.ServiceConfig { return cfg },
+				PromptTemplateByIDFunc: func(string) *prompt.Template { return mustParseTemplate(t, "work") },
+				OnEvent:                func(string, domain.AgentEvent) {},
+				OnIssueRead:            func(string, domain.IssueStateAndLabels, time.Time) {},
+				OnExit:                 ec.onExit,
+				Logger:                 discardLogger(),
+			})
+			result := ec.waitResult(t)
+			if setupBlockerOf(result.Error) != "free the branch" {
+				t.Fatalf("Error = %v, want a blocked setup", result.Error)
+			}
+			if result.ObservedIssueState != tt.want {
+				t.Errorf("ObservedIssueState = %q, want %q", result.ObservedIssueState, tt.want)
+			}
+		})
+	}
+}
