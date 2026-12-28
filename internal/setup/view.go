@@ -151,20 +151,31 @@ func (m model) View() tea.View {
 	return view
 }
 
-// compose lays the screen out for the size of the terminal. It also returns
-// how far the panel can be scrolled.
-func (m model) compose() (content string, most int) {
-	width := unmeasured
+// layout returns the width of the screen, whether it is of a section, and
+// whether the menu goes beside the panel.
+func (m model) layout() (width int, inSection, side bool) {
+	width = unmeasured
 	if m.width > 0 {
 		width = min(max(m.width, 30), widest)
 	}
-	inSection := m.screen >= screenBoard || m.screen == screenAdvice
-	side := inSection && !m.help && width >= menuFrom && (m.height == 0 || m.height >= menuHeight)
-	panel := width
-	if side {
-		panel -= menuWidth + 1
-	}
+	inSection = m.screen >= screenBoard || m.screen == screenAdvice
+	return width, inSection, inSection && !m.help && width >= menuFrom && (m.height == 0 || m.height >= menuHeight)
+}
 
+// panelWidth returns how long the lines of the panel can be.
+func (m model) panelWidth() int {
+	width, _, side := m.layout()
+	if side {
+		width -= menuWidth + 1
+	}
+	return width - 4
+}
+
+// compose lays the screen out for the size of the terminal. It also returns
+// how far the panel can be scrolled.
+func (m model) compose() (content string, most int) {
+	width, inSection, side := m.layout()
+	panel := m.panelWidth() + 4
 	p := m.page(panel - 4)
 	top := []string{m.header(width), ""}
 	if inSection && !side && !m.help {
@@ -215,7 +226,7 @@ func (m model) compose() (content string, most int) {
 	if p.to-first > rows {
 		first = min(p.from-1, p.to-rows+1)
 	}
-	if m.help || m.screen == screenAdvice {
+	if m.help || m.screen == screenAdvice || m.screen == screenQuestion || m.screen == screenIssues {
 		first = min(m.scroll, most)
 	}
 	body := box(p.title, fit(p.lines, first, rows), panel)
@@ -280,7 +291,11 @@ func (m model) header(width int) string {
 	if r.err != nil || r.status.Problem != "" {
 		text = "needs attention" // the summary says what is wrong
 	}
-	return lipgloss.NewStyle().MaxWidth(width).Render(left + "  " + style.Render(r.mark()+" "+text))
+	left += "  " + style.Render(r.mark()+" "+text)
+	if count, yours := r.count(); yours {
+		left += "  " + warnStyle.Render("Questions: "+count)
+	}
+	return lipgloss.NewStyle().MaxWidth(width).Render(left)
 }
 
 // section returns the one the screen belongs to.
@@ -335,8 +350,12 @@ func (m model) steps(width int) string {
 // buttons returns the actions of the screen. The last one leaves it.
 func (m model) buttons() []string {
 	switch m.screen {
-	case screenHome, screenProject:
+	case screenHome, screenProject, screenQuestions, screenIssues:
 		return nil
+	case screenQuestion:
+		return m.questionActions()
+	case screenWrite:
+		return []string{"Send", "Back"}
 	case screenComplete:
 		return []string{"View summary", "Exit"}
 	case screenStart:
@@ -381,6 +400,14 @@ func (m model) page(width int) page {
 		p = m.startPage(width)
 	case screenAdvice:
 		p = m.advicePage(width)
+	case screenQuestions:
+		p = m.questionsPage(width)
+	case screenQuestion:
+		p = m.questionPage(width)
+	case screenWrite:
+		p = m.writePage(width)
+	case screenIssues:
+		p = m.issuesPage(width)
 	case screenFolder:
 		p = m.formPage(width)
 		p.title = "Add a project"
@@ -397,7 +424,7 @@ func (m model) page(width int) page {
 			p.title = fmt.Sprintf("Step %d of %d: %s", m.screen-screenBoard+1, len(sectionNames), p.title)
 		}
 	}
-	if m.navigation > 0 && m.screen != screenComplete && m.screen != screenStart && m.screen != screenAdvice {
+	if m.navigation > 0 && m.screen != screenQuestion && m.screen != screenWrite && m.screen != screenComplete && m.screen != screenStart && m.screen != screenAdvice {
 		p.keys, p.help = "↑↓ move   ←→ other button   Enter select   Esc back   ? help", ""
 	}
 	return p
@@ -592,6 +619,9 @@ func (m model) homePage(width int) page {
 	for i, row := range m.rows {
 		text, style := row.state(time.Now())
 		p.add(i == m.at, filepath.Base(row.repo), row.mark()+" "+text, style, width)
+		if count, yours := row.count(); yours {
+			p.text("Questions: "+count, 2, warnStyle, width)
+		}
 		if row.settings.Project != "" {
 			p.text(row.settings.Project+" on "+row.settings.Endpoint, 2, dimStyle, width)
 		}
@@ -627,12 +657,28 @@ func (m model) projectPage(width int) page {
 		p.add(false, "Dashboard", fmt.Sprintf("http://127.0.0.1:%d", s.Port), plainStyle, width)
 		p.add(false, "Log", "journalctl --user -f -u "+service.Unit(m.repo), plainStyle, width)
 	}
+	questions, questionsStyle := "none", plainStyle
+	if count, yours := status.count(); count != "" {
+		if questions = count; yours {
+			questionsStyle = warnStyle
+		}
+	} else if status.off() != "" {
+		questions, questionsStyle = "-", dimStyle
+	}
+	p.add(m.at == atQuestions, "Questions", questions, questionsStyle, width)
+	p.add(m.at == atIssues, "Issues", "at work, waiting, stopped, finished", plainStyle, width)
+	switch m.at {
+	case atQuestions:
+		p.help = "Questions the agents left: the ones you approve before the expert sees them, the ones only you answer, and the ones the expert has."
+	case atIssues:
+		p.help = "Every issue by what happens to it now."
+	}
 	p.lines = append(p.lines, "")
-	if m.at == len(sectionNames) {
+	if m.at == atDaemon {
 		p.from, p.to = len(p.lines), len(p.lines)+1
 		p.help = "Start shows the issues Sortie would take, and asks before it begins. Stop affects only this project."
 	}
-	p.lines = append(p.lines, "  "+button(action, m.at == len(sectionNames)))
+	p.lines = append(p.lines, "  "+button(action, m.at == atDaemon))
 
 	for i, values := range m.summary() {
 		if m.height == 0 || m.height >= 34 || i == 0 {

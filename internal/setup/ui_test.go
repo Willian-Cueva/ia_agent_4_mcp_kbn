@@ -169,6 +169,7 @@ func testOptions(t *testing.T, repo string, services *fakeServices) Options {
 		Check:    func(string) error { return nil },
 		CheckCI:  func(context.Context, project.Settings) error { return nil },
 		Services: services,
+		Live:     &fakeLive{},
 		Newer:    func(context.Context) (string, error) { return "", nil },
 		Update:   func(context.Context, string) error { return nil },
 	}

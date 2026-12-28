@@ -52,6 +52,11 @@ func TestScreensFitTheTerminal(t *testing.T) {
 	base.list = []project.Repository{{Source: repo, Use: project.UseEdit, Branch: "staging", Checks: s.Checks}, {Source: "/srv/a/very/long/path/to/another/repository", Use: project.UseEdit}}
 	base.advice = Advice{Branch: "staging", Install: "npm ci", Checks: s.Checks, Reason: "Because.", CI: strings.Repeat("- run: x\n", 40)}
 	base.advised = screenWork
+	for i := range 12 {
+		base.rows[0].questions = append(base.rows[0].questions, question(fmt.Sprintf("KAN-%d", i), []string{waitsForApproval, waitsForOwner, waitsForExpert}[i%3], strings.Repeat("a long question ", 40)))
+		base.work.Running = append(base.work.Running, Work{Issue: fmt.Sprintf("KAN-%d", i), Title: strings.Repeat("title ", 20), Status: "Running"})
+	}
+	base.question, base.action, base.editor = base.rows[0].questions[0], actionApprove, newEditor(strings.Repeat("a long question ", 40))
 	for i := range 20 {
 		base.ready = append(base.ready, domain.Issue{Identifier: fmt.Sprintf("KAN-%d", i), Title: strings.Repeat("title ", 6)})
 	}
@@ -73,7 +78,7 @@ func TestScreensFitTheTerminal(t *testing.T) {
 			case s == screenHome:
 				stops = len(m.rows) + 1
 			case s == screenProject:
-				stops = len(sectionNames) + 1
+				stops = atDaemon + 1
 			case s >= screenBoard || s == screenFolder:
 				stops = 12
 			}
@@ -89,7 +94,7 @@ func TestScreensFitTheTerminal(t *testing.T) {
 						t.Fatalf("screen %d is wider than %v:\n%s", s, size, text)
 					}
 				}
-				if s != screenStart && s != screenComplete && s != screenAdvice && !strings.Contains(text, "> ") {
+				if s != screenStart && s != screenQuestion && s != screenWrite && s != screenIssues && s != screenComplete && s != screenAdvice && !strings.Contains(text, "> ") {
 					t.Fatalf("screen %d hides what is selected at %v:\n%s", s, size, text)
 				}
 				for _, button := range d.m.(model).buttons() {

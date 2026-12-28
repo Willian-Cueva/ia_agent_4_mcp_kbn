@@ -65,6 +65,7 @@ type Options struct {
 	// CheckCI reads the CI of the project's shared branch, or returns ErrNoCI.
 	CheckCI  func(context.Context, project.Settings) error
 	Services Services
+	Live     Live // the projects that are running
 
 	// Newer returns the version of a newer release, or an empty text.
 	Newer func(context.Context) (string, error)
@@ -97,6 +98,10 @@ const (
 	screenStart // confirms what switching on would start
 	screenComplete
 	screenAdvice // shows what the configuration agent proposes
+	screenQuestions
+	screenQuestion
+	screenWrite // the text that goes with what is done about a question
+	screenIssues
 
 	// The sections of a project. A new one goes through them in this order.
 	screenBoard
@@ -173,6 +178,9 @@ type row struct {
 	settings project.Settings
 	status   service.Status
 	err      error
+
+	questions    []Question // that wait, while the project is running
+	questionsErr error
 }
 
 type model struct {
@@ -207,6 +215,15 @@ type model struct {
 	advised               screen         // the one the advice is for
 	scroll                int            // first line shown of the advice or the help
 	ready                 []domain.Issue // what switching on would start
+
+	question Question // the one that is open
+	action   string   // what is being written for it
+	editor   editor
+
+	work        State // the issues of the open project
+	workErr     error
+	finished    []domain.Issue
+	finishedErr error
 
 	busy, problem, notice string
 	job                   int                // the work whose result is awaited
@@ -279,6 +296,7 @@ func (m model) look() tea.Msg {
 		if rows[i].settings, rows[i].err = project.Load(repo); rows[i].err == nil {
 			rows[i].status, rows[i].err = m.opts.Services.Status(m.ctx, repo)
 		}
+		rows[i].readQuestions(m.ctx, m.opts.Live)
 	}
 	return lookedMsg{rows: rows}
 }
@@ -983,7 +1001,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.screen == screenHome {
 			m.at = min(m.at, len(m.rows))
 		}
+		if m.screen == screenQuestions {
+			m.at = min(m.at, max(0, len(m.listed())-1))
+		}
+	case workMsg:
+		if msg.repo == m.repo {
+			m.work, m.workErr = msg.state, msg.err
+		}
 	case tickMsg:
+		if m.screen == screenIssues && m.current().status.On {
+			return m, tea.Batch(m.look, m.readWork, m.tick())
+		}
 		return m, tea.Batch(m.look, m.tick())
 	case secondMsg:
 		if m.cancel != nil {
@@ -994,6 +1022,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if m.picker != nil {
 			m.pickKey("", msg.Content)
+			return m, nil
+		}
+		if m.screen == screenWrite && m.navigation == 0 && m.busy == "" && !m.help {
+			m.editor.insert(msg.Content)
 			return m, nil
 		}
 		if m.navigation == 0 && m.busy == "" && !m.help && len(m.form.fields) > 0 && m.inForm() {
@@ -1071,6 +1103,9 @@ func (m *model) selected(key string, n int) bool {
 
 // typing reports whether a letter is part of an answer.
 func (m *model) typing() bool {
+	if m.screen == screenWrite {
+		return m.navigation == 0
+	}
 	return m.inForm() && m.navigation == 0 && len(m.form.fields) > 0 && !m.form.fields[m.form.at].button && len(m.form.fields[m.form.at].choices) == 0
 }
 
@@ -1110,6 +1145,14 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return m.projectKey(key)
 	case screenStart, screenComplete, screenAdvice:
 		return m.buttonsKey(key)
+	case screenQuestions:
+		return m.questionsKey(key)
+	case screenQuestion:
+		return m.questionKey(key)
+	case screenWrite:
+		return m.writeKey(msg)
+	case screenIssues:
+		return m.issuesKey(key)
 	}
 
 	first, last, at := m.form.first(), m.form.last(), &m.form.at
@@ -1279,7 +1322,7 @@ func (m *model) current() row {
 }
 
 func (m *model) projectKey(key string) tea.Cmd {
-	if m.selected(key, len(sectionNames)+1) {
+	if m.selected(key, atDaemon+1) {
 		return nil
 	}
 	ctx, repo, stored := m.ctx, m.repo, m.stored
@@ -1287,6 +1330,13 @@ func (m *model) projectKey(key string) tea.Cmd {
 	case "enter":
 		if m.at < len(sectionNames) {
 			return m.enter(screenBoard + screen(m.at))
+		}
+		if m.at == atQuestions {
+			m.screen, m.at = screenQuestions, 0
+			return nil
+		}
+		if m.at == atIssues {
+			return m.openIssues()
 		}
 		fallthrough
 	case "s":

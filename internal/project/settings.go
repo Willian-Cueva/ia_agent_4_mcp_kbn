@@ -107,10 +107,12 @@ type Settings struct {
 	QueryFilter  string      `json:"query_filter"`           // the tracker's filter for the three above
 
 	Expert       string            `json:"expert,omitempty"`
-	Branch       string            `json:"branch"`              // shared branch on origin
-	Install      string            `json:"install,omitempty"`   // shell command run in every new worktree
-	Checks       string            `json:"checks"`              // shell command run before a publish
-	Variables    map[string]string `json:"variables,omitempty"` // for the agent, Install, Checks, and the hooks of the repository
+	QuestionMode string            `json:"question_mode,omitempty"` // who answers, as in the workflow; empty asks Expert everything
+	MinorDoubts  bool              `json:"minor_doubts,omitempty"`  // the agent settles small technical ones itself
+	Branch       string            `json:"branch"`                  // shared branch on origin
+	Install      string            `json:"install,omitempty"`       // shell command run in every new worktree
+	Checks       string            `json:"checks"`                  // shell command run before a publish
+	Variables    map[string]string `json:"variables,omitempty"`     // for the agent, Install, Checks, and the hooks of the repository
 	Orchestrator string            `json:"orchestrator,omitempty"`
 	Model        string            `json:"model,omitempty"` // of the orchestrator; empty for its own
 	Instructions string            `json:"instructions,omitempty"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sortie-ai/sortie/internal/domain"
@@ -34,6 +35,10 @@ func (fakeBoard) IssueFilter(f domain.IssueFilter) string {
 
 func (fakeBoard) FetchCandidateIssues(context.Context) ([]domain.Issue, error) {
 	return []domain.Issue{{Identifier: "KAN-1", Title: "First issue"}}, nil
+}
+
+func (fakeBoard) FetchIssuesByStates(_ context.Context, states []string) ([]domain.Issue, error) {
+	return []domain.Issue{{Identifier: "KAN-9", Title: "In " + strings.Join(states, ", ")}}, nil
 }
 
 func (fakeBoard) FindUser(_ context.Context, name string) (domain.TrackerUser, error) {

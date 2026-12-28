@@ -107,6 +107,7 @@ func runInterface(ctx context.Context, args []string, stdout io.Writer) error {
 		Check:    checkRendered,
 		CheckCI:  checkProjectCI,
 		Services: services,
+		Live:     setup.LocalAPI{},
 		Newer: func(ctx context.Context) (string, error) {
 			latest, err := newUpdater().Latest(ctx)
 			if err != nil || !selfupdate.Newer(currentVersion(), latest) {
