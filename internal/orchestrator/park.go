@@ -19,6 +19,7 @@ const (
 	parkReasonHandoffAbsence = "handoff_absence"
 	parkReasonPublishing     = "publishing"     // finished work waits for its publish, not for a person
 	parkReasonPublishFailed  = "publish_failed" // the publish needs a person
+	parkReasonSetupBlocked   = "setup_blocked"  // a hook said that a person has to act first
 
 	unparkTriggerStateChanged     = "state_changed"
 	unparkTriggerLabelRemoved     = "label_removed"
@@ -369,9 +370,13 @@ func parkContextOf(release *ParkedEntry, comments []domain.Comment, posted []str
 			kept = append(kept, c)
 		}
 	}
+	statement := release.Statement
+	if release.Reason == parkReasonSetupBlocked {
+		statement = "" // solved by a person outside the workspace, and no agent said it
+	}
 	return prompt.ParkContext{
 		Reason:     release.Reason,
-		Statement:  release.Statement,
+		Statement:  statement,
 		ParkedAt:   formatWholeSecondUTC(release.ParkedAt),
 		ReleasedAt: formatWholeSecondUTC(release.ReleasedAt),
 		Gesture:    release.ReleaseGesture,

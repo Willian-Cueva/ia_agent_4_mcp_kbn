@@ -167,6 +167,7 @@ func TestIssuesByWhatHappensToThem(t *testing.T) {
 			Parked: []Work{
 				{Issue: "KAN-2", Title: "Two", Status: "Publishing", Reason: "publishing"},
 				{Issue: "KAN-3", Title: "Three", Status: "Parked: not published", Reason: "publish_failed"},
+				{Issue: "KAN-6", Title: "Six", Status: "Parked: the workspace needs a person", Reason: "setup_blocked", Label: "needs-human", Setup: "the branch is taken"},
 				{Issue: "KAN-4", Title: "Four", Status: "Parked: the agent needs a person", Reason: "agent_blocked"},
 			},
 			Held: []Work{{Issue: "KAN-5", Title: "Five", Status: "Waits for KAN-1"}},
@@ -174,7 +175,7 @@ func TestIssuesByWhatHappensToThem(t *testing.T) {
 	}
 	d := opened(t, live, nil)
 	d.choose(atIssues)
-	d.shows("WORKING (1)", "WAITING FOR AN ANSWER (1)", "waits for your approval", "PUBLISHING (1)", "STOPPED (1)", "Parked: not published", "NOT STARTED YET (1)", "Waits for KAN-1", "KAN-9", "In En revisión")
+	d.shows("WORKING (1)", "WAITING FOR AN ANSWER (1)", "waits for your approval", "PUBLISHING (1)", "STOPPED (2)", "Parked: not published", "the branch is taken", "Then remove the label needs-human", "NOT STARTED YET (1)", "Waits for KAN-1", "KAN-9", "In En revisión")
 	d.hides("the agent needs a person")
 
 	// It follows what happens.

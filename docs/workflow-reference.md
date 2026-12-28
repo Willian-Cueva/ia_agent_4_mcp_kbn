@@ -571,6 +571,8 @@ hooks:
 
 > **Note:** `after_create` runs only when Sortie first creates the per-issue workspace directory, so the directory is empty when the clone runs. If `after_create` fails, Sortie removes the directory before the next retry, so a retry also starts from an empty directory. A clone error such as "destination path already exists" or "directory not empty" does not come from this example on the normal path.
 >
+> When trying again cannot help, for example because a branch name is taken, let `after_create` or `before_run` print a line that starts with `sortie-blocked:` followed by what a person has to do, and exit with an error. Sortie then parks the issue at once as `setup_blocked`, under the parking label, instead of trying again until the session budget is used up, and shows the text (up to 1000 characters) in the interface and the dashboard. Once it is solved, remove the label. The hooks that `sortie` writes for a project do this when the branch of an issue is open in another folder or holds commits that are not published.
+>
 > Hooks also run with a restricted environment: an allowlist (including `HOME` and `SSH_AUTH_SOCK`) plus `SORTIE_*` variables. Sortie strips any variable outside that set, such as `GIT_SSH_COMMAND`, so an SSH clone must reach its key through the SSH agent (`SSH_AUTH_SOCK`) or through `~/.ssh` via `HOME`, not through a stripped variable. See Section 6.2 for the full allowlist.
 
 | Field           | Type                           | Required | Default  | Dynamic Reload         | Description                                                                          |
@@ -3168,10 +3170,11 @@ Each record of `parked`, and the `parked` object of the per-issue response, carr
 | `issue_labels`       | array of strings or absent | The issue's labels as read for the park, lowercase and in the tracker's order, without the parking label. `[]` when the issue was read and carries none; omitted while the park holds no read of its labels. Masked. |
 | `state`              | string or absent  | The tracker state observed when the park was recorded; equal to `parked_state`. Omitted while unobserved. Masked. |
 | `dispatched_at`      | string or `null`  | When Sortie dispatched the first run of the pass of the run the park follows, in UTC, as a running row's `dispatched_at` describes it; never the time of the park. Always present. `null` while the park records no run or that run's pass cannot be dated. |
-| `reason`             | string            | `agent_blocked`, `handoff_absence`, `publishing`, or `publish_failed`. |
+| `reason`             | string            | `agent_blocked`, `handoff_absence`, `publishing`, `publish_failed`, or `setup_blocked`. |
 | `parked_state`       | string or absent  | The tracker state observed when the park was recorded, or at the first observation after a park recorded before any read. Omitted while unobserved. Masked. |
 | `label`              | string            | The parking label Sortie applied. |
 | `label_applied`      | boolean           | `true` once a read showed the label on the issue. |
+| `setup_error`        | string or absent  | For `setup_blocked`, what the workspace hook said a person has to resolve. Omitted for every other reason. Masked. |
 | `parked_at`          | string            | When the park was recorded, as an RFC 3339 timestamp in UTC. |
 | `rule_name`          | string or absent  | The dispatch rule of the run the park follows, `default` for `dispatch.default`. Omitted when the workflow-wide fallback routed the run and while the park records no run. |
 | `stage_position`     | object or `null`  | Always present. Where that rule stands on its stage chain, under the rules of a running row's `stage_position`, choosing the chain with the previous rule of the run's stage lineage. `null` while the park records no run. |
@@ -3405,7 +3408,7 @@ A preflight that fails because the workflow file did not load yields no `preflig
 
 | Member | Kind | Value |
 | ------ | ---- | ----- |
-| `reason` | `parked`, `budget_held`, `spend_ceiling_reached` | The row's `reason`: `agent_blocked`, `handoff_absence`, or `publish_failed`; `money_budget`, `token_budget`, or `session_budget`. For a spend ceiling hold, `daily_spend_ceiling`, `weekly_spend_ceiling`, or `monthly_spend_ceiling`. |
+| `reason` | `parked`, `budget_held`, `spend_ceiling_reached` | The row's `reason`: `agent_blocked`, `handoff_absence`, `publish_failed`, or `setup_blocked`; `money_budget`, `token_budget`, or `session_budget`. For a spend ceiling hold, `daily_spend_ceiling`, `weekly_spend_ceiling`, or `monthly_spend_ceiling`. |
 | `label` | `parked` | The row's `label`. |
 | `used_sessions`, `budget_sessions` | `budget_held` with `session_budget` | The row's values. |
 | `used_tokens`, `used_tokens_complete`, `budget_tokens` | `budget_held` with `token_budget` | The row's `used_tokens` and `budget_tokens`. `used_tokens_complete` is `false` exactly when `used_tokens` is a lower bound. |
@@ -3439,7 +3442,7 @@ Items are ordered by `severity` (`critical` before `warning`), then by `since` (
 
 | `kind` | `reason_text` |
 | ------ | ------------- |
-| `parked` | `Parked: the agent needs a person` for `agent_blocked`; `Parked: no evidence of work` for `handoff_absence`; `Parked: not published` for `publish_failed`. An issue parked as `publishing` needs nobody and has no row here. |
+| `parked` | `Parked: the agent needs a person` for `agent_blocked`; `Parked: no evidence of work` for `handoff_absence`; `Parked: not published` for `publish_failed`; `Parked: the workspace needs a person` for `setup_blocked`. An issue parked as `publishing` needs nobody and has no row here. |
 | `budget_held` | `Money budget reached` for `money_budget`; `Token budget reached` for `token_budget`; `Session budget reached` for `session_budget`. |
 | `spend_ceiling_reached` | `Daily spend ceiling reached` for the daily window; `Weekly spend ceiling reached` for the weekly window; `Monthly spend ceiling reached` for the monthly window. |
 | `reaction_escalated` | `CI escalated on #<number>`, `Review comments escalated on #<number>`, `Bot review escalated on #<number>`, `Merge conflict escalated on #<number>`, `Auto-merge escalated on #<number>`, or `Merge completion escalated on #<number>`, by reaction kind. |
@@ -5114,7 +5117,7 @@ The endpoint uses a dedicated `prometheus.Registry` (not the Go default global) 
 | `sortie_poll_cycles_total`                      | Counter   | `result`                    | Poll tick completions (`success`, `error`, `skipped`).         |
 | `sortie_tracker_requests_total`                 | Counter   | `operation`, `result`       | Tracker adapter API calls by operation and result.             |
 | `sortie_handoff_transitions_total`              | Counter   | `result`                    | Handoff-state transition attempts (`success`, `error`, `skipped`, `withheld`). `skipped` covers three suppression causes: the issue had already reached a terminal state, the issue was not in an active state at worker exit, or a withheld verdict's own verification read reported the issue terminal, suppressing the absence-failure recording. `withheld` covers the remaining case: the run's handoff-evidence verdict did not permit the write and its own verification read did not find the issue terminal, so the run is recorded as failed. Recorded only when `tracker.handoff_state` is set. A made stage hop records no result, because it writes no handoff transition. |
-| `sortie_issue_parks_total`                      | Counter   | `reason`                    | Issue park events (`agent_blocked`, `handoff_absence`, `publishing`, `publish_failed`).        |
+| `sortie_issue_parks_total`                      | Counter   | `reason`                    | Issue park events (`agent_blocked`, `handoff_absence`, `publishing`, `publish_failed`, `setup_blocked`).        |
 | `sortie_tool_calls_total`                       | Counter   | `tool`, `result`            | Agent tool call completions by tool and result. `tool` is the name the runtime gives the tool, `{server}.{tool}` for an MCP or dynamic tool, the call's kind when the runtime names none, and `other` when the name holds anything but ASCII letters, digits, `_`, `-`, `.`, and `:`. A command is never a label. |
 | `sortie_poll_duration_seconds`                  | Histogram | —                           | Wall-clock time per poll cycle.                                |
 | `sortie_worker_duration_seconds`                | Histogram | `exit_type`                 | Worker session wall-clock time.                                |
@@ -5819,8 +5822,8 @@ Present as a key on every render, so `{{ .park }}` and `{{ if .park }}` render u
 
 | Field                | Type   | Description                                                                                                                                                                                                                  |
 | -------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.park.reason`       | string | `agent_blocked`, `handoff_absence`, `publishing`, or `publish_failed`.                                                                                                                                                                                        |
-| `.park.statement`    | string | The stop statement of the run the park follows: the reason after `blocked` for `agent_blocked`, and for `handoff_absence` the statement of the declaration whose handoff Sortie withheld. For `publishing`, why the publish failed and which file holds the full output. Empty when that run declared none or the park recorded no run. |
+| `.park.reason`       | string | `agent_blocked`, `handoff_absence`, `publishing`, `publish_failed`, or `setup_blocked`.                                                                                                                                                                                        |
+| `.park.statement`    | string | The stop statement of the run the park follows: the reason after `blocked` for `agent_blocked`, and for `handoff_absence` the statement of the declaration whose handoff Sortie withheld. For `publishing`, why the publish failed and which file holds the full output. Empty for `setup_blocked`, when that run declared none, or when the park recorded no run. |
 | `.park.parked_at`    | string | Park time, RFC 3339 in UTC, whole seconds. Empty when the stored park time cannot be read.                                                                                                                                   |
 | `.park.released_at`  | string | Release time in the same form.                                                                                                                                                                                               |
 | `.park.gesture`      | string | `label_removed`, `state_changed`, or `publish_failed`.                                                                                                                                                                                          |

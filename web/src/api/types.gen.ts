@@ -465,6 +465,7 @@ export interface ParkedEntryResponse {
   parked_state?: string;
   label: string;
   label_applied: boolean;
+  setup_error?: string;
   parked_at: string;
   rule_name?: string;
   stage_position: StagePositionResponse | null;

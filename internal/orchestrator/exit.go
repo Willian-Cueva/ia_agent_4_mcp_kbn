@@ -1501,7 +1501,31 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 			}
 			usageHold = holdUsageLimit(ctx, log, params.Store, state, key, usageReset, now)
 		}
-		if classification.Retryable {
+		setupBlocker := setupBlockerOf(workerResult.Error)
+		if setupBlocker != "" && dispatchPostureForReactionKind(entry.ReactionKind).DrivesIssueState() {
+			// Every try would fail the same way and use up the session budget.
+			observed, _ := resolveTerminalObservation(entry, workerResult)
+			run := followedRun
+			run.HandOver.Statement = setupBlocker
+			if workerResult.UnstartedResumeID != "" {
+				run.HandOver.SessionID, run.HandOver.TemplateID = workerResult.UnstartedResumeID, entry.TemplateID
+			}
+			parkIssue(state, parkIssueParams{
+				IssueID:        workerResult.IssueID,
+				Identifier:     workerResult.Identifier,
+				DisplayID:      entry.Issue.DisplayID,
+				IssueIdentity:  issueIdentityOf(entry.Issue),
+				Run:            run,
+				ObservedState:  observed,
+				Reason:         parkReasonSetupBlocked,
+				Label:          params.HandoffParkingLabel,
+				Store:          params.Store,
+				TrackerAdapter: params.TrackerAdapter,
+				Metrics:        metrics,
+				Logger:         log,
+				Ctx:            ctx,
+			})
+		} else if classification.Retryable {
 			incumbent := retrySlotIncumbent(state, workerResult.IssueID)
 			switch {
 			case usageWaits && params.ReleaseHeld:
@@ -1715,6 +1739,16 @@ func mapExitKindToExitType(kind WorkerExitKind) string {
 	default:
 		return exitTypeError
 	}
+}
+
+// setupBlockerOf returns, masked, what a workspace hook that failed said a
+// person has to resolve; empty when err is no such failure.
+func setupBlockerOf(err error) string {
+	hookErr, ok := errors.AsType[*workspace.HookError](err)
+	if !ok {
+		return ""
+	}
+	return redact.Mask(hookErr.Blocked())
 }
 
 // classifyWorkerError extracts the retry classification from a worker error,

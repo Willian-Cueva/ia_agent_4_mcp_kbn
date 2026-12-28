@@ -1081,3 +1081,60 @@ func TestRewriteUnconfirmedParkLabel_Gates(t *testing.T) {
 		})
 	}
 }
+
+// A hook that says a person has to act first parks the issue at its first
+// failure, and any other failure of a hook is tried again.
+func TestSetupBlockedParksAtTheFirstFailure(t *testing.T) {
+	t.Parallel()
+
+	const issueID = "SETUP"
+	ctx := context.Background()
+	exit := func(output, reactionKind string) (*State, *sqlite.Store) {
+		store := openParkStore(t)
+		state := exitStateWithIssue(t, issueID, "In Progress")
+		state.Running[issueID].ReactionKind = reactionKind
+		HandleWorkerExit(state, WorkerResult{
+			IssueID: issueID, Identifier: "PROJ-SETUP", ExitKind: WorkerExitError, AgentAdapter: "mock", UnstartedResumeID: "ses-1",
+			Error: fmt.Errorf("workspace preparation: %w", &workspace.HookError{Op: "run", ExitCode: 1, Output: output, Err: errors.New("exit status 1")}),
+		}, HandleWorkerExitParams{
+			Store: store, MaxRetryBackoffMS: 300_000, OnRetryFire: noopRetryFire, Logger: discardLogger(), HandoffParkingLabel: "needs-human",
+			NowFunc: func() time.Time { return baseTime.Add(time.Minute) },
+		})
+		state.TrackerOpsWg.Wait()
+		return state, store
+	}
+
+	state, store := exit("cloning\nsortie-blocked: free the branch\n", "")
+	if len(state.RetryAttempts) != 0 || len(state.Claimed) != 0 {
+		t.Errorf("a blocked setup left retries %v and claims %v", state.RetryAttempts, state.Claimed)
+	}
+	rows, err := store.ListParkedIssues(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewState(1000, 4, 0, nil, AgentTotals{})
+	PopulateParked(restarted, rows, discardLogger())
+	for name, s := range map[string]*State{"before the restart": state, "after the restart": restarted} {
+		parked := RuntimeSnapshot(s, baseTime).Parked
+		if len(parked) != 1 || parked[0].Reason != parkReasonSetupBlocked || parked[0].SetupError != "free the branch" || parked[0].Label != "needs-human" || parked[0].ParkedState != "In Progress" {
+			t.Errorf("%s: parked = %+v", name, parked)
+		}
+	}
+	entry := restarted.Parked[issueID]
+	if entry.SessionID != "ses-1" {
+		t.Errorf("the session to go on with is %q", entry.SessionID)
+	}
+	if got := parkContextOf(entry, nil, nil); got.Statement != "" || got.Reason != parkReasonSetupBlocked {
+		t.Errorf("the agent is told %+v", got)
+	}
+
+	for name, s := range map[string]struct{ output, kind string }{
+		"an ordinary failure":      {"error: no network", ""},
+		"a run that drives no one": {"sortie-blocked: free the branch", ReactionKindLabelReview},
+	} {
+		state, _ := exit(s.output, s.kind)
+		if len(state.Parked) != 0 || len(state.RetryAttempts) != 1 {
+			t.Errorf("%s: parked %v, retries %v", name, state.Parked, state.RetryAttempts)
+		}
+	}
+}

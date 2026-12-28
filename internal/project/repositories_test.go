@@ -260,3 +260,47 @@ func TestHookStartsAgainAfterAFailure(t *testing.T) {
 		}
 	}
 }
+
+// A branch that is taken fails the hook the same way on every try, so the hook
+// says what a person has to do and leaves the other work alone.
+func TestHookNamesWhatHoldsTheBranch(t *testing.T) {
+	t.Parallel()
+
+	for _, many := range []bool{false, true} {
+		s := hookScene{T: t, root: t.TempDir()}
+		api := s.repository("eco/api")
+		folder, settings := api, fullSettings()
+		settings.Install = ""
+		if many {
+			web := s.repository("eco/web")
+			folder = filepath.Join(s.root, "eco")
+			settings = manySettings(Repository{Source: web, Use: UseEdit, Branch: "staging", Checks: "true"}, Repository{Source: api, Use: UseEdit, Branch: "staging", Checks: "true"})
+		}
+		other := filepath.Join(s.root, "other project", "KAN-1")
+		s.git(api, "worktree", "add", "-q", "-b", "task/KAN-1", other, "origin/staging")
+		if err := os.WriteFile(filepath.Join(other, "draft"), []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := s.run(settings, folder)
+		if err == nil || !strings.Contains(err.Error(), "sortie-blocked: ") || !strings.Contains(err.Error(), "task/KAN-1") || !strings.Contains(err.Error(), other) {
+			t.Errorf("many=%v: a branch open elsewhere gave %v", many, err)
+		}
+		if text, err := os.ReadFile(filepath.Join(other, "draft")); err != nil || string(text) != "mine" {
+			t.Errorf("many=%v: the other folder changed: %q, %v", many, text, err)
+		}
+
+		s.git(other, "commit", "-q", "--allow-empty", "-m", "work")
+		if err := os.RemoveAll(other); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.run(settings, folder); err == nil || !strings.Contains(err.Error(), "sortie-blocked: ") || !strings.Contains(err.Error(), "origin/staging") {
+			t.Errorf("many=%v: a branch with unpublished commits gave %v", many, err)
+		}
+
+		s.git(api, "branch", "-m", "task/KAN-1", "backup/KAN-1")
+		if _, err := s.run(settings, folder); err != nil {
+			t.Errorf("many=%v: the hook failed once the branch was free: %v", many, err)
+		}
+	}
+}

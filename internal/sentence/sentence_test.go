@@ -154,6 +154,13 @@ func TestFor(t *testing.T) {
 		{"parked by the agent", parked("agent_blocked"), "Parked: the agent needs a person", ""},
 		{"parked without evidence of work", parked("handoff_absence"), "Parked: no evidence of work", ""},
 
+		{
+			"parked before the workspace was ready",
+			Entry{Parked: &orchestrator.SnapshotParkedEntry{Identifier: key, Reason: "setup_blocked", Label: "sortie-parked", LabelApplied: true, SetupError: "The branch is taken."}},
+			"Parked: the workspace needs a person",
+			"Parked: the workspace could not be prepared, and trying again does not help: The branch is taken. Parking label: `sortie-parked`.",
+		},
+
 		{"escalated CI", escalated(reaction("ci", nil)), "CI escalated on #7", ""},
 		{"escalated other reaction", escalated(reaction("review", nil)), "Review comments escalated on #7", ""},
 		{"CI passing", reaction("ci", &orchestrator.ReactionCheck{CI: &orchestrator.CICheck{Status: "passing", Passing: 3}}), "CI passing on #7", ""},

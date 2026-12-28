@@ -46,13 +46,24 @@ hooks:
     export [[$name]]=[[sh $value]]
 [[- end]]
     branch="task/$SORTIE_ISSUE_IDENTIFIER"
+    # Trying again does not help: Sortie stops the issue and shows the message.
+    blocked() {
+      echo "sortie-blocked: $1" >&2
+      exit 1
+    }
     # An earlier try that failed can have left its branch. It goes only when it
-    # holds nothing that is not published.
+    # holds nothing that is not published and no other folder has it open.
     forget() {
       git -C "$1" worktree prune
-      if git -C "$1" show-ref -q --verify "refs/heads/$branch" && git -C "$1" merge-base --is-ancestor "$branch" "origin/$2"; then
-        git -C "$1" branch -q -D "$branch"
+      git -C "$1" show-ref -q --verify "refs/heads/$branch" || return 0
+      held=$(git -C "$1" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree / { p = substr($0, 10) } $0 == b { print p }')
+      if [ -n "$held" ]; then
+        blocked "the branch $branch of $1 is open in the folder $held. Keep what is there and free the name, for example with: git -C '$held' branch -m 'backup/$SORTIE_ISSUE_IDENTIFIER'"
       fi
+      if ! git -C "$1" merge-base --is-ancestor "$branch" "origin/$2"; then
+        blocked "the branch $branch of $1 has commits that are not in origin/$2. Keep them and free the name, for example with: git -C '$1' branch -m '$branch' 'backup/$SORTIE_ISSUE_IDENTIFIER'"
+      fi
+      git -C "$1" branch -q -D "$branch"
     }
 [[- if .Places]]
 [[- range .Places]]

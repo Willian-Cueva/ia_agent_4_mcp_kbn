@@ -200,6 +200,10 @@ var table = map[string]parts{
 		short: "Parked: not published",
 		long:  "Parked: Sortie could not publish the finished work and needs a person. " + parkingLabel,
 	},
+	"parked_setup_blocked": {
+		short: "Parked: the workspace needs a person",
+		long:  "Parked: the workspace could not be prepared, and trying again does not help{{if .Setup}}: {{.Setup}}{{end}}. " + parkingLabel,
+	},
 
 	"held_escalated_ci": {
 		short: "CI escalated on #{{.PR}}",
@@ -281,6 +285,12 @@ var table = map[string]parts{
 		reason: "Parked: not published",
 		why: "The work is finished, but Sortie could not publish it, so it parked the issue under the label `{{.Label}}`" + parkedSeen + ". " +
 			"A comment on the issue says why.",
+		clears: parkedClears,
+	},
+	"attn_parked_setup_blocked": {
+		reason: "Parked: the workspace needs a person",
+		why: "The workspace could not be prepared, and trying again does not help{{if .Setup}}: {{.Setup}}{{end}}. " +
+			"Sortie parked the issue under the label `{{.Label}}`" + parkedSeen + ".",
 		clears: parkedClears,
 	},
 	"attn_budget_tokens": {

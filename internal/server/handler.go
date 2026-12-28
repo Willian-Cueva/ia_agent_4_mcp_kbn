@@ -332,6 +332,7 @@ type parkedEntryResponse struct {
 	ParkedState       string     `json:"parked_state,omitempty"`
 	Label             string     `json:"label"`
 	LabelApplied      bool       `json:"label_applied"`
+	SetupError        string     `json:"setup_error,omitempty"`
 	ParkedAt          time.Time  `json:"parked_at"`
 
 	RuleName        string                 `json:"rule_name,omitempty"`
@@ -930,6 +931,7 @@ func toParkedEntryResponse(e orchestrator.SnapshotParkedEntry) parkedEntryRespon
 		ParkedState:       e.ParkedState,
 		Label:             e.Label,
 		LabelApplied:      e.LabelApplied,
+		SetupError:        e.SetupError,
 		ParkedAt:          e.ParkedAt.UTC(),
 
 		RuleName:        e.RuleName,

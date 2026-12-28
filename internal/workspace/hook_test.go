@@ -843,3 +843,31 @@ func TestHookError(t *testing.T) {
 		}
 	})
 }
+
+func TestHookErrorBlocked(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct{ script, want string }{
+		"said on stderr":        {"echo before; echo 'sortie-blocked: free the branch' >&2; echo after; exit 1", "free the branch"},
+		"the last one counts":   {"echo 'sortie-blocked: one'; echo '  sortie-blocked: two  '; exit 1", "two"},
+		"only named in a line":  {"echo 'see sortie-blocked: in the docs'; exit 1", ""},
+		"an ordinary failure":   {"echo 'error: no network'; exit 1", ""},
+		"nothing after the key": {"echo 'sortie-blocked:'; exit 1", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := RunHook(context.Background(), HookParams{Script: tt.script, Dir: t.TempDir(), TimeoutMS: 60_000})
+			if got := requireHookError(t, err).Blocked(); got != tt.want {
+				t.Errorf("Blocked() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	if got := (&HookError{Op: "timeout", Output: "sortie-blocked: x"}).Blocked(); got != "" {
+		t.Errorf("a hook that timed out is blocked by %q", got)
+	}
+	if got := (&HookError{Op: "run", Output: "sortie-blocked: " + strings.Repeat("é", 2000)}).Blocked(); len([]rune(got)) != maxBlockedReasonRunes {
+		t.Errorf("a long reason keeps %d characters", len([]rune(got)))
+	}
+}

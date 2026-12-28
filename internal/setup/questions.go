@@ -400,6 +400,10 @@ func (m model) issuesPage(width int) page {
 			if w.Status != "" {
 				p.text(w.Status, 4, group.style, width)
 			}
+			if w.Setup != "" {
+				p.text(w.Setup, 4, plainStyle, width)
+				p.text("Then remove the label "+w.Label+" from the issue.", 4, dimStyle, width)
+			}
 		}
 	}
 	if m.finishedErr != nil {

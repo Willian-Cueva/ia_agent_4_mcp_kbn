@@ -80,6 +80,7 @@ const (
 	parkReasonHandoffAbsence = "handoff_absence"
 	parkReasonPublishing     = "publishing"
 	parkReasonPublishFailed  = "publish_failed"
+	parkReasonSetupBlocked   = "setup_blocked"
 	budgetReasonTokens       = "token_budget"
 	budgetReasonMoney        = "money_budget"
 	checkVerdictFailing      = "failing"
@@ -144,11 +145,14 @@ func parkedItem(cause orchestrator.AttentionCause) AttentionItem {
 		template = "attn_parked_handoff_absence"
 	case parkReasonPublishFailed:
 		template = "attn_parked_publish_failed"
+	case parkReasonSetupBlocked:
+		template = "attn_parked_setup_blocked"
 	}
 	reason, why, clears := attentionTexts(template, map[string]any{
 		"Label":  strings.TrimSpace(e.Label),
 		"Unseen": !e.LabelApplied,
 		"State":  strings.TrimSpace(e.ParkedState),
+		"Setup":  strings.TrimSuffix(strings.TrimSpace(e.SetupError), "."),
 	})
 	return AttentionItem{
 		ID:                cause.ID,

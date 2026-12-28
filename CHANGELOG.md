@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tracker.env_file` names the `.env` file that `tracker.api_key` is read from, so each project can use its own credential without exporting it to the agents.
 
 ### Fixed
+- An issue whose branch is already open in another folder, for example one left by an earlier project, or holds unpublished commits, stops at the first try instead of using up its 10 sessions. The **Issues** section says which folder holds it and how to free the name. Any workspace hook can do the same by printing a line that starts with `sortie-blocked:`. Existing projects get it once they are saved again.
 
 - An issue whose workspace could not be prepared, for example because the install command failed, no longer fails every later try with "a branch named task/... already exists". Save a project again to renew its workflow.
 - Project setup keeps the tracker's variables in `.ia_agent_4_mcp_kbn/.env` and no longer reads or writes the `.env` of your application. A project set up before is moved when you open it, and its old file is left as it was.

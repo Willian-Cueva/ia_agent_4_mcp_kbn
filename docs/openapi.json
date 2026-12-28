@@ -3440,6 +3440,9 @@
           "rule_name": {
             "type": "string"
           },
+          "setup_error": {
+            "type": "string"
+          },
           "stage_position": {
             "anyOf": [
               {

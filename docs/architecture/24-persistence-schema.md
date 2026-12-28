@@ -349,7 +349,7 @@ The reset point is read from `run_history` inside the write, so a work-observed 
 | `issue_id`      | TEXT PK | Tracker-internal issue ID                                          |
 | `identifier`    | TEXT    | Human-readable ticket key                                          |
 | `display_id`    | TEXT    | Qualified display form; empty when the tracker needs none          |
-| `reason`        | TEXT    | `agent_blocked`, `handoff_absence`, `publishing`, or `publish_failed` |
+| `reason`        | TEXT    | `agent_blocked`, `handoff_absence`, `publishing`, `publish_failed`, or `setup_blocked` |
 | `parked_state`  | TEXT    | Tracker state observed when the park was recorded; empty when unobserved |
 | `label`         | TEXT    | Parking label the orchestrator applied                             |
 | `label_applied` | INTEGER | `1` once the orchestrator has confirmed the label reached the tracker |

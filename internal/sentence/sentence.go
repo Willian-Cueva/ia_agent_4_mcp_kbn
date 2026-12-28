@@ -473,6 +473,7 @@ func selectParked(e *orchestrator.SnapshotParkedEntry) (string, map[string]any) 
 	data := map[string]any{
 		"Label":  strings.TrimSpace(e.Label),
 		"Unseen": !e.LabelApplied,
+		"Setup":  strings.TrimSuffix(strings.TrimSpace(e.SetupError), "."),
 	}
 	switch e.Reason {
 	case parkReasonHandoffAbsence:
@@ -481,6 +482,8 @@ func selectParked(e *orchestrator.SnapshotParkedEntry) (string, map[string]any) 
 		return "parked_publishing", data
 	case parkReasonPublishFailed:
 		return "parked_publish_failed", data
+	case parkReasonSetupBlocked:
+		return "parked_setup_blocked", data
 	}
 	return "parked_agent_blocked", data
 }

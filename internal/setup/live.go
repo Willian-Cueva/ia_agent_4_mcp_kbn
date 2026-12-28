@@ -42,6 +42,8 @@ type Work struct {
 	Title   string `json:"issue_title"`
 	Status  string `json:"status_text"`
 	Reason  string `json:"reason"` // of a parked one
+	Label   string `json:"label"`  // of a parked one: a person removes it to go on
+	Setup   string `json:"setup_error"`
 }
 
 // State holds the issues of a running Sortie by what happens to them.

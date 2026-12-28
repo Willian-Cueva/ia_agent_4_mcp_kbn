@@ -1,6 +1,9 @@
 package workspace
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // PathError represents a workspace operation failure returned by [SanitizeKey],
 // [ComputePath], or [Ensure]. Op identifies the failed operation for
@@ -84,4 +87,30 @@ func (e *HookError) Error() string {
 // [errors.As].
 func (e *HookError) Unwrap() error {
 	return e.Err
+}
+
+// blockedPrefix starts the output line with which a failing hook says that
+// running it again does not help.
+const blockedPrefix = "sortie-blocked:"
+
+// maxBlockedReasonRunes bounds what [HookError.Blocked] returns.
+const maxBlockedReasonRunes = 1000
+
+// Blocked returns what a person has to resolve before the hook can work: the
+// text after "sortie-blocked:" on the last output line that starts so. It is
+// empty when the hook did not end by itself or printed no such line.
+func (e *HookError) Blocked() string {
+	if e.Op != "run" {
+		return ""
+	}
+	reason := ""
+	for line := range strings.Lines(e.Output) {
+		if text, ok := strings.CutPrefix(strings.TrimSpace(line), blockedPrefix); ok {
+			reason = strings.TrimSpace(text)
+		}
+	}
+	if runes := []rune(reason); len(runes) > maxBlockedReasonRunes {
+		reason = string(runes[:maxBlockedReasonRunes])
+	}
+	return reason
 }

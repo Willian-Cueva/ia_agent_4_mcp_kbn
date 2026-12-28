@@ -76,6 +76,7 @@ Failure semantics:
 
 - `after_create` failure or timeout is fatal to workspace creation.
 - `before_run` failure or timeout is fatal to the current run attempt.
+- When one of these two exits with an error after printing a line that starts with `sortie-blocked:`, trying again does not help. A run that drives the issue state then parks the issue under reason `setup_blocked` with the parking label, and keeps the text of the last such line, bounded and masked, instead of scheduling a retry. A hook that timed out is retried as before.
 - `after_run` failure or timeout is logged and ignored.
 - `before_remove` failure or timeout is logged and ignored.
 
