@@ -1664,6 +1664,14 @@ Minimum endpoints:
   - Every `202` and `409` response carries `outcome_text`: one sentence that states what the response confirms, a retry due now, or that nothing was queued because Sortie is shutting down. It never states an effect still to come, because whether the retry starts is decided by the fire after the response.
   - Sortie's HTTP server has no authentication, so anyone who can reach it can run a retry early. A deployment that others can reach must sit behind a reverse proxy with authentication or a VPN.
 
+- `GET /api/v1/questions`
+  - Lists the questions agents left that nobody has answered, oldest first: `issue_identifier`, `display_identifier`, `title`, `url`, `waits_for` (`approval`, `owner`, or `expert`), `text`, and `asked_at`. The event loop lists the open parks; the store holds the stage and the text.
+
+- `POST /api/v1/questions/{identifier}`
+  - Applies `action` to the question asked at `asked_at`: `approve`, with an optional edited `text`, sends one that waits for approval to the expert; `reject` returns it to the agent with `text`; `answer` gives the agent `text` at any stage. An action never applies to a question other than the one asked at `asked_at`, and of two actions on one question only the first applies.
+  - `400` `invalid_request`, `404` `question_not_waiting`, `500` `questions_failed`, and `503` `questions_unavailable` change nothing.
+  - Sortie's HTTP server has no authentication, so anyone who can reach it can approve and answer questions. A deployment that others can reach must sit behind a reverse proxy with authentication or a VPN.
+
 - `POST /api/v1/attention/{id}/acknowledge`
   - Records that a person has seen an attention item. The item leaves `counts.attention` and stays in the `attention` array of `GET /api/v1/state` with `acknowledged_at` set, so a client moves it out of the main list and still shows when it was acknowledged. `{id}` is the item's `id`, one path segment, matched exactly against the items the state derives when Sortie takes the request. The route ignores the request body and the query string. Every item can be acknowledged, whatever its `action.kind`.
   - The event loop checks that the item is current and records the acknowledgement in one iteration, so no poll tick clears the item between the check and the write. Sortie saves the acknowledgement to the store before it changes the state it serves, so every `200` survives a restart. The request makes no call to the tracker, the forge, or an agent. It changes nothing in the tracker or the pull request, and nothing in Sortie but the acknowledgement: it releases no park, lifts no hold, ends no escalation, and leaves every retry as it was.

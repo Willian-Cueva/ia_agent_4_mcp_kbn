@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Each project chooses who answers the questions of its agents. **Review first** holds a business question until you approve, edit, answer, or reject it in the interface, **Send directly** sends it to the expert at once, and both keep technical questions for you alone; **I answer everything** is for a project without a separate expert. In a workflow, the new `questions.mode` takes `review`, `direct`, or `owner`. Existing projects keep sending every question to their expert until you choose.
+- The interface has a **Questions** section, with the number that wait for you in sight from the first screen, and an **Issues** section that shows every issue by what happens to it: at work, waiting for an answer, publishing, stopped, not started, or finished.
+- An agent can settle small technical doubts that are easy to undo by itself and note what it decided, with **Small technical doubts** in the Work section.
+- `GET /api/v1/questions` lists the questions that wait, and `POST /api/v1/questions/{identifier}` approves, answers, or rejects one.
 - Automatic publishing works for repositories without CI. **Confirm with** in the interface, or `checks_only: true` in a workflow, makes passing the local checks before the push enough; waiting for CI stays the default. Start daemon now lists every repository without CI at once and opens where to answer, and **Suggest with AI** proposes which of the two fits.
 - One issue can change several repositories. The new Repositories section of the interface finds the ones in a general folder, or adds one from anywhere on the computer, each with its own use, branch, commands, and CI. In a workflow, `publish.repositories` lists them; all are checked before the first push, and each push waits for the CI of the one before.
 - Project variables: the Work section of the interface takes variables that reach the agent, the install command, the checks, and the Git hooks of the repository, so a hook can find a file outside of the worktree. In a workflow, the new `publish.env` gives them to the checks and to Git.

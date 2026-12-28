@@ -81,7 +81,7 @@ func TestQuestionsAreApprovedAnsweredAndRejected(t *testing.T) {
 		question("KAN-6", waitsForApproval, "Who can cancel?"),
 		question("KAN-8", waitsForApproval, "Is it sold?"),
 	}}
-	d := opened(t, live, nil)
+	d := opened(t, live, func(s *project.Settings) { s.QuestionMode, s.Expert = config.QuestionsReview, "Willian Cueva" })
 
 	// The counter is in sight from the start.
 	d.shows("Questions: 4 for you, 1 waiting for the expert")
@@ -270,4 +270,43 @@ func TestEditor(t *testing.T) {
 	if lines, at := e.view(); len(lines) != 1 || at != 0 || e.value() != "" {
 		t.Errorf("empty view() = %q, %d", lines, at)
 	}
+}
+
+// A project from before there was a choice keeps asking the expert everything
+// until a person chooses.
+func TestAProjectChoosesWhoAnswers(t *testing.T) {
+	d := opened(t, &fakeLive{}, func(s *project.Settings) { s.QuestionMode, s.Expert = "", "Willian Cueva" })
+	work := int(screenWork - screenBoard)
+	d.choose(work)
+	d.shows("not chosen", "Willian Cueva")
+	if s := d.saved(); s.QuestionMode != "" || s.Expert != "Willian Cueva" || s.MinorDoubts {
+		t.Errorf("saved without a choice: %+v", s)
+	}
+
+	d.choose(work)
+	d.pick(keyQuestions, "Send directly")
+	d.pick(keyMinor, minorSettle)
+	if s := d.saved(); s.QuestionMode != config.QuestionsDirect || s.Expert != "Willian Cueva" || !s.MinorDoubts {
+		t.Errorf("saved %+v", s)
+	}
+	d.shows("business questions to Willian Cueva, directly")
+
+	d.choose(work)
+	d.pick(keyQuestions, "I answer everything")
+	if s := d.saved(); s.QuestionMode != config.QuestionsOwner || s.Expert != "" {
+		t.Errorf("saved %+v", s)
+	}
+	d.shows("you answer every question")
+}
+
+// saved saves the open section and returns what the file then has.
+func (d *driver) saved() project.Settings {
+	d.t.Helper()
+	d.button("Save")
+	d.shows("Saved")
+	s, err := project.Load(d.m.(model).repo)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return s
 }

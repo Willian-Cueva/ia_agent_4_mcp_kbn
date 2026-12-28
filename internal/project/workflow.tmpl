@@ -116,7 +116,12 @@ agent-client-protocol:
 [[- if .Question]]
 
 questions:
+[[- if .S.QuestionMode]]
+  mode: [[yaml .S.QuestionMode]]
+[[- end]]
+[[- if ne .S.QuestionMode "owner"]]
   expert: [[yaml .S.Expert]]
+[[- end]]
   state: [[yaml .Question]]
 [[- end]]
 [[- if .Publishes]]
@@ -212,7 +217,23 @@ Before you finish, this must pass: [[prompt .S.Checks]]
 [[- end]]
 
 When everything is done, run[[if .Places]] in the directory you started in[[end]]: mkdir -p .sortie && echo needs-human-review > .sortie/status
-[[- if .Question]]
+[[- if and .Question .S.MinorDoubts]]
+
+Settle small technical doubts yourself when the choice is easy to undo, following what the project already does, and do not ask about them. When you finish, write each decision you took that way, and why, on the lines after needs-human-review in .sortie/status.
+[[- end]]
+[[- if and .Question .S.QuestionMode]]
+
+If you cannot continue without a decision of a person, do not guess and change no files. Instead run mkdir -p .sortie[[if .Places]] in the directory you started in[[end]], write .sortie/status, and stop:
+- first line: `blocked`
+[[- if .Classifies]]
+- second line: `business` or `technical`
+- next lines: your question, in the language of the issue
+
+A `business` question is about what the product must do for its users. A `technical` one is about how to build it: code, data, architecture, tools, or environments. When in doubt, it is `technical`. Ask one kind at a time. A person who does not program reads the business ones, so write them without technical terms, code, or names of files, and describe each option by what users would notice.
+[[- else]]
+- next lines: your question, in the language of the issue
+[[- end]]
+[[- else if .Question]]
 
 If you need a business decision to continue, do not guess and change no files. Instead run mkdir -p .sortie[[if .Places]] in the directory you started in[[end]], write `blocked` on the first line of .sortie/status and your question on the next lines, in the language of the issue, then stop.
 [[- end]]

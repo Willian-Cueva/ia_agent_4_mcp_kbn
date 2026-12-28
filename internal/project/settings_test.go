@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
 )
 
@@ -271,5 +272,41 @@ func TestSuggestDoneWithoutCategories(t *testing.T) {
 	want := []StateRole{{"Por hacer", RoleStart}, {"Finalizada", RoleDone}, {"Done", RoleDone}, {"Casi terminado", RoleNone}}
 	if !slices.Equal(got, want) {
 		t.Errorf("Suggest = %v, want %v", got, want)
+	}
+}
+
+// Every way to route questions tells the agent what it needs, and a project
+// without a choice keeps the workflow it had.
+func TestRenderQuestionModes(t *testing.T) {
+	t.Parallel()
+
+	const denied = `"*test*":"deny"`
+	for _, tt := range []struct {
+		mode, questions string
+		minor           bool
+		has, lacks      []string
+	}{
+		{"", "map[expert:Willian Cueva state:Bloqueado]", false, []string{"business decision", "write `blocked`"}, []string{"`technical`", "small technical doubts", denied}},
+		{config.QuestionsReview, "map[expert:Willian Cueva mode:review state:Bloqueado]", false, []string{"`business` or `technical`", "When in doubt, it is `technical`", "without technical terms", denied}, []string{"small technical doubts"}},
+		{config.QuestionsDirect, "map[expert:Willian Cueva mode:direct state:Bloqueado]", true, []string{"`business` or `technical`", "small technical doubts"}, nil},
+		{config.QuestionsOwner, "map[mode:owner state:Bloqueado]", false, []string{"first line: `blocked`", denied}, []string{"`technical`", "small technical doubts"}},
+	} {
+		s := fullSettings()
+		s.Kind, s.QuestionMode, s.MinorDoubts = "test", tt.mode, tt.minor
+		got, _ := frontMatter(t, s)
+		if text := fmt.Sprint(got["questions"]); text != tt.questions {
+			t.Errorf("%q: questions = %s", tt.mode, text)
+		}
+		text, err := s.Render("/srv/app")
+		for _, want := range tt.has {
+			if err != nil || !strings.Contains(text, want) {
+				t.Errorf("%q: workflow lacks %q (%v)", tt.mode, want, err)
+			}
+		}
+		for _, other := range tt.lacks {
+			if strings.Contains(text, other) {
+				t.Errorf("%q: workflow has %q", tt.mode, other)
+			}
+		}
 	}
 }

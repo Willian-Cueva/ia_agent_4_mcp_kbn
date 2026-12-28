@@ -38,6 +38,7 @@ func init() {
 		ValidateTrackerConfig: validateConfig,
 		BlockerSource:         registry.BlockersFromCandidates,
 		Setup: &registry.TrackerSetup{ //nolint:gosec // G101: names and help texts, no credential
+			AgentTools:   []string{"jira", "atlassian"},
 			EndpointHelp: "Address of your Jira site, for example https://your-team.atlassian.net",
 			ProjectHelp:  "Project key, the part before the dash in an issue number.",
 			TokenHelp:    "API token of your account, created without scopes.",

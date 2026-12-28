@@ -171,6 +171,10 @@ type TrackerSetup struct {
 	AccountHelp  string // whose email goes with the token; empty when the token is enough
 	FilterHelp   string // example of an extra condition for tracker.query_filter
 	ActiveSprint string // optional complete condition for the tracker’s active sprint
+
+	// AgentTools are words in the names of the tools an agent can have of
+	// its own for this tracker, for example through an MCP server.
+	AgentTools []string
 }
 
 // BlockerSource declares where a tracker adapter's blocker data comes

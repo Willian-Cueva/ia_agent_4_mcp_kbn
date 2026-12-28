@@ -151,7 +151,6 @@ func TestSetUpAGeneralFolder(t *testing.T) {
 	if view := d.m.View().Content; strings.Contains(view, "Checks") || strings.Contains(view, "Shared branch") {
 		t.Errorf("Work asks what each repository already answered:\n%s", view)
 	}
-	d.fill(keyExpert, "Willian Cueva")
 	d.button("Continue")
 	d.shows("Step 6 of 7: Publish")
 	if strings.Contains(d.m.View().Content, "CI repository") {

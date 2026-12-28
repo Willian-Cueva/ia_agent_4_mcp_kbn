@@ -2089,30 +2089,44 @@ A reload applies to runs that start after it. A run reads the block once, when i
 
 ### 2.13 `questions` (questions to an expert)
 
-An agent that needs a decision only a person can make stops and leaves its question. With this block, Sortie mentions the expert in a comment on the issue, moves the issue to a waiting state, and continues the same session when the expert answers. Without it, such a run waits under the parking label.
+An agent that needs a decision only a person can make stops and leaves its question. With this block, Sortie moves the issue to a waiting state, takes the question to the person who can answer it, and continues the same session with the answer. Without it, such a run waits under the parking label.
 
 ```yaml
 questions:
+  mode: review
   expert: Willian Cueva
   state: Bloqueado
 ```
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `expert` | string | _(required)_ | Person to mention: the display name, ignoring letter case, or the email address. Exactly one person who can be assigned issues of the project must match. |
+| `mode` | string | _(absent)_ | Who gets which question: `review`, `direct`, or `owner`, below. Absent, the expert gets every question. |
+| `expert` | string | _(required, except with `owner`)_ | Person to mention: the display name, ignoring letter case, or the email address. Exactly one person who can be assigned issues of the project must match. |
 | `state` | string | _(required)_ | State the issue waits in. It cannot be an active, terminal, handoff, or no-change state of the `tracker` block. |
 
-The agent asks by writing `blocked` on the first line of `.sortie/status` and the question below it, 1024 bytes in total. Tell it so in the prompt template:
+| `mode` | A business question | A technical question |
+| --- | --- | --- |
+| `review` | Waits for your approval. The expert gets it in a comment once you approve it. | Only you see it. |
+| `direct` | Goes to the expert in a comment at once. | Only you see it. |
+| `owner` | A comment on the issue, for one person who answers everything. It mentions `expert` when there is one; otherwise any person can answer. | The same. |
+
+You see, approve, and answer questions in [`sortie ui`](#47-sortie-ui--set-up-and-switch-on-projects), or through [the API](#get-apiv1questions). A question that waits for you leaves no comment on the issue: the board only shows it in the waiting state.
+
+The agent asks by writing `blocked` on the first line of `.sortie/status`. With `review` or `direct`, the second line is `business` or `technical`, and the question follows; 1024 bytes in total. A question with any other second line is technical, so one that nobody classified never reaches the expert. Tell the agent so in the prompt template:
 
 ```
-If you need a business decision to continue, do not guess. Write `blocked` on
-the first line of .sortie/status and your question on the next lines, then stop.
+If you cannot continue without a decision of a person, do not guess. Write
+`blocked` on the first line of .sortie/status, `business` or `technical` on the
+second, and your question on the next lines, then stop. When in doubt, it is
+`technical`. Write business questions without technical terms.
 ```
 
-- **Answer.** A comment by the expert after the question moves the issue back to the state it was asked from. Comments by anyone else do not. Any person can also move the issue by hand.
+The agent does the classification, so a wrong one is possible. Only `review` guarantees that the expert gets nothing you have not read. An agent that can comment on the tracker with tools of its own could go around all of this: `sortie ui` denies OpenCode the tools named after the tracker once a mode is chosen; in a workflow you write yourself, do the same.
+
+- **Answer.** An answer you give in `sortie ui` reaches the agent and is not posted on the issue. A comment by the expert after the question moves the issue back to the state it was asked from. Comments by anyone else do not. Any person can also move the issue by hand.
 - **Continuing.** The next poll dispatches the issue again in the session that asked, when the agent kind and template are unchanged. The answer reaches the agent through [`comment_feed`](#212-comment_feed-issue-comment-feed), or through `.park.comments` when the feed is off.
 - **Failures.** A step the tracker refuses is logged as a warning and tried again on the next poll. The issue is not dispatched meanwhile, and a question already posted is not posted again.
-- **Trackers.** Only Jira can mention a person today. On other trackers the block has no effect.
+- **Trackers.** Jira, ClickUp, and Trello can mention a person. On other trackers the comment has no mention and any person can answer it; without a `mode`, the block has no effect there.
 - **Empty questions.** A `blocked` run without text below the first line waits under the parking label.
 
 A reload applies to the next step of every open question.
@@ -2374,6 +2388,8 @@ A reverse proxy in front of Sortie must pass on the `Host` header the browser se
 | GET    | `/api/v1/stats/span`     | The sessions behind one stretch of the spend series: the totals of a `since` and `until` window and each session's turns, tokens, cost, and share of the window's cost and tokens. |
 | GET    | `/api/v1/prices`         | The rates in force when the request is served, per agent kind and model, with the layer each rate comes from and whether that run is priced in full, in part, or not at all, and the state of every price source: your `token_rates`, your own price table, the downloaded table, and the embedded table. It is what the dashboard's Prices screen shows. See [`GET /api/v1/prices`: prices in force](#get-apiv1prices-prices-in-force). |
 | GET    | `/api/v1/{identifier}`   | Per-issue detail for a specific issue identifier, including a parked one, one that only waits on a pending pull request reaction, and one known only through run history, with its runs. Carries a plain English status sentence for the issue, lists what Sortie does next for it as condition and sentence pairs, and lists the latest 50 agent events of its running or latest run as `recent_events`. Returns 404 only when neither the current state nor run history knows the identifier. |
+| GET    | `/api/v1/questions`      | The questions of agents nobody has answered, oldest first, each with who it waits for. |
+| POST   | `/api/v1/questions/{identifier}` | Approve, answer, or reject the question an issue waits with. |
 | POST   | `/api/v1/refresh`        | Trigger an immediate poll+reconciliation cycle. Returns 202 Accepted normally, 409 Conflict during graceful shutdown. Best-effort; repeated requests are coalesced. Every response says in one sentence what it queued. |
 | POST   | `/api/v1/retries/{identifier}/run` | Make an issue's scheduled retry due now; the retry then goes through the same checks as a retry whose time came, and one that still cannot start keeps the time it was due before. Returns 202 Accepted, 404 when no retry is scheduled for the identifier, and 409 Conflict during graceful shutdown. Every 202 and 409 response says in one sentence what it did. |
 | POST   | `/api/v1/attention/{id}/acknowledge` | Record that a person has seen an item that needs a person: it leaves the attention count and stays listed with the time it was acknowledged until its cause clears, and a new cause shows as a new item. Changes nothing in the tracker or the pull request. Returns 200 OK, 404 when no current item has the ID, and 409 Conflict during graceful shutdown. Every 200 and 409 response says in one sentence what it did. |
@@ -4894,6 +4910,46 @@ When Sortie cannot save the acknowledgement, it answers `500` with the error cod
 
 > **Important:** Sortie's HTTP server has no authentication, so anyone who can reach it can acknowledge an attention item and take it out of the attention count. A deployment that others can reach must sit behind a reverse proxy with authentication or a VPN.
 
+#### `GET /api/v1/questions`
+
+Lists the questions agents left under the [`questions`](#213-questions-questions-to-an-expert) block that nobody has answered, oldest first:
+
+```json
+{
+  "questions": [
+    {
+      "issue_identifier": "KAN-4",
+      "display_identifier": "",
+      "title": "Show the price of a plan",
+      "url": "https://example.atlassian.net/browse/KAN-4",
+      "waits_for": "approval",
+      "text": "Do the prices include taxes?",
+      "asked_at": "2026-02-24T20:00:00Z"
+    }
+  ]
+}
+```
+
+`waits_for` is `approval` for a business question the expert has not seen, `owner` for a technical one, and `expert` for one that is in a comment on the issue.
+
+#### `POST /api/v1/questions/{identifier}`
+
+Does something with the question of the issue `{identifier}`, its percent-encoded `issue_identifier`:
+
+```json
+{"asked_at": "2026-02-24T20:00:00Z", "action": "answer", "text": "Yes, always."}
+```
+
+| `action` | Applies to | What happens |
+| --- | --- | --- |
+| `approve` | `approval` | The expert gets the question in a comment, in the words of `text` when there is one. |
+| `answer` | Any | `text` goes to the agent, which continues. It is not posted on the issue. |
+| `reject` | `approval` | The expert never sees the question. The agent continues with the guidance in `text`. |
+
+`asked_at` repeats the value of the list, so an action never applies to a newer question. A `200` returns `issue_identifier` and `action`. Errors: `400` `invalid_request`, `404` `question_not_waiting`, `500` `questions_failed`, and `503` `questions_unavailable`; none of them changes anything.
+
+> **Important:** Sortie's HTTP server has no authentication, so anyone who can reach it can approve and answer questions. A deployment that others can reach must sit behind a reverse proxy with authentication or a VPN.
+
 #### `POST /api/v1/reactions/{identifier}/{kind}/check`
 
 Makes the next check of one pending pull request reaction due now, so the reaction checks its pull request on the next poll tick instead of at its scheduled time. `{identifier}` is the `issue_identifier` and `{kind}` is the `kind` of a row of `pending_reactions`, each one path segment that a client percent-encodes, and each is matched exactly. The route takes the kind and not `config_key`, because `label-review` and `label-fix` share one key. The endpoint ignores the request body and the query string.
@@ -5596,7 +5652,7 @@ Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them 
 | States | What Sortie does with each state of the board. |
 | Agent | Orchestrator and model, from the ones OpenCode reports, issues at once, and instructions for every agent. |
 | Repositories | Which repositories an issue can change. For a single repository, press Continue. |
-| Work | Expert, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, checks, and project variables. With several repositories, the branch and the commands are asked for each in Repositories. |
+| Work | Who answers the agents' questions, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, checks, and project variables. With several repositories, the branch and the commands are asked for each in Repositories. |
 | Publish | `publish.automatic` and what confirms it, CI or only the checks, or `sortie publish` by hand. |
 | Hours | The [`schedule`](#214-schedule--working-hours) block. |
 
@@ -5604,13 +5660,25 @@ Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them 
 | --- | --- |
 | Start work | `tracker.active_states`. At least one state. |
 | In progress | `tracker.in_progress_state`, and also active. |
-| Waiting for an answer | `questions.state`. The Work section then asks who the expert is. |
+| Waiting for an answer | `questions.state`. The Work section then asks who answers. |
 | Hand off for review | `tracker.handoff_state`. Exactly one state. With an automatic publish, also `publish.target_state`. |
 | Published | `publish.target_state` and `tracker.unblock_states`, when you publish with the command. |
 | Closed | `tracker.terminal_states`. At least one state. |
 | Leave alone | Nothing. The workflow does not mention the state. |
 
 The interface only reads the tracker. A model you choose applies to the orchestrator; its subagents keep the ones gentle-ai or OpenCode set. Without a choice, the orchestrator keeps its own too.
+
+**Who answers.** With a state for Waiting for an answer, Work asks what happens to the [questions](#213-questions-questions-to-an-expert) of the agents:
+
+| Questions | What happens |
+| --- | --- |
+| I answer everything | For a project where you are also the expert. Questions are in a comment on the issue and in the interface; answer in either. New projects start with it. |
+| Review first | A business question waits until you approve it, and then goes to the expert. Technical ones come only to you, in the interface. |
+| Send directly | Business questions go to the expert at once. Technical ones come only to you, in the interface. |
+
+A project from an earlier version keeps sending every question to its expert until you choose one. With **Small technical doubts** set to `the agent decides`, the agent settles the ones that are easy to undo by itself and notes what it decided at the end of its run, which the history of the issue shows.
+
+**Questions and Issues.** The number of questions that wait for you is next to the name of the project from the first screen. Open **Questions** in the summary to approve one, edit it before it is sent, answer it yourself, or reject it with guidance for the agent. **Issues** shows every issue by what happens to it now: at work, waiting for an answer, publishing, stopped with its reason, not started yet, and finished. Both need the project to be on, and the interface on the computer where it runs. An issue with a question waits meanwhile, and the others go on.
 
 **The token.** The Board section links to the page of the tracker where you create it. Once the board accepts the token you type, the interface writes it to `.ia_agent_4_mcp_kbn/.env`, next to the other settings of the project, with the site and the project code. The `.env` of your application, in the root of the repository, is neither read nor changed. The interface refuses to write a token to a file that Git would commit. The variables are `JIRA_API_TOKEN` and `JIRA_EMAIL`, or the same names for another tracker, unless the file already has one for that token. When the file already has the token, leave the question empty to keep it. A new token restarts a project that is on.
 

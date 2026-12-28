@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/project"
 	"github.com/sortie-ai/sortie/internal/redact"
 	"github.com/sortie-ai/sortie/internal/service"
@@ -726,6 +727,18 @@ func (m model) summary() [][]string {
 		repositories = summary(s.Repositories)
 	} else {
 		work = append(work, "to "+s.Branch, "checks: "+s.Checks)
+	}
+	if project.StateFor(s.States, project.RoleQuestion) != "" {
+		questions := "every question to " + s.Expert
+		switch s.QuestionMode {
+		case config.QuestionsOwner:
+			questions = "you answer every question"
+		case config.QuestionsReview:
+			questions = "business questions to " + s.Expert + ", once you approve them"
+		case config.QuestionsDirect:
+			questions = "business questions to " + s.Expert + ", directly"
+		}
+		work = append(work, questions)
 	}
 	if len(s.Variables) > 0 {
 		work = append(work, "variables: "+strings.Join(slices.Sorted(maps.Keys(s.Variables)), ", "))

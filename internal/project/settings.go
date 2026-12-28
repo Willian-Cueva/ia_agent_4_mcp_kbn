@@ -12,7 +12,9 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/internal/registry"
 )
 
 // Role is what the workflow does with one state of the board.
@@ -33,7 +35,7 @@ var roleTexts = [roleCount]struct{ name, help string }{
 	RoleNone:      {"Leave alone", "Sortie never picks up or moves issues here."},
 	RoleStart:     {"Start work", "Sortie starts an agent on issues in this state."},
 	RoleWorking:   {"In progress", "Issues move here when an agent starts. Sortie also picks up issues it finds here."},
-	RoleQuestion:  {"Waiting for an answer", "Issues wait here after the agent asks the expert a question."},
+	RoleQuestion:  {"Waiting for an answer", "Issues wait here after the agent asks a question."},
 	RoleReview:    {"Hand off for review", "Finished issues move here. With automatic publish, once their work is published and confirmed."},
 	RolePublished: {"Published", "Published issues move here, when that is not the review state. Issues that depend on them can then start."},
 	RoleDone:      {"Closed", "The issue has ended. Sortie cleans up after it and never moves issues here."},
@@ -293,6 +295,7 @@ func (s Settings) Render(repo string) (string, error) {
 		"Working":     StateFor(s.States, RoleWorking),
 		"Review":      review,
 		"Question":    StateFor(s.States, RoleQuestion),
+		"Classifies":  s.QuestionMode == config.QuestionsReview || s.QuestionMode == config.QuestionsDirect,
 		"Delivered":   s.Delivered(),
 		"Publishes":   s.Publishes(),
 		"Automatic":   s.Publish == PublishAutomatic,
@@ -308,13 +311,21 @@ func (s Settings) Render(repo string) (string, error) {
 // also told not to ask.
 func (s Settings) agentConfig() (string, error) {
 	noQuestions := map[string]any{"question": "deny"}
-	settings := map[string]any{
-		"share": "disabled",
-		"permission": map[string]any{
-			"bash":               map[string]any{"*": "allow", "git push*": "deny"},
-			"external_directory": "deny",
-			"question":           "deny",
-		},
+	permission := map[string]any{
+		"bash":               map[string]any{"*": "allow", "git push*": "deny"},
+		"external_directory": "deny",
+		"question":           "deny",
+	}
+	settings := map[string]any{"share": "disabled", "permission": permission}
+	// A question the agent left by itself would skip who has to see it first.
+	if s.QuestionMode != "" && StateFor(s.States, RoleQuestion) != "" {
+		words := []string{s.Kind}
+		if meta, _ := registry.Trackers.Meta(s.Kind); meta.Setup != nil && len(meta.Setup.AgentTools) > 0 {
+			words = meta.Setup.AgentTools
+		}
+		for _, word := range words {
+			permission["*"+word+"*"] = "deny"
+		}
 	}
 	if s.Orchestrator != "" {
 		settings["default_agent"] = s.Orchestrator

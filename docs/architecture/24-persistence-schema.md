@@ -419,16 +419,29 @@ One row per comment per conversation it was given to. The orchestrator is the on
 
 Written only while `agent.resume_sessions` is on, by the event loop, once per session at the first event after the runtime reports it. A read-only review run writes nothing. A run that fails with a non-retryable error after its session started deletes the row when the row names that session; nothing else does.
 
-**`issue_questions`**: the latest question of each issue to its expert
+**`issue_questions`**: the latest question of each issue
 
 | Column       | Type    | Notes                                                                      |
 | ------------ | ------- | -------------------------------------------------------------------------- |
 | `issue_id`   | TEXT PK | Tracker-internal issue ID                                                  |
 | `parked_at`  | TEXT    | When the park the question belongs to was recorded: RFC 3339, in UTC       |
-| `expert_id`  | TEXT    | The expert's account identity on the tracker                               |
+| `stage`      | TEXT    | Whom it waits for: `approval`, `owner`, or `expert`; `answered` once the operator answered |
+| `question`   | TEXT    | What is asked; empty in a row from before stages                           |
+| `expert_id`  | TEXT    | The expert's account identity on the tracker, or `*` when any person can answer; empty until the comment is about to be sent |
 | `comment_id` | TEXT    | Comment that asks the question; empty from before it is sent until it is recorded |
 
-Written only while `questions` is configured, by the detached question pass. The row is written before the comment is sent, so a pass that finds it without a `comment_id` looks for the comment on the issue before posting. A later question replaces the row; nothing deletes it.
+Written only while `questions` is configured, by the detached question pass. The row is written before the comment is sent, so a pass that finds it without a `comment_id` looks for the comment on the issue before posting. The event loop changes the stage when the operator acts on the question, only from the stage the action applies to. A later question replaces the row; nothing deletes it.
+
+**`issue_answers`**: what the operator answered, delivered to the agent through the comment feed beside the tracker's comments
+
+| Column        | Type       | Notes                                        |
+| ------------- | ---------- | -------------------------------------------- |
+| `id`          | INTEGER PK | Order of the answers                         |
+| `issue_id`    | TEXT       | Tracker-internal issue ID                    |
+| `body`        | TEXT       | What the agent is told                       |
+| `answered_at` | TEXT       | When it was answered: RFC 3339, in UTC       |
+
+Written in the transaction that marks the question answered, so neither exists without the other. Nothing deletes a row.
 
 **`issue_publishes`**: how far the automatic publish of each issue got
 

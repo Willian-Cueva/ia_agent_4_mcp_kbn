@@ -130,6 +130,8 @@ const (
 	keyEmail        = "email"
 	keyToken        = "token"
 	keyExpert       = "expert"
+	keyQuestions    = "questions"
+	keyMinor        = "minor"
 	keyOnlyMine     = "only-mine"
 	keyExclude      = "exclude"
 	keyFilter       = "filter"
@@ -504,7 +506,7 @@ func (m *model) fields(section screen) []field {
 	case screenWork:
 		var fields []field
 		if project.StateFor(s.States, project.RoleQuestion) != "" {
-			fields = append(fields, field{key: keyExpert, group: "Issues", label: "Expert", value: s.Expert, help: "Full name of the person who answers the agents' questions, or their email or username."})
+			fields = append(fields, questionFields(s)...)
 		}
 		fields = append(fields,
 			field{key: keyOnlyMine, group: "Issues", label: "Only my issues", value: yes(s.OnlyMine), choices: yesNo, help: "Work only on issues assigned to the owner of the token."},
@@ -582,6 +584,54 @@ func (m *model) fields(section screen) []field {
 func confirmFields(checksOnly bool, repository string) (confirm, ci field) {
 	return field{key: keyConfirm, label: "Confirm with", value: confirmation(checksOnly), choices: []string{confirmCI, confirmChecks}, help: "CI: after the push, Sortie waits until the CI of the repository passes. " + confirmChecks + ": passing the Checks on this computer, before the push, is enough. It is for a repository without CI, and less safe, because this is no clean environment."},
 		field{key: keyRepository, on: keyConfirm, when: []string{confirmCI}, label: "CI repository", value: repository, optional: true, help: "owner/name"}
+}
+
+// Names of the ways to route questions, in the order they are offered.
+var questionModes = []struct{ mode, name string }{
+	{config.QuestionsOwner, "I answer everything"},
+	{config.QuestionsReview, "Review first"},
+	{config.QuestionsDirect, "Send directly"},
+}
+
+func questionModeName(mode string) string {
+	for _, m := range questionModes {
+		if m.mode == mode {
+			return m.name
+		}
+	}
+	return ""
+}
+
+// questionFields ask who answers the agents. A project from before there was a
+// choice keeps what it does until a person makes one.
+func questionFields(s project.Settings) []field {
+	mode := field{
+		key: keyQuestions, group: "Questions", label: "Questions", value: questionModeName(s.QuestionMode), none: "(not chosen: the expert gets every question)",
+		help: "I answer everything: for a project where you are also the expert; questions are in the issue and here. Review first: the expert gets a business question only after you approve it here. Send directly: business questions go to the expert at once. In the last two, technical questions come only to you, here.",
+	}
+	if s.QuestionMode == "" {
+		mode.choices, mode.optional = []string{""}, true
+	}
+	for _, m := range questionModes {
+		mode.choices = append(mode.choices, m.name)
+	}
+	return []field{
+		mode,
+		{key: keyExpert, group: "Questions", on: keyQuestions, when: []string{"", questionModeName(config.QuestionsReview), questionModeName(config.QuestionsDirect)}, label: "Expert", value: s.Expert, help: "Full name of the person who answers business questions, or their email or username."},
+		{key: keyMinor, group: "Questions", label: "Small technical doubts", value: minorDoubts(s.MinorDoubts), choices: []string{minorAsk, minorSettle}, help: "the agent decides: it settles the ones that are easy to undo by itself, and notes what it decided at the end of its run."},
+	}
+}
+
+const (
+	minorAsk    = "ask me"
+	minorSettle = "the agent decides"
+)
+
+func minorDoubts(settles bool) string {
+	if settles {
+		return minorSettle
+	}
+	return minorAsk
 }
 
 // commandFields are the questions about how one repository is worked on.
@@ -757,7 +807,18 @@ func (m *model) answer() error {
 			return fmt.Errorf("project variables: %w", err)
 		}
 		s.Variables = variables
-		s.Expert, s.OnlyMine = f.value(keyExpert), f.value(keyOnlyMine) == "yes"
+		s.OnlyMine = f.value(keyOnlyMine) == "yes"
+		if project.StateFor(s.States, project.RoleQuestion) != "" {
+			s.QuestionMode, s.Expert, s.MinorDoubts = "", f.value(keyExpert), f.value(keyMinor) == minorSettle
+			for _, m := range questionModes {
+				if m.name == f.value(keyQuestions) {
+					s.QuestionMode = m.mode
+				}
+			}
+			if s.QuestionMode == config.QuestionsOwner {
+				s.Expert = ""
+			}
+		}
 		s.ExcludeLabel, s.ExtraFilter = f.value(keyExclude), f.value(keyFilter)
 		if preset := m.tracker(s.Kind).ActiveSprint; preset != "" {
 			if f.value("sprint") == "Active sprint" || s.ExtraFilter == "openSprints()" {

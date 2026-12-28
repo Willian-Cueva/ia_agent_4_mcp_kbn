@@ -171,10 +171,10 @@ func (m model) questionPage(width int) page {
 	}
 	p.lines = append(p.lines, "")
 	p.text(strings.TrimSpace(q.Text), 0, plainStyle, width)
-	switch {
-	case q.WaitsFor == waitsForApproval:
+	switch q.WaitsFor {
+	case waitsForApproval:
 		p.help = "Approve sends it to the expert in a comment, and Edit lets you change it first. Reject returns it to the agent with your guidance."
-	case q.WaitsFor == waitsForOwner:
+	case waitsForOwner:
 		p.help = "Only you see this question. Your answer goes to the agent, not to the board."
 	default:
 		p.help = "It is in a comment on the issue, and can be answered there too."

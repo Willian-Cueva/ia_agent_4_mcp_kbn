@@ -160,7 +160,8 @@ func proposed(ctx context.Context, source, use string) project.Repository {
 // that has none, with what can be read from it.
 func firstSettings(ctx context.Context, repo string) project.Settings {
 	s := project.Settings{ //nolint:gosec // G101: names and help texts, no credential
-		OnlyMine: true, ExcludeLabel: "manual", AtOnce: 2, Orchestrator: "gentle-orchestrator",
+		QuestionMode: config.QuestionsOwner, // there is no expert yet
+		OnlyMine:     true, ExcludeLabel: "manual", AtOnce: 2, Orchestrator: "gentle-orchestrator",
 		Publish: project.PublishAutomatic, CI: "github", CITokenCommand: "gh auth token",
 		EnvFile: project.EnvPath(repo),
 		Comment: "Published to {{ .branch }} in commit {{ .merge }}.",

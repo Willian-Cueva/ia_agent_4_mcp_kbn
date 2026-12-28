@@ -33,6 +33,7 @@ func init() {
 		ValidateTrackerConfig: validateConfig,
 		BlockerSource:         registry.BlockersFromCandidates,
 		Setup: &registry.TrackerSetup{ //nolint:gosec // G101: names and help texts, no credential
+			AgentTools:   []string{"clickup"},
 			Endpoint:     defaultEndpoint,
 			EndpointHelp: "Address of the ClickUp API. Leave it as it is.",
 			ProjectHelp:  "List id: the number at the end of the List address, after /li/.",

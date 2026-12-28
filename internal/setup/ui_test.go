@@ -96,6 +96,26 @@ func (d *driver) fill(key, value string) {
 	d.key("ctrl+u")
 	d.enter(value)
 }
+
+// pick changes a choice until it has value.
+func (d *driver) pick(key, value string) {
+	d.t.Helper()
+	at := slices.IndexFunc(d.m.(model).form.fields, func(f field) bool { return f.key == key })
+	if at < 0 {
+		d.t.Fatalf("no question %s on the screen:\n%s", key, d.m.View().Content)
+	}
+	for d.m.(model).form.at != at || d.m.(model).navigation != 0 {
+		d.press(tea.KeyDown)
+	}
+	for range d.m.(model).form.fields[at].choices {
+		if d.m.(model).form.value(key) == value {
+			return
+		}
+		d.press(tea.KeyRight)
+	}
+	d.t.Fatalf("%s cannot be %q", key, value)
+}
+
 func (d *driver) enter(text string) { d.t.Helper(); d.send(tea.PasteMsg{Content: text}) }
 func (d *driver) shows(parts ...string) {
 	d.t.Helper()
@@ -275,6 +295,9 @@ esac`)
 	d.fill(keyChecks, "make test")
 	d.press(tea.KeyEsc, tea.KeyEnter)
 	d.shows("Step 5 of 7: Work", "make test")
+	d.shows("I answer everything")
+	d.hides("Expert")
+	d.pick(keyQuestions, "Review first")
 	d.fill(keyExpert, "Nadie")
 	d.fill(keyChecks, "make test")
 	d.press(tea.KeyEnter)
@@ -295,7 +318,8 @@ esac`)
 	d.shows("Step 6 of 7: Publish", "automatic", "owner/app")
 	d.press(tea.KeyEsc)
 	d.shows("make test")
-	d.press(tea.KeyEnter, tea.KeyUp, tea.KeyUp, tea.KeyEnter)
+	d.button("Continue")
+	d.button("Continue")
 
 	d.shows("Step 7 of 7: Hours")
 	d.press(tea.KeyRight)
@@ -320,7 +344,7 @@ esac`)
 	want := project.Settings{
 		Kind: "jira", Endpoint: "https://x.example.com", Project: "KAN", EnvFile: project.EnvPath(repo), TokenVar: "JIRA_API_TOKEN", UserVar: "JIRA_EMAIL",
 		States: got.States, OnlyMine: true, ExcludeLabel: "manual", QueryFilter: "mine without manual",
-		Expert: "Willian Cueva", Branch: "staging", Install: "npm ci", Checks: "make test",
+		Expert: "Willian Cueva", QuestionMode: "review", Branch: "staging", Install: "npm ci", Checks: "make test",
 		Variables:    map[string]string{"SCHEMA_PATH": "/srv/the back/schema.prisma"},
 		Orchestrator: "gentle-orchestrator", Model: "b/two", AtOnce: 3,
 		Publish: project.PublishAutomatic, CI: "github", CIRepository: "owner/app", CITokenCommand: "gh auth token",
@@ -664,7 +688,6 @@ func TestWizardFeedback(t *testing.T) {
 	d.press(tea.KeyEnter)
 	d.shows("Active sprint")
 	d.press(tea.KeyEsc)
-	d.fill(keyExpert, "Willian Cueva")
 	d.fill(keyChecks, "make test")
 	d.fill(keyFilter, "openSprints()")
 	d.press(tea.KeyEnter)

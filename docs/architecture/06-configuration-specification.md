@@ -250,7 +250,8 @@ This section is intentionally redundant so a coding agent can implement the conf
 - `comment_feed.include_authors`: list of non-empty strings, default empty; author identities delivered without a kind or access check; exact, case-sensitive match
 - `comment_feed.exclude_authors`: list of non-empty strings, default empty; author identities never delivered; wins over `include_authors`
 - `questions`: map, optional; absent or null turns the feature off; any other value that is not a map is rejected; dynamically reloadable
-- `questions.expert`: non-empty string, required in the block; display name or email address of the person mentioned
+- `questions.mode`: `review`, `direct`, or `owner`, optional; who gets which question; absent sends every one to the expert
+- `questions.expert`: non-empty string, required in the block unless `mode` is `owner`; display name or email address of the person mentioned
 - `questions.state`: non-empty string, required in the block; state an issue waits in; rejected when it equals an active, terminal, handoff, or no-change state
 - `schedule`: map, optional; absent, null, or empty means always open; dynamically reloadable like `polling`
 - `schedule.days`: list of strings, required in the block; non-empty, no duplicates; each entry a lowercase `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, or `sun`
