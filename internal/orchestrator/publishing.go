@@ -27,9 +27,10 @@ const publishCallTimeout = 2 * time.Minute
 // which is repeated safely. [publish.AutomaticPublisher] is the real one.
 type IssuePublisher interface {
 	Push(ctx context.Context, issue domain.Issue, last string) (merge string, err error)
+	Next(ctx context.Context, issue domain.Issue, merge string) (all string, err error)
 	CheckCI(ctx context.Context, merge string) (passed bool, err error)
 	Finish(ctx context.Context, issue domain.Issue, merge string) error
-	Stop(ctx context.Context, issue domain.Issue, reason string) (commentID string, err error)
+	Stop(ctx context.Context, issue domain.Issue, merge, reason string) (commentID string, err error)
 	KeepOutput(ctx context.Context, issue domain.Issue, output string) error
 }
 
@@ -162,8 +163,9 @@ func (o *Orchestrator) advancePublish(ctx context.Context, p publishingIssue, ac
 	return o.stopPublish(ctx, p, record, "publishing keeps failing: "+redact.Mask(firstLine(err.Error())))
 }
 
-// publishStep pushes the work, unless this park already did, and ends the
-// publish once CI passed.
+// publishStep pushes the work, unless this park already did. Once CI passed it
+// pushes the work of the next repository, and ends the publish when none is
+// left.
 func (o *Orchestrator) publishStep(ctx context.Context, p publishingIssue, record *storage.IssuePublish, publishes []storage.IssuePublish, active []string) error {
 	if record.ParkedAt != p.parkedAt {
 		by, err := o.heldBy(ctx, *record, publishes, active)
@@ -184,10 +186,10 @@ func (o *Orchestrator) publishStep(ctx context.Context, p publishingIssue, recor
 		}
 	}
 
-	callCtx, cancel := context.WithTimeout(ctx, publishCallTimeout)
-	defer cancel()
 	if record.Merge != "" {
-		passed, err := o.publishing.Publisher.CheckCI(callCtx, record.Merge)
+		ciCtx, cancelCI := context.WithTimeout(ctx, publishCallTimeout)
+		passed, err := o.publishing.Publisher.CheckCI(ciCtx, record.Merge)
+		cancelCI()
 		if err != nil {
 			return err
 		}
@@ -198,7 +200,18 @@ func (o *Orchestrator) publishStep(ctx context.Context, p publishingIssue, recor
 			}
 			return o.stopPublish(ctx, p, *record, fmt.Sprintf("CI gave no result in %s", o.publishing.CITimeout))
 		}
+		// Like Push, it can run checks, which have a limit of their own.
+		merge, err := o.publishing.Publisher.Next(ctx, p.issue, record.Merge)
+		if err != nil {
+			return err
+		}
+		if merge != record.Merge {
+			record.Merge, record.PushedAt = merge, time.Now().UTC().Format(time.RFC3339)
+			return o.store.RecordIssuePublish(ctx, *record)
+		}
 	}
+	callCtx, cancel := context.WithTimeout(ctx, publishCallTimeout)
+	defer cancel()
 	if err := o.publishing.Publisher.Finish(callCtx, p.issue, record.Merge); err != nil {
 		return err
 	}
@@ -276,7 +289,7 @@ func (o *Orchestrator) stopPublish(ctx context.Context, p publishingIssue, recor
 	o.endPublish(p, record)
 	callCtx, cancel := context.WithTimeout(ctx, publishCallTimeout)
 	defer cancel()
-	commentID, err := o.publishing.Publisher.Stop(callCtx, p.issue, reason)
+	commentID, err := o.publishing.Publisher.Stop(callCtx, p.issue, record.Merge, reason)
 	if err == nil {
 		err = o.store.AddPostedComment(ctx, p.issue.ID, commentID)
 	}

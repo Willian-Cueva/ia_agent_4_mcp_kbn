@@ -4,12 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"text/template"
+	"unicode"
 
 	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/internal/workspacekit"
 )
 
 const (
@@ -25,14 +29,13 @@ const (
 
 // Config is the validated publish block of a workflow.
 type Config struct {
-	Remote      string
-	Branch      string
-	FromState   string
-	TargetState string
-	Commands    []string
-	TimeoutMS   int
-	Env         map[string]string // variables for Git, with the repository's hooks, and for Commands
-	Exclude     []string          // paths never committed besides Sortie's own, matched at any depth
+	Remote       string
+	FromState    string
+	TargetState  string
+	Repositories []Repository // in the order they are pushed
+	TimeoutMS    int
+	Env          map[string]string // variables for Git, with the repositories' hooks, and for the checks
+	Exclude      []string          // paths never committed besides Sortie's own, matched at any depth
 
 	// Automatic is nil when a person publishes with the command.
 	Automatic *Automatic
@@ -41,11 +44,20 @@ type Config struct {
 	comment       *template.Template
 }
 
+// Repository is one repository of the workspace.
+type Repository struct {
+	Path     string // slash-separated and relative to the workspace; "" when the workspace is the repository
+	Branch   string // the shared branch
+	Commands []string
+	ReadOnly bool // the agent may read it, and nothing of it is published
+
+	Owner, Repo string // of the CI provider, with Automatic
+}
+
 // Automatic is the validated publish.automatic block: the orchestrator
 // publishes a finished issue itself and moves it once CI passes.
 type Automatic struct {
 	CI           string // CI provider kind
-	Owner, Repo  string
 	TokenCommand string // prints the provider's token; "" uses the provider's own settings
 	TimeoutMS    int
 	MaxAttempts  int
@@ -63,6 +75,7 @@ func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
 	}
 	cfg := Config{Remote: defaultRemote, FromState: states.Handoff, TimeoutMS: defaultTimeoutMS, Exclude: []string{".atl"}}
 	commitMessage, comment := defaultCommitMessage, defaultComment
+	var only Repository // the workspace itself, without a repositories key
 
 	for key, value := range m {
 		var err error
@@ -70,7 +83,7 @@ func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
 		case "remote":
 			cfg.Remote, err = stringValue(value)
 		case "branch":
-			cfg.Branch, err = stringValue(value)
+			only.Branch, err = stringValue(value)
 		case "from_state":
 			cfg.FromState, err = stringValue(value)
 		case "target_state":
@@ -80,15 +93,17 @@ func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
 		case "comment":
 			comment, err = stringValue(value)
 		case "commands":
-			cfg.Commands, err = stringList(value)
+			only.Commands, err = stringList(value)
 		case "env":
 			cfg.Env, err = envValue(value)
 		case "exclude":
 			cfg.Exclude, err = stringList(value)
 		case "timeout_ms":
 			cfg.TimeoutMS, err = positiveInt(value)
+		case "repositories":
+			cfg.Repositories, err = parseRepositories(value)
 		case "automatic":
-			cfg.Automatic, err = parseAutomatic(value)
+			cfg.Automatic, err = parseAutomatic(value, &only)
 		default:
 			err = errors.New("unknown key")
 		}
@@ -97,13 +112,28 @@ func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
 		}
 	}
 
-	for _, name := range []struct{ key, value string }{{"remote", cfg.Remote}, {"branch", cfg.Branch}} {
-		if name.value == "" || strings.HasPrefix(name.value, "-") || strings.ContainsAny(name.value, " \t\n:+*?[\\^~") {
-			return Config{}, fmt.Errorf("publish.%s: %q is not a usable name", name.key, name.value)
-		}
+	if err := checkName(cfg.Remote); err != nil {
+		return Config{}, fmt.Errorf("publish.remote: %w", err)
 	}
-	if len(cfg.Commands) == 0 {
-		return Config{}, errors.New("publish.commands: at least one check is required")
+	if cfg.Repositories != nil {
+		for _, beside := range []struct {
+			key string
+			set bool
+		}{{"branch", only.Branch != ""}, {"commands", only.Commands != nil}, {"automatic: repository", only.Repo != ""}} {
+			if beside.set {
+				return Config{}, fmt.Errorf("publish.%s: set it in each of publish.repositories", beside.key)
+			}
+		}
+	} else {
+		cfg.Repositories = []Repository{only}
+	}
+	for _, r := range cfg.Repositories {
+		if err := r.validate(cfg.Automatic != nil); err != nil {
+			if r.Path != "" {
+				return Config{}, fmt.Errorf("publish.repositories: %s: %w", r.Path, err)
+			}
+			return Config{}, fmt.Errorf("publish.%w", err)
+		}
 	}
 	if cfg.Automatic != nil {
 		return finishAutomatic(cfg, states, commitMessage, comment, m["from_state"] != nil)
@@ -126,6 +156,115 @@ func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
 	return withTexts(cfg, commitMessage, comment)
 }
 
+func checkName(name string) error {
+	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\n:+*?[\\^~") {
+		return fmt.Errorf("%q is not a usable name", name)
+	}
+	return nil
+}
+
+func (r Repository) validate(automatic bool) error {
+	if err := checkName(r.Branch); err != nil {
+		return fmt.Errorf("branch: %w", err)
+	}
+	if r.ReadOnly {
+		if r.Commands != nil || r.Repo != "" {
+			return errors.New("read_only: such a repository is not published, and has no commands or CI repository")
+		}
+		return nil
+	}
+	if len(r.Commands) == 0 {
+		return errors.New("commands: at least one check is required")
+	}
+	if automatic && r.Repo == "" {
+		if r.Path == "" {
+			return errors.New("automatic: repository: required")
+		}
+		return errors.New("repository: required with publish.automatic")
+	}
+	return nil
+}
+
+// parseRepositories reads the list for a workspace that holds one worktree per
+// repository.
+func parseRepositories(value any) ([]Repository, error) {
+	items, ok := value.([]any)
+	if !ok || len(items) == 0 {
+		return nil, errors.New("must be a list of repositories")
+	}
+	list := make([]Repository, 0, len(items))
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			return nil, errors.New("each must be a mapping")
+		}
+		r, err := parseRepository(m)
+		if err != nil {
+			return nil, err
+		}
+		for _, other := range list {
+			if r.Path == other.Path || strings.HasPrefix(r.Path, other.Path+"/") || strings.HasPrefix(other.Path, r.Path+"/") {
+				return nil, fmt.Errorf("%s and %s: one cannot contain the other", other.Path, r.Path)
+			}
+		}
+		list = append(list, r)
+	}
+	if !slices.ContainsFunc(list, func(r Repository) bool { return !r.ReadOnly }) {
+		return nil, errors.New("at least one must not be read_only")
+	}
+	return list, nil
+}
+
+func parseRepository(m map[string]any) (Repository, error) {
+	var r Repository
+	where, err := stringValue(m["path"])
+	if err == nil {
+		r.Path = path.Clean(where)
+		first, _, _ := strings.Cut(r.Path, "/")
+		if r.Path == "." || !filepath.IsLocal(filepath.FromSlash(r.Path)) || first == workspacekit.SortieDir || strings.ContainsFunc(r.Path, unicode.IsControl) {
+			err = fmt.Errorf("%q is not a folder inside the workspace", where)
+		}
+	}
+	if err != nil {
+		return r, fmt.Errorf("path: %w", err)
+	}
+	for key, value := range m {
+		var err error
+		switch key {
+		case "path":
+		case "branch":
+			r.Branch, err = stringValue(value)
+		case "commands":
+			r.Commands, err = stringList(value)
+		case "repository":
+			r.Owner, r.Repo, err = ownerAndName(value)
+		case "read_only":
+			var ok bool
+			if r.ReadOnly, ok = value.(bool); !ok {
+				err = errors.New("must be true or false")
+			}
+		default:
+			err = errors.New("unknown key")
+		}
+		if err != nil {
+			return r, fmt.Errorf("%s: %s: %w", r.Path, key, err)
+		}
+	}
+	return r, nil
+}
+
+func ownerAndName(value any) (owner, name string, err error) {
+	repository, err := stringValue(value)
+	if err != nil {
+		return "", "", err
+	}
+	slash := strings.LastIndex(repository, "/")
+	if slash <= 0 || slash == len(repository)-1 {
+		return "", "", errors.New("must be owner/name")
+	}
+	return repository[:slash], repository[slash+1:], nil
+}
+
 // finishAutomatic completes a block whose issues never wait for a person's
 // approval: they go from the state they were worked in to the handoff state.
 func finishAutomatic(cfg Config, states domain.TrackerStates, commitMessage, comment string, fromSet bool) (Config, error) {
@@ -145,7 +284,8 @@ func finishAutomatic(cfg Config, states domain.TrackerStates, commitMessage, com
 	return withTexts(cfg, commitMessage, comment)
 }
 
-func parseAutomatic(value any) (*Automatic, error) {
+// parseAutomatic reads the block. Its CI repository goes to only.
+func parseAutomatic(value any, only *Repository) (*Automatic, error) {
 	m, ok := value.(map[string]any)
 	if !ok {
 		return nil, errors.New("must be a mapping")
@@ -158,15 +298,7 @@ func parseAutomatic(value any) (*Automatic, error) {
 		case "ci":
 			auto.CI, err = stringValue(value)
 		case "repository":
-			var repository string
-			if repository, err = stringValue(value); err == nil {
-				slash := strings.LastIndex(repository, "/")
-				if slash <= 0 || slash == len(repository)-1 {
-					err = errors.New("must be owner/name")
-				} else {
-					auto.Owner, auto.Repo = repository[:slash], repository[slash+1:]
-				}
-			}
+			only.Owner, only.Repo, err = ownerAndName(value)
 		case "token_command":
 			auto.TokenCommand, err = stringValue(value)
 		case "failure_comment":
@@ -184,9 +316,6 @@ func parseAutomatic(value any) (*Automatic, error) {
 	}
 	if auto.CI == "" {
 		return nil, errors.New("ci: required")
-	}
-	if auto.Repo == "" {
-		return nil, errors.New("repository: required")
 	}
 	var err error
 	if auto.failureComment, err = parseTemplate(failureComment); err == nil {

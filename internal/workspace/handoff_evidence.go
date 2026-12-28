@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,15 +18,16 @@ import (
 	"github.com/sortie-ai/sortie/internal/workspacekit"
 )
 
-// ErrNotGitWorkspace identifies a workspace that cannot provide a Git
-// baseline. Callers treat this as an undeterminable evidence verdict rather
+// ErrNotGitWorkspace identifies a workspace that is not in a Git work tree and
+// holds none, so it cannot provide a Git baseline. Callers treat this as an undeterminable evidence verdict rather
 // than as a worker failure.
 var ErrNotGitWorkspace = errors.New("workspace is not a Git work tree")
 
 // HandoffEvidenceBaseline captures the durable Git state immediately before
 // the agent session starts. The working-tree fingerprint excludes Sortie's
 // .sortie control directory; pushed commit and pull-request metadata from that
-// directory is evaluated separately as a positive signal.
+// directory is evaluated separately as a positive signal. For a workspace that
+// holds several repositories, both fields cover all of them.
 type HandoffEvidenceBaseline struct {
 	Commit              string
 	WorktreeFingerprint [sha256.Size]byte
@@ -84,7 +86,7 @@ func inspectHandoffEvidenceState(ctx context.Context, workspacePath string) (str
 
 	inside, err := runGit(ctx, absPath, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(inside)) != "true" {
-		return "", zero, ErrNotGitWorkspace
+		return inspectNestedRepositories(ctx, absPath)
 	}
 
 	topRaw, err := runGit(ctx, absPath, "rev-parse", "--show-toplevel")
@@ -141,6 +143,59 @@ func inspectHandoffEvidenceState(ctx context.Context, workspacePath string) (str
 	var fingerprint [sha256.Size]byte
 	copy(fingerprint[:], hasher.Sum(nil))
 	return commit, fingerprint, nil
+}
+
+// inspectNestedRepositories combines the state of the repositories that lie in
+// absPath, which is not in a Git work tree itself.
+func inspectNestedRepositories(ctx context.Context, absPath string) (string, [sha256.Size]byte, error) {
+	var zero [sha256.Size]byte
+	var found []string
+	err := filepath.WalkDir(absPath, func(path string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		if entry.Name() == workspacekit.SortieDir {
+			return fs.SkipDir
+		}
+		if _, err := os.Lstat(filepath.Join(path, ".git")); err != nil {
+			return nil //nolint:nilerr // a folder without .git is only passed through
+		}
+		if path == absPath {
+			return ErrNotGitWorkspace // Git does not accept its .git
+		}
+		rel, err := filepath.Rel(absPath, path)
+		if err != nil {
+			return err
+		}
+		found = append(found, rel)
+		return fs.SkipDir
+	})
+	if err != nil {
+		return "", zero, fmt.Errorf("look for repositories in the workspace: %w", err)
+	}
+	if len(found) == 0 {
+		return "", zero, ErrNotGitWorkspace
+	}
+	var commits strings.Builder
+	hasher := sha256.New()
+	for _, rel := range found {
+		commit, fingerprint, err := inspectHandoffEvidenceState(ctx, filepath.Join(absPath, rel))
+		if err != nil {
+			return "", zero, fmt.Errorf("%s: %w", rel, err)
+		}
+		fmt.Fprintf(&commits, "%s %s\n", commit, rel)
+		writeFingerprintPart(hasher, []byte(rel))
+		writeFingerprintPart(hasher, fingerprint[:])
+	}
+	var fingerprint [sha256.Size]byte
+	copy(fingerprint[:], hasher.Sum(nil))
+	return commits.String(), fingerprint, nil
 }
 
 func handoffEvidencePathspecs(relWorkspace string) []string {

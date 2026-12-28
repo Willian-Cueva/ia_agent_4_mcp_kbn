@@ -198,7 +198,7 @@ func TestAutomatic_CheckCI(t *testing.T) {
 	_, p := newAutomatic(t, "true")
 	var result domain.CIResult
 	var fetchErr error
-	p.FetchCI = func(_ context.Context, commit string) (domain.CIResult, error) {
+	p.FetchCI = func(_ context.Context, _ Repository, commit string) (domain.CIResult, error) {
 		if commit != "abc" {
 			t.Errorf("CI read for %q", commit)
 		}
@@ -228,7 +228,7 @@ func TestAutomatic_CheckCI(t *testing.T) {
 func TestAutomatic_StopComments(t *testing.T) {
 	s, p := newAutomatic(t, "true")
 	s.tracker.onWrite = func() {}
-	id, err := p.Stop(t.Context(), s.tracker.issue, "CI failed")
+	id, err := p.Stop(t.Context(), s.tracker.issue, "", "CI failed")
 	if err != nil || id != "c" || len(s.tracker.comments) != 1 || !strings.Contains(s.tracker.comments[0].Body, "CI failed") || s.tracker.issue.State != "To Do" {
 		t.Errorf("Stop = %q, %v; comments = %+v; state = %q", id, err, s.tracker.comments, s.tracker.issue.State)
 	}
@@ -268,7 +268,7 @@ func TestParseConfig_Automatic(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || !strings.EqualFold(cfg.TargetState, "Review") || cfg.Automatic.Owner != "acme" || cfg.Automatic.Repo != "shop" || cfg.Automatic.MaxAttempts != 3 || cfg.Automatic.TimeoutMS != 1800000 {
+			if err != nil || !strings.EqualFold(cfg.TargetState, "Review") || cfg.Repositories[0].Owner != "acme" || cfg.Repositories[0].Repo != "shop" || cfg.Automatic.MaxAttempts != 3 || cfg.Automatic.TimeoutMS != 1800000 {
 				t.Errorf("ParseConfig = %+v, %+v, %v", cfg, cfg.Automatic, err)
 			}
 		})

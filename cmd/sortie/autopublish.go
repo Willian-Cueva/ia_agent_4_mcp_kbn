@@ -57,12 +57,12 @@ func automaticPublish(ctx context.Context, path string, cfg config.ServiceConfig
 			},
 			// The token is read again each time, because a login can change
 			// while Sortie runs.
-			FetchCI: func(ctx context.Context, commit string) (domain.CIResult, error) {
+			FetchCI: func(ctx context.Context, repository publish.Repository, commit string) (domain.CIResult, error) {
 				ci, err := publishCI(ctx, cfg, auto)
 				if err != nil {
 					return domain.CIResult{}, err
 				}
-				return ci.FetchCIStatus(ctx, auto.Owner, auto.Repo, commit)
+				return ci.FetchCIStatus(ctx, repository.Owner, repository.Repo, commit)
 			},
 			NoChangeState: cfg.Tracker.NoChangeState,
 		},

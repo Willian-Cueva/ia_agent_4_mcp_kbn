@@ -2,8 +2,9 @@ package publish
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/sortie-ai/sortie/internal/domain"
@@ -17,7 +18,27 @@ const failureFile = "publish-failure.txt"
 // output of the last rejected publish.
 func FailurePath() string { return workspacekit.SortieDir + "/" + failureFile }
 
-var errNothing = errors.New("nothing to publish")
+// merges holds the merge of each published repository, by its path.
+type merges map[string]string
+
+// text is the form the orchestrator stores: the bare merge when the workspace
+// is the repository, otherwise a line "<merge> <path>" per repository.
+func (m merges) text() string {
+	lines := make([]string, 0, len(m))
+	for _, path := range slices.Sorted(maps.Keys(m)) {
+		lines = append(lines, strings.TrimSpace(m[path]+" "+path))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func parseMerges(text string) merges {
+	m := merges{}
+	for line := range strings.Lines(text) {
+		merge, path, _ := strings.Cut(strings.TrimSpace(line), " ")
+		m[path] = merge
+	}
+	return m
+}
 
 // Rejection is a publish that failed because of the work itself, so whoever
 // did the work can correct it.
@@ -34,45 +55,104 @@ func (r *Rejection) Error() string {
 }
 
 // AutomaticPublisher publishes issues for the orchestrator, one call per step,
-// so that the wait for CI between Push and Finish holds nothing.
+// so that the wait for CI between them holds nothing: Push, then Next until it
+// brings no new merge, each followed by CheckCI, then Finish. No call pushes
+// more than one repository, so what it returns is all there is to remember.
 type AutomaticPublisher struct {
 	Publisher
 
-	// FetchCI reads the CI result of one commit of the shared branch.
-	FetchCI func(ctx context.Context, commit string) (domain.CIResult, error)
+	// FetchCI reads the CI result of one commit of a repository's shared branch.
+	FetchCI func(ctx context.Context, repository Repository, commit string) (domain.CIResult, error)
 
 	// NoChangeState is where an issue without work to publish goes. Empty
 	// means the target state.
 	NoChangeState string
 }
 
-// Push brings the issue's work to the shared branch and returns the merge that
-// holds it. Work that is already there is not pushed again. last is the merge
-// of the issue's previous publish, returned when there is nothing newer; the
-// result is empty when the issue never had work to publish. A [*Rejection]
-// means that the work must change first.
+// Push merges and checks the issue's work in every repository, brings the
+// first one to its shared branch, and returns the merges that hold work of the
+// issue. Work that is already there is not pushed again, and holds back the
+// repositories after it until [AutomaticPublisher.Next]. last is the result of
+// the issue's previous publish, used where there is nothing newer; the result
+// is empty when the issue never had work to publish. A [*Rejection] means that
+// the work must change first.
 func (p AutomaticPublisher) Push(ctx context.Context, issue domain.Issue, last string) (string, error) {
 	j := p.newJob(issue, issue.State)
-	for _, step := range []func(context.Context) error{j.locate, j.commit, j.fetch} {
-		if err := step(ctx); err != nil {
+	pending, err := j.collect(ctx, nil, parseMerges(last))
+	if err != nil {
+		return "", err
+	}
+	if len(pending) != 0 {
+		if err := j.mergeAndCheck(ctx, pending); err != nil {
 			return "", err
 		}
 	}
-	merged, err := j.publishedMerge(ctx)
-	if err != nil || merged != "" {
-		return merged, err
-	}
-	if err := j.mergeCheckPush(ctx); errors.Is(err, errNothing) {
-		return last, nil
-	} else if err != nil {
-		return "", err
-	}
-	return j.merge, nil
+	return j.pushFirst(ctx, pending, nil)
 }
 
-// CheckCI returns whether CI passed for merge. A failed CI is a [*Rejection].
+// Next brings the following repository to its shared branch once CI passed for
+// every one in merge, and returns merge with the new one. It returns merge
+// itself when no repository is left.
+func (p AutomaticPublisher) Next(ctx context.Context, issue domain.Issue, merge string) (string, error) {
+	passed := parseMerges(merge)
+	if len(passed) == len(p.Config.Repositories) {
+		return merge, nil
+	}
+	j := p.newJob(issue, issue.State)
+	pending, err := j.collect(ctx, passed, nil)
+	if err != nil {
+		return "", err
+	}
+	if len(pending) != 0 && !pending[0].checkedMerge(ctx) {
+		if err := j.mergeAndCheck(ctx, pending); err != nil {
+			return "", err
+		}
+	}
+	return j.pushFirst(ctx, pending, passed)
+}
+
+// pushFirst pushes the first pending repository, unless one before it holds a
+// merge that is not in passed, and returns all merges on the shared branches.
+func (j *job) pushFirst(ctx context.Context, pending []*tree, passed merges) (string, error) {
+	published := j.merges()
+	for _, t := range pending {
+		delete(published, t.Path) // merged here, not pushed
+	}
+	for _, t := range j.trees {
+		if len(pending) != 0 && t == pending[0] {
+			if err := t.push(ctx); err != nil {
+				return "", t.named(err)
+			}
+			published[t.Path] = t.merge
+			break
+		}
+		if published[t.Path] != passed[t.Path] {
+			break
+		}
+	}
+	return published.text(), nil
+}
+
+// CheckCI returns whether CI passed for every merge in merge. A failed CI is a
+// [*Rejection].
 func (p AutomaticPublisher) CheckCI(ctx context.Context, merge string) (bool, error) {
-	result, err := p.FetchCI(ctx, merge)
+	recorded, all := parseMerges(merge), true
+	for _, r := range p.Config.Repositories {
+		commit := recorded[r.Path]
+		if commit == "" {
+			continue
+		}
+		passed, err := p.checkCI(ctx, r, commit)
+		if err != nil {
+			return false, (&tree{Repository: r}).named(err)
+		}
+		all = all && passed
+	}
+	return all, nil
+}
+
+func (p AutomaticPublisher) checkCI(ctx context.Context, r Repository, commit string) (bool, error) {
+	result, err := p.FetchCI(ctx, r, commit)
 	if err != nil {
 		return false, err
 	}
@@ -88,7 +168,7 @@ func (p AutomaticPublisher) CheckCI(ctx context.Context, merge string) (bool, er
 			}
 		}
 		return false, &Rejection{
-			Summary: fmt.Sprintf("CI failed for %s on %s: %s", short(merge), p.Config.Branch, strings.Join(failed, ", ")),
+			Summary: fmt.Sprintf("CI failed for %s on %s: %s", short(commit), r.Branch, strings.Join(failed, ", ")),
 			Output:  strings.TrimSpace(strings.Join(details, "\n") + "\n\n" + result.LogExcerpt),
 		}
 	default:
@@ -96,7 +176,7 @@ func (p AutomaticPublisher) CheckCI(ctx context.Context, merge string) (bool, er
 	}
 }
 
-// Finish comments on the issue, moves it, and removes its worktree. It is
+// Finish comments on the issue, moves it, and removes its worktrees. It is
 // repeated safely after a failure. An empty merge publishes no comment. Work
 // that changed after the push is a [*Rejection]: CI never saw it.
 func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merge string) error {
@@ -105,15 +185,19 @@ func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merg
 		return err
 	}
 	target := p.Config.TargetState
-	published := "HEAD"
-	if merge != "" {
-		j.merge, published = merge, merge+"^2"
-	} else if p.NoChangeState != "" {
+	if merge == "" && p.NoChangeState != "" {
 		target = p.NoChangeState
 	}
-	var err error
-	if j.head, err = j.git(ctx, j.dir, "rev-parse", published); err != nil {
-		return err
+	recorded := parseMerges(merge)
+	for _, t := range j.trees {
+		published := "HEAD"
+		if t.merge = recorded[t.Path]; t.merge != "" {
+			published = t.merge + "^2"
+		}
+		var err error
+		if t.head, err = t.git(ctx, t.dir, "rev-parse", published); err != nil {
+			return t.named(err)
+		}
 	}
 
 	states, err := p.Tracker.FetchIssueStatesByIDs(ctx, []string{issue.ID})
@@ -126,8 +210,10 @@ func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merg
 		if !strings.EqualFold(state, j.from) {
 			return fmt.Errorf("%s left %q while it was published", issue.Identifier, j.from)
 		}
-		if err := j.unchanged(ctx); err != nil {
-			return err
+		for _, t := range j.trees {
+			if err := t.unchanged(ctx); err != nil {
+				return t.named(err)
+			}
 		}
 	}
 	switch {
@@ -141,41 +227,42 @@ func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merg
 			return err
 		}
 	}
-	if err := j.removeWorktree(ctx); err != nil {
-		j.say("worktree kept: %s", err)
-	}
+	j.removeWorktrees(ctx)
 	return nil
 }
 
 // unchanged fails when the worktree holds work that is not on the shared
-// branch. Commits are compared with the branch and not with the published one,
-// because the agent may have brought the branch into its own.
-func (j *job) unchanged(ctx context.Context) error {
-	left, err := j.uncommitted(ctx)
-	if err != nil {
-		return err
+// branch.
+func (t *tree) unchanged(ctx context.Context) error {
+	changes, err := t.changes(ctx)
+	if err == nil && changes != "" {
+		err = &Rejection{Summary: "the worktree changed after it was pushed, so CI did not check all of it", Output: changes}
 	}
-	commits, err := j.git(ctx, j.dir, "rev-list", "HEAD", "^"+j.head, "^"+j.base)
-	if err != nil {
-		return err
-	}
-	if left != "" || commits != "" {
-		return &Rejection{
-			Summary: "the worktree changed after it was pushed, so CI did not check all of it",
-			Output:  strings.TrimSpace(left + "\n" + commits),
-		}
-	}
-	return nil
+	return err
 }
 
 // Stop tells the people on the issue why it was not published and returns the
-// identity of the comment.
-func (p AutomaticPublisher) Stop(ctx context.Context, issue domain.Issue, reason string) (string, error) {
+// identity of the comment. When the work spans several repositories, it also
+// names the ones that merge says are on their shared branch.
+func (p AutomaticPublisher) Stop(ctx context.Context, issue domain.Issue, merge, reason string) (string, error) {
 	facts := p.newJob(issue, "").facts()
-	facts["branch"], facts["reason"] = p.Config.Branch, reason
+	recorded := parseMerges(merge)
+	var branches, pushed []string
+	for _, r := range p.Config.Repositories {
+		if !r.ReadOnly && !slices.Contains(branches, r.Branch) {
+			branches = append(branches, r.Branch)
+		}
+		if commit := recorded[r.Path]; commit != "" && r.Path != "" {
+			pushed = append(pushed, r.place(commit))
+		}
+	}
+	facts["branch"], facts["reason"] = strings.Join(branches, ", "), reason
 	text, err := render(p.Config.Automatic.failureComment, facts)
 	if err != nil {
 		return "", fmt.Errorf("publish.automatic.failure_comment: %w", err)
+	}
+	if len(pushed) != 0 {
+		text += "\n\nAlready pushed: " + strings.Join(pushed, ", ") + "."
 	}
 	return p.Tracker.CommentIssue(ctx, issue.ID, text)
 }
@@ -186,7 +273,7 @@ func (p AutomaticPublisher) KeepOutput(ctx context.Context, issue domain.Issue, 
 	if err := j.locate(ctx); err != nil {
 		return err
 	}
-	dir, err := workspacekit.OpenSortieDir(j.dir, true)
+	dir, err := workspacekit.OpenSortieDir(j.root, true)
 	if err != nil {
 		return err
 	}

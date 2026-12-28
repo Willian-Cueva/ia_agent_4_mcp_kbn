@@ -90,8 +90,10 @@ type fakePublisher struct {
 	ciErr   error
 	passed  bool
 	noWork  bool
+	second  bool // the work spans a second repository
 
 	pushes []string // issue and the merge it was given as the last one
+	nexts  []string // merges given to Next
 	kept   []string
 	stops  []string
 }
@@ -107,6 +109,15 @@ func (p *fakePublisher) Push(_ context.Context, issue domain.Issue, last string)
 	return "merge-of-" + issue.ID, nil
 }
 
+func (p *fakePublisher) Next(_ context.Context, _ domain.Issue, merge string) (string, error) {
+	p.nexts = append(p.nexts, merge)
+	if p.second && !strings.HasSuffix(merge, "+second") {
+		p.passed = false // CI starts for the new merge
+		return merge + "+second", nil
+	}
+	return merge, nil
+}
+
 func (p *fakePublisher) CheckCI(context.Context, string) (bool, error) { return p.passed, p.ciErr }
 
 func (p *fakePublisher) Finish(ctx context.Context, issue domain.Issue, merge string) error {
@@ -117,7 +128,7 @@ func (p *fakePublisher) Finish(ctx context.Context, issue domain.Issue, merge st
 	return p.board.TransitionIssue(ctx, issue.ID, target)
 }
 
-func (p *fakePublisher) Stop(_ context.Context, issue domain.Issue, reason string) (string, error) {
+func (p *fakePublisher) Stop(_ context.Context, issue domain.Issue, _, reason string) (string, error) {
 	p.stops = append(p.stops, issue.ID+": "+reason)
 	return "stop-comment", nil
 }
@@ -234,6 +245,38 @@ func (s *publishScene) records() []storage.IssuePublish {
 		s.Fatal(err)
 	}
 	return records
+}
+
+func TestSecondRepositoryIsPushedAfterTheCIOfTheFirst(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.publisher.second = true
+	s.finishWork(pubFirst)
+	s.tick()
+	if len(s.publisher.nexts) != 0 {
+		t.Fatalf("the second repository was asked for before CI passed: %q", s.publisher.nexts)
+	}
+
+	s.publisher.passed = true
+	s.tick()
+	s.want("while the second CI runs", "To Do", parkReasonPublishing)
+	const both = "merge-of-" + pubFirst + "+second"
+	if records := s.records(); len(records) != 1 || records[0].Merge != both {
+		t.Fatalf("records = %+v, want merge %q", records, both)
+	}
+
+	s.restart()
+	s.tick()
+	s.want("after a restart", "To Do", parkReasonPublishing)
+	s.publisher.passed = true
+	s.tick()
+	s.want("once both passed", "In Review", parkReasonPublishing)
+	s.tick()
+	s.want("on the next poll", "In Review", "")
+	if len(s.publisher.pushes) != 1 {
+		t.Errorf("pushes = %q, want one", s.publisher.pushes)
+	}
 }
 
 func TestFinishedIssueMovesOnlyAfterCIPassed(t *testing.T) {

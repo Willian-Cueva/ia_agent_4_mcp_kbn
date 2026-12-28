@@ -231,3 +231,44 @@ func TestGitCommand_DisablesFilesystemMonitorOnlyOnWindows(t *testing.T) {
 		t.Errorf("Args = %v, want %v", cmd.Args, wantArgs)
 	}
 }
+
+// TestHandoffEvidenceCoversEveryRepositoryInTheWorkspace covers a workspace
+// that is a plain folder with one repository per project.
+func TestHandoffEvidenceCoversEveryRepositoryInTheWorkspace(t *testing.T) {
+	root := t.TempDir()
+	web := filepath.Join(root, "group", "web")
+	for _, dir := range []string{filepath.Join(root, "api"), web} {
+		if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(newHandoffEvidenceGitWorkspace(t), dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseline, err := CaptureHandoffEvidenceBaseline(t.Context(), root)
+	if err != nil {
+		t.Fatalf("CaptureHandoffEvidenceBaseline: %v", err)
+	}
+	compare := func() HandoffEvidenceChange {
+		t.Helper()
+		change, err := CompareHandoffEvidenceBaseline(t.Context(), root, baseline)
+		if err != nil {
+			t.Fatalf("CompareHandoffEvidenceBaseline: %v", err)
+		}
+		return change
+	}
+	if change := compare(); change.CommitMoved || change.WorktreeChanged {
+		t.Errorf("change = %+v, want none", change)
+	}
+	if err := os.WriteFile(filepath.Join(web, "new.txt"), []byte("work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if change := compare(); change.CommitMoved || !change.WorktreeChanged {
+		t.Errorf("change = %+v, want only WorktreeChanged", change)
+	}
+	handoffEvidenceGit(t, web, "add", ".")
+	handoffEvidenceGit(t, web, "commit", "-m", "work")
+	if change := compare(); !change.CommitMoved || change.WorktreeChanged {
+		t.Errorf("change = %+v, want only CommitMoved", change)
+	}
+}

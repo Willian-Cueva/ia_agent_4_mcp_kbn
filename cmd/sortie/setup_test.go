@@ -89,8 +89,8 @@ func TestInterfaceWritesAValidWorkflow(t *testing.T) {
 			t.Errorf("sortie %v = %d, %s", args, code, stderr.String())
 		}
 	}
-	if _, _, settings, err := loadForSetup(path); err != nil || !slices.Equal(settings.Commands, []string{s.Checks}) {
-		t.Errorf("publish.commands = %q, %v, want %q", settings.Commands, err, s.Checks)
+	if _, _, settings, err := loadForSetup(path); err != nil || !slices.Equal(settings.Repositories[0].Commands, []string{s.Checks}) {
+		t.Errorf("publish.commands = %v, %v, want %q", settings.Repositories, err, s.Checks)
 	}
 
 	misspelled := filepath.Join(t.TempDir(), "WORKFLOW.md")
