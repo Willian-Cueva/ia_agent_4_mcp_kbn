@@ -430,6 +430,11 @@ func TestParseConfig_Repositories(t *testing.T) {
 		{"no branch", "branch", []any{entry("api", map[string]any{"branch": nil})}, nil},
 		{"no checks", "commands", []any{entry("api", map[string]any{"commands": nil})}, nil},
 		{"no CI repository", "repository", []any{entry("api", map[string]any{"repository": nil})}, nil},
+		{"no CI repository with checks only", "", []any{entry("api", map[string]any{"checks_only": true}), entry("web", map[string]any{"checks_only": false})}, nil},
+		{"checks only is no text", "checks_only", []any{entry("api", map[string]any{"checks_only": "yes"})}, nil},
+		{"read-only with checks only", "read_only", []any{entry("api", nil), entry("web", map[string]any{"read_only": true, "checks_only": true, "commands": nil, "repository": nil})}, nil},
+		{"checks only beside", "publish.automatic: checks_only", []any{entry("api", nil)}, map[string]any{"automatic": map[string]any{"ci": "github", "checks_only": true}}},
+		{"no provider for a CI", "ci: required", []any{entry("api", map[string]any{"checks_only": true}), entry("web", nil)}, map[string]any{"automatic": map[string]any{}}},
 		{"unknown key", "force", []any{entry("api", map[string]any{"force": true})}, nil},
 		{"only read-only", "at least one", []any{entry("api", map[string]any{"read_only": true, "commands": nil, "repository": nil})}, nil},
 		{"read-only with checks", "read_only", []any{entry("api", nil), entry("web", map[string]any{"read_only": true})}, nil},
@@ -503,4 +508,59 @@ func TestRepositories_SingleMergeTextIsBare(t *testing.T) {
 	if next, err := p.Next(t.Context(), s.tracker.issue, merge); err != nil || next != merge {
 		t.Errorf("Next = %q, %v, want %q", next, err, merge)
 	}
+}
+
+// checksOnly makes the repository at the given places of the block need no CI.
+func checksOnly(places ...int) func(map[string]any) {
+	return func(block map[string]any) {
+		for _, i := range places {
+			r := block["repositories"].([]any)[i].(map[string]any)
+			r["checks_only"] = true
+			delete(r, "repository")
+		}
+	}
+}
+
+func TestRepositories_ChecksOnlyWaitsForNoCI(t *testing.T) {
+	m := newManyScene(t, checksOnly(0))
+	read := m.publisher.FetchCI
+	m.publisher.FetchCI = func(ctx context.Context, r Repository, commit string) (domain.CIResult, error) {
+		if r.ChecksOnly {
+			t.Errorf("the CI of %s was read", r.Path)
+		}
+		return read(ctx, r, commit)
+	}
+	m.write(m.tree("api"), "new.txt", "api\n")
+	m.write(m.tree("web"), "new.txt", "web\n")
+	first := m.push("")
+	m.wantPublished("after Push", "api")
+	if passed, err := m.publisher.CheckCI(t.Context(), first); !passed || err != nil {
+		t.Fatalf("CheckCI of api = %v, %v, want passed", passed, err)
+	}
+	both := m.next(first)
+	m.wantPublished("after Next", "api web")
+	m.ci["web"] = domain.CIStatusPending
+	if passed, err := m.publisher.CheckCI(t.Context(), both); passed || err != nil {
+		t.Errorf("CheckCI while web waits = %v, %v", passed, err)
+	}
+	m.ci["web"] = domain.CIStatusPassing
+	if passed, err := m.publisher.CheckCI(t.Context(), both); !passed || err != nil {
+		t.Errorf("CheckCI of both = %v, %v, want passed", passed, err)
+	}
+	if err := m.publisher.Finish(t.Context(), m.tracker.issue, both); err != nil || m.tracker.issue.State != "Review" {
+		t.Errorf("Finish = %v, state %q", err, m.tracker.issue.State)
+	}
+}
+
+func TestRepositories_ChecksOnlyPushesNothingWhenTheyFail(t *testing.T) {
+	m := newManyScene(t, func(block map[string]any) {
+		checksOnly(0, 1)(block)
+		block["automatic"] = map[string]any{} // no CI, so no provider
+		block["repositories"].([]any)[1].(map[string]any)["commands"] = []any{"echo broken; exit 1"}
+	})
+	m.write(m.tree("api"), "new.txt", "api\n")
+	m.write(m.tree("web"), "new.txt", "web\n")
+	_, err := m.publisher.Push(t.Context(), m.tracker.issue, "")
+	wantRejection(t, err, "group/web: check", "broken")
+	m.wantPublished("after the failed check", "")
 }

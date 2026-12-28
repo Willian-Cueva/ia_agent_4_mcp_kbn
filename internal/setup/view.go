@@ -660,9 +660,13 @@ func (m model) summary() [][]string {
 	if s.Publish == project.PublishAutomatic {
 		var names []string
 		for _, r := range s.Published(m.repo) {
-			names = append(names, or(r.CIRepository, s.CI))
+			if r.ChecksOnly {
+				names = append(names, "Checks of "+r.Name())
+			} else {
+				names = append(names, "CI of "+or(r.CIRepository, s.CI))
+			}
 		}
-		publish = "automatic, after the CI of " + strings.Join(names, ", then ")
+		publish = "automatic, confirmed by " + strings.Join(names, ", then ")
 	}
 	issues := []string{"every issue"}
 	if s.OnlyMine {
@@ -737,9 +741,21 @@ func (m model) advicePage(width int) page {
 		p.add(false, "Now", now, plainStyle, width)
 		p.add(false, "Suggested", suggested, style, width)
 	}
+	if suggested := m.advice.confirmation(); suggested != "" {
+		p.heading("Confirm with")
+		now, style := m.confirmed(), goodStyle
+		if suggested == now {
+			suggested, style = "the same", dimStyle
+		}
+		p.add(false, "Now", now, plainStyle, width)
+		p.add(false, "Suggested", suggested, style, width)
+		if m.advice.confirmation() == confirmChecks {
+			p.text("No CI was found for the shared branch. The Checks run on this computer, which is no clean environment, so they are less safe than a CI.", 0, dimStyle, width)
+		}
+	}
 	if m.advice.CI != "" {
 		p.heading("")
-		p.text("The repository has no CI. The agent also suggests "+ciFile+":", 0, warnStyle, width)
+		p.text("The agent also suggests a new CI. With it, a publish is confirmed by the CI:", 0, warnStyle, width)
 		p.text(strings.TrimSpace(m.advice.CI), 2, dimStyle, width)
 	}
 	return p
@@ -763,7 +779,7 @@ func (m model) statesPage(width int) page {
 
 func (m model) repositoriesPage(width int) page {
 	p := page{
-		help: "Each issue gets a copy of every repository in use, placed as they are on this computer. Sortie publishes the ones it changed in this order, each after the CI of the one before: put first the one the others need.",
+		help: "Each issue gets a copy of every repository in use, placed as they are on this computer. Sortie publishes the ones it changed in this order, each once the one before is confirmed: put first the one the others need.",
 		keys: "↑↓ move   Enter open   u/d change the order   x take off the list   Esc back   ? help",
 	}
 	order := 0
@@ -788,10 +804,15 @@ func (m model) repositoriesPage(width int) page {
 		case r.Use == project.UseNone:
 		case problem != "" && !m.single():
 			p.text("! "+problem, 5, errorStyle, width)
+		case m.noCI[r.Source]:
+			p.text("! no CI on "+r.Branch+": open it and choose what confirms a publish", 5, errorStyle, width)
 		default:
 			where := r.Branch
 			if r.Use == project.UseEdit && r.Checks != "" {
 				where += ", checks: " + r.Checks
+			}
+			if r.Use == project.UseEdit && r.ChecksOnly {
+				where += ", without CI"
 			}
 			p.text(where, 5, dimStyle, width)
 		}

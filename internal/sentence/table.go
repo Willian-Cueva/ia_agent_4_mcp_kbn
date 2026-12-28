@@ -194,7 +194,7 @@ var table = map[string]parts{
 
 	"parked_publishing": {
 		short: "Publishing",
-		long:  "The work is finished. Sortie publishes it and hands the issue off once CI passes.",
+		long:  "The work is finished. Sortie publishes it and hands the issue off once the publish is confirmed.",
 	},
 	"parked_publish_failed": {
 		short: "Parked: not published",

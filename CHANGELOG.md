@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Automatic publishing works for repositories without CI. **Confirm with** in the interface, or `checks_only: true` in a workflow, makes passing the local checks before the push enough; waiting for CI stays the default. Start daemon now lists every repository without CI at once and opens where to answer, and **Suggest with AI** proposes which of the two fits.
 - One issue can change several repositories. The new Repositories section of the interface finds the ones in a general folder, or adds one from anywhere on the computer, each with its own use, branch, commands, and CI. In a workflow, `publish.repositories` lists them; all are checked before the first push, and each push waits for the CI of the one before.
 - Project variables: the Work section of the interface takes variables that reach the agent, the install command, the checks, and the Git hooks of the repository, so a hook can find a file outside of the worktree. In a workflow, the new `publish.env` gives them to the checks and to Git.
 - The terminal interface is easier to read: boxes, spacing, and colors with one meaning each, a menu with the sections that are answered and pending, grouped questions with the required ones marked, advanced options folded, problems next to their question, and a help screen (`?` or `F1`). It fits the size of the terminal.

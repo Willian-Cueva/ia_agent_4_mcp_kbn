@@ -164,7 +164,7 @@ func TestSetUpAGeneralFolder(t *testing.T) {
 	d.button("Save")
 	d.shows("Setup complete")
 	d.press(tea.KeyEnter)
-	d.shows("web to staging, api to staging, docs (read-only)", "owner/web, then owner/api")
+	d.shows("web to staging, api to staging, docs (read-only)", "CI of owner/web, then CI of owner/api")
 
 	got, err := project.Load(folder)
 	want := []project.Repository{
@@ -228,7 +228,7 @@ func TestRelateARepositoryElsewhere(t *testing.T) {
 	d.fill(keyRepository, "owner/lib")
 	d.button("Accept")
 	d.button("Save")
-	d.shows("lib: no CI has run") // the project is on, so its publish would never end
+	d.shows("no CI has run on the shared branch of lib") // the project is on, so its publish would never end
 	opts.CheckCI = func(context.Context, project.Settings) error { return nil }
 
 	// Issues that are being worked on have only the old repository.
@@ -270,5 +270,82 @@ func TestRelateARepositoryElsewhere(t *testing.T) {
 	d.button("Save")
 	if got, _ := project.Load(repo); got.Repositories != nil || got.Checks != "make test" || got.Branch != "staging" || got.CIRepository != "owner/app" {
 		t.Errorf("settings = %+v", got)
+	}
+}
+
+// Start names every repository without CI at once, and opens the section where
+// each can be answered.
+func TestStartWithRepositoriesWithoutCI(t *testing.T) {
+	repo := savedProject(t)
+	root := t.TempDir()
+	s, err := project.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Branch, s.Checks, s.CIRepository = "", "", ""
+	for _, name := range []string{"api", "web", "lib"} {
+		s.Repositories = append(s.Repositories, project.Repository{Source: placeRepository(t, filepath.Join(root, name)), Use: project.UseEdit, Branch: "staging", Checks: "make test", CIRepository: "owner/" + name})
+	}
+	s.Repositories = append(s.Repositories, project.Repository{Source: repo, Use: project.UseNone})
+	if err := project.Save(repo, s, nil); err != nil {
+		t.Fatal(err)
+	}
+	opts := testOptions(t, repo, &fakeServices{})
+	var asked []string
+	opts.CheckCI = func(_ context.Context, s project.Settings) error {
+		asked = append(asked, s.CIRepository)
+		if s.CIRepository == "owner/web" {
+			return nil
+		}
+		return ErrNoCI
+	}
+	d := start(t, opts)
+	d.key("s")
+	d.shows("Repositories", "no CI has run on the shared branch of api, lib")
+	if text := d.text(); strings.Count(text, "! no CI on staging") != 2 {
+		t.Fatalf("the repositories without CI are not marked:\n%s", text)
+	}
+	for _, i := range []int{0, 2} {
+		for d.m.(model).at != i || d.m.(model).navigation != 0 {
+			d.press(tea.KeyDown)
+		}
+		d.press(tea.KeyEnter)
+		d.fill(keyConfirm, "only")
+		d.hides("CI repository")
+		d.button("Accept")
+	}
+	d.hides("no CI on staging")
+	asked = nil
+	d.button("Save")
+	d.shows("Saved.", "Checks of api, then CI of owner/web, then Checks of lib")
+	got, err := project.Load(repo)
+	if err != nil || !got.Repositories[0].ChecksOnly || got.Repositories[1].ChecksOnly || !got.Repositories[2].ChecksOnly || got.Repositories[0].CIRepository != "owner/api" {
+		t.Errorf("repositories = %+v, %v", got.Repositories, err)
+	}
+	d.key("s")
+	d.shows("KAN-1")
+	if slices.Contains(asked, "owner/api") || slices.Contains(asked, "owner/lib") {
+		t.Errorf("CI was read of %q", asked)
+	}
+}
+
+// A suggestion about one of several repositories fills its own question.
+func TestSuggestHowARepositoryIsConfirmed(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "eco")
+	api := placeRepository(t, filepath.Join(folder, "api"))
+	placeRepository(t, filepath.Join(folder, "web"))
+	fakeOpenCode(t, `echo '{"checks":"npm test","confirm":"checks","ci":"on: push"}'`)
+	d := openRepositories(t, folder, nil)
+	d.press(tea.KeyEnter)
+	d.button("Suggest with AI")
+	d.shows("CONFIRM WITH", confirmChecks, "clean environment")
+	d.press(tea.KeyEnter)
+	if got := d.m.(model).form.value(keyConfirm); got != confirmChecks {
+		t.Errorf("confirm = %q", got)
+	}
+	d.button("Suggest with AI")
+	d.press(tea.KeyRight, tea.KeyEnter)
+	if got := d.m.(model).form.value(keyConfirm); got != confirmCI || !regular(filepath.Join(api, ciFile)) {
+		t.Errorf("confirm = %q with a new CI file", got)
 	}
 }

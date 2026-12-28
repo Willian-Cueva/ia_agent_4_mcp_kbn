@@ -35,7 +35,20 @@ type Services interface {
 }
 
 // ErrNoCI reports a branch no CI has run on.
-var ErrNoCI = errors.New("no CI has run on the shared branch. Without one, an automatic publish never ends: add a CI to the repository, or publish with the command")
+var ErrNoCI = errors.New("no CI has run on the shared branch")
+
+// What confirms an automatic publish.
+const (
+	confirmCI     = "CI"
+	confirmChecks = "only the Checks"
+)
+
+func confirmation(checksOnly bool) string {
+	if checksOnly {
+		return confirmChecks
+	}
+	return confirmCI
+}
 
 // Options configures the interface.
 type Options struct {
@@ -124,6 +137,7 @@ const (
 	keyAtOnce       = "at-once"
 	keyInstructions = "instructions"
 	keyPublish      = "publish"
+	keyConfirm      = "confirm"
 	keyCI           = "ci"
 	keyRepository   = "repository"
 	keyUse          = "use"
@@ -184,6 +198,7 @@ type model struct {
 	listsRead             bool
 	list                  []project.Repository // of the project, as the section shows them; nil until it is read
 	which                 int                  // the one that is open
+	noCI                  map[string]bool      // folders of those found without a CI
 	picker                *picker
 	navigation            int    // selected button from 1; 0 is in the questions
 	reached               screen // the furthest section of a new project
@@ -309,7 +324,7 @@ func (m *model) open(folder string) tea.Cmd {
 		}
 		return func(m *model) tea.Cmd {
 			m.repo, m.saved, m.stored, m.draft, m.board, m.at = repo, saved, settings, settings, nil, 0
-			m.renewed, m.list, m.reached = false, nil, screenBoard
+			m.renewed, m.list, m.noCI, m.reached = false, nil, nil, screenBoard
 			if saved {
 				m.screen, m.notice, m.problem = screenProject, notice, problem
 				return m.look
@@ -495,28 +510,37 @@ func (m *model) fields(section screen) []field {
 		r := m.list[m.which]
 		fields := []field{{key: keyUse, label: "Use", value: r.Use, choices: []string{project.UseEdit, project.UseRead, project.UseNone}, help: "editable: agents change it, and Sortie publishes it. read-only: agents see it and change nothing. not used: agents do not get it."}}
 		fields = append(fields, commandFields(r.Branch, r.Install, r.Checks)...)
-		fields = append(fields, field{key: keyRepository, group: "Publish", label: "CI repository", value: r.CIRepository, optional: true, help: "owner/name, for the automatic publish."})
 		for i := range fields[1:] {
 			f := &fields[i+1]
 			f.must, f.optional = !f.optional, true // the use decides what is needed
 			f.on, f.when = keyUse, []string{project.UseEdit, project.UseRead}
 		}
-		return fields
+		confirm, repository := confirmFields(r.ChecksOnly, r.CIRepository)
+		confirm.on, confirm.when = keyUse, []string{project.UseEdit}
+		confirm.group, repository.group = "Automatic publish", "Automatic publish"
+		return append(fields, confirm, repository)
 	case screenRelated:
 		return []field{{key: keyFolder, label: "Folder", help: "Folder of another repository on this computer that the same issues can need, or a folder with several."}}
 	case screenPublish:
 		automatic := []string{project.PublishAutomatic}
+		confirm, repository := confirmFields(s.ChecksOnly, s.CIRepository)
+		confirm.on, confirm.when = keyPublish, automatic
+		waits, waitsFor := keyConfirm, repository.when
+		if len(s.Repositories) > 0 { // each has the question
+			waits, waitsFor = keyPublish, automatic
+		}
 		fields := []field{
-			{key: keyPublish, label: "Publish", value: s.Publish, choices: []string{project.PublishAutomatic, project.PublishCommand}, help: "automatic: Sortie pushes finished work and moves the issue once CI passes. command: you run sortie publish."},
-			{key: keyCI, on: keyPublish, when: automatic, label: "CI", value: s.CI, choices: choices(m.opts.CIKinds, s.CI)[1:], help: "Service that runs your checks after a push."},
-			{key: keyRepository, on: keyPublish, when: automatic, label: "CI repository", value: s.CIRepository, optional: true, help: "owner/name"},
+			{key: keyPublish, label: "Publish", value: s.Publish, choices: []string{project.PublishAutomatic, project.PublishCommand}, help: "automatic: Sortie pushes finished work and moves the issue once the push is confirmed. command: you run sortie publish."},
+			confirm,
+			{key: keyCI, on: waits, when: waitsFor, label: "CI", value: s.CI, choices: choices(m.opts.CIKinds, s.CI)[1:], help: "Service that runs your checks after a push."},
+			repository,
 			fold(),
-			{key: keyTokenCommand, advanced: true, on: keyPublish, when: automatic, label: "CI token command", value: s.CITokenCommand, optional: true, help: "Command that prints a token able to read the CI. With several accounts in gh: gh auth token --user NAME"},
+			{key: keyTokenCommand, advanced: true, on: waits, when: waitsFor, label: "CI token command", value: s.CITokenCommand, optional: true, help: "Command that prints a token able to read the CI. With several accounts in gh: gh auth token --user NAME"},
 			{key: keyComment, advanced: true, label: "Comment", value: s.Comment, help: "Comment left on the issue after a publish. Keep {{ .merge }}, the commit."},
 			{key: keyFailure, advanced: true, label: "Failure comment", value: s.FailureComment, optional: true, help: "Comment left when a publish cannot be completed. Empty uses a standard text."},
 		}
 		if len(s.Repositories) > 0 {
-			fields = slices.DeleteFunc(fields, func(f field) bool { return f.key == keyRepository })
+			fields = slices.DeleteFunc(fields, func(f field) bool { return f.key == keyConfirm || f.key == keyRepository })
 		}
 		return fields
 	case screenHours:
@@ -535,13 +559,20 @@ func (m *model) fields(section screen) []field {
 	return nil
 }
 
+// confirmFields are the questions about what confirms the publish of one
+// repository.
+func confirmFields(checksOnly bool, repository string) (confirm, ci field) {
+	return field{key: keyConfirm, label: "Confirm with", value: confirmation(checksOnly), choices: []string{confirmCI, confirmChecks}, help: "CI: after the push, Sortie waits until the CI of the repository passes. " + confirmChecks + ": passing the Checks on this computer, before the push, is enough. It is for a repository without CI, and less safe, because this is no clean environment."},
+		field{key: keyRepository, on: keyConfirm, when: []string{confirmCI}, label: "CI repository", value: repository, optional: true, help: "owner/name"}
+}
+
 // commandFields are the questions about how one repository is worked on.
 func commandFields(branch, install, checks string) []field {
 	return []field{
 		{key: keyBranch, group: "Commands", label: "Shared branch", value: branch, help: "Branch on origin that work starts from and is published to, for example staging."},
 		{key: keyInstall, group: "Commands", label: "Install", value: install, optional: true, help: "Command that installs the dependencies in the worktree of each issue, for example: npm ci"},
 		{key: keyChecks, group: "Commands", label: "Checks", value: checks, help: "Command that must pass before a publish, for example: npm run lint && npm test"},
-		{key: keySuggest, group: "Commands", label: "Suggest with AI", button: true, optional: true, help: "An agent reads how the repository is built and suggests these three answers. It can take some minutes. You compare them with yours, and nothing changes until you accept."},
+		{key: keySuggest, group: "Commands", label: "Suggest with AI", button: true, optional: true, help: "An agent reads how the repository is built and suggests these answers, and how a publish is confirmed. It can take some minutes. You compare them with yours, and nothing changes until you accept."},
 	}
 }
 
@@ -729,7 +760,7 @@ func (m *model) answer() error {
 	case screenPublish:
 		s.Publish, s.CI, s.CITokenCommand = f.value(keyPublish), f.value(keyCI), f.value(keyTokenCommand)
 		if len(s.Repositories) == 0 {
-			s.CIRepository = f.value(keyRepository)
+			s.CIRepository, s.ChecksOnly = f.value(keyRepository), f.value(keyConfirm) == confirmChecks
 		}
 		s.Comment, s.FailureComment = f.value(keyComment), f.value(keyFailure)
 	case screenHours:
@@ -881,7 +912,7 @@ func (m *model) save() tea.Cmd {
 		}
 		return func(m *model) tea.Cmd {
 			m.draft, m.stored, m.saved, m.notice, m.renewed = draft, draft, true, notice, false
-			m.screen, m.at, m.list = screenProject, 0, nil
+			m.screen, m.at, m.list, m.noCI = screenProject, 0, nil, nil
 			if !saved {
 				m.screen, m.navigation = screenComplete, 1
 			}
@@ -1269,7 +1300,7 @@ func (m *model) projectKey(key string) tea.Cmd {
 		return m.do("Reading which issues are ready...", func() (func(*model) tea.Cmd, error) {
 			if stored.Publish == project.PublishAutomatic {
 				if err := checkCIs(ctx, checkCI, repo, stored); err != nil {
-					return nil, err
+					return noCIScreen(err)
 				}
 			}
 			issues, err := readyIssues(ctx, connect, stored)
@@ -1300,12 +1331,12 @@ func (m *model) switchOn() tea.Cmd {
 // askAdvice asks an agent for the commands of the open repository. Nothing
 // changes until the person accepts them, and Esc stops the wait.
 func (m *model) askAdvice() tea.Cmd {
-	repo, chosen := m.adviceRepo(), m.draft.Model
+	repo, branch, provider, chosen := m.adviceRepo(), m.form.value(keyBranch), m.draft.CI, m.draft.Model
 	m.advised = m.screen
 	ctx, cancel := context.WithCancel(m.ctx)
 	ask := m.do("Waiting for the suggestion...", func() (func(*model) tea.Cmd, error) {
 		defer cancel()
-		advice, err := advise(ctx, repo, chosen)
+		advice, err := advise(ctx, repo, branch, provider, chosen)
 		if err != nil {
 			err = fmt.Errorf("no suggestion: %w. Try again, or fill in the fields yourself", err)
 		}
@@ -1395,14 +1426,32 @@ func (m *model) adviceKey(key string) tea.Cmd {
 		}
 	}
 	m.notice = "The suggestion is filled in. Look it over, then continue."
+	confirm := m.advice.confirmation()
 	if key == "c" && m.advice.CI != "" {
-		if err := writeCI(m.adviceRepo(), m.advice.CI); err != nil {
+		file, err := writeCI(m.adviceRepo(), m.advice.CI)
+		if err != nil {
 			m.problem = err.Error()
 			return nil
 		}
-		m.notice = "Created " + ciFile + ". Commit it to the shared branch before you publish automatically."
+		confirm = confirmCI
+		m.notice = "Created " + file + ". Commit it to the shared branch before you publish automatically."
+	}
+	if confirm != "" {
+		// A single repository has the question in Publish.
+		if m.form.set(keyConfirm, confirm); m.screen == screenWork {
+			m.draft.ChecksOnly = confirm == confirmChecks
+		}
 	}
 	return nil
+}
+
+// confirmed returns what confirms a publish of the repository whose questions
+// are open.
+func (m model) confirmed() string {
+	if answer := m.form.value(keyConfirm); answer != "" {
+		return answer
+	}
+	return confirmation(m.draft.ChecksOnly)
 }
 
 func (m *model) sprintChoice() {

@@ -34,7 +34,7 @@ var roleTexts = [roleCount]struct{ name, help string }{
 	RoleStart:     {"Start work", "Sortie starts an agent on issues in this state."},
 	RoleWorking:   {"In progress", "Issues move here when an agent starts. Sortie also picks up issues it finds here."},
 	RoleQuestion:  {"Waiting for an answer", "Issues wait here after the agent asks the expert a question."},
-	RoleReview:    {"Hand off for review", "Finished issues move here. With automatic publish, once their work is published and CI passed."},
+	RoleReview:    {"Hand off for review", "Finished issues move here. With automatic publish, once their work is published and confirmed."},
 	RolePublished: {"Published", "Published issues move here, when that is not the review state. Issues that depend on them can then start."},
 	RoleDone:      {"Closed", "The issue has ended. Sortie cleans up after it and never moves issues here."},
 }
@@ -74,7 +74,7 @@ type StateRole struct {
 
 // Ways to deliver finished work.
 const (
-	PublishAutomatic = "automatic" // Sortie pushes and waits for CI
+	PublishAutomatic = "automatic" // Sortie pushes, and waits for CI where there is one
 	PublishCommand   = "command"   // a person runs sortie publish
 )
 
@@ -119,12 +119,13 @@ type Settings struct {
 	Publish        string `json:"publish"`
 	CI             string `json:"ci,omitempty"`
 	CIRepository   string `json:"ci_repository,omitempty"` // owner/name
+	ChecksOnly     bool   `json:"checks_only,omitempty"`   // a publish does not wait for CI
 	CITokenCommand string `json:"ci_token_command,omitempty"`
 	Comment        string `json:"comment"`
 	FailureComment string `json:"failure_comment,omitempty"`
 
 	// Repositories is empty when the project is one repository, which Branch,
-	// Install, Checks, and CIRepository are for. Otherwise each has its own.
+	// Install, Checks, CIRepository, and ChecksOnly are for. Otherwise each has its own.
 	Repositories []Repository `json:"repositories,omitempty"`
 
 	Schedule *Schedule `json:"schedule,omitempty"` // nil for any time

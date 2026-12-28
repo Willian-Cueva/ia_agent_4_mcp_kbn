@@ -51,18 +51,27 @@ type Repository struct {
 	Commands []string
 	ReadOnly bool // the agent may read it, and nothing of it is published
 
-	Owner, Repo string // of the CI provider, with Automatic
+	// With Automatic, CI of Owner/Repo confirms a push, unless passing
+	// Commands before it is enough.
+	Owner, Repo string
+	ChecksOnly  bool
 }
 
 // Automatic is the validated publish.automatic block: the orchestrator
-// publishes a finished issue itself and moves it once CI passes.
+// publishes a finished issue itself and moves it once CI passes, or once it is
+// pushed where the checks are enough.
 type Automatic struct {
-	CI           string // CI provider kind
+	CI           string // CI provider kind; may be "" when no repository waits for CI
 	TokenCommand string // prints the provider's token; "" uses the provider's own settings
 	TimeoutMS    int
 	MaxAttempts  int
 
 	failureComment *template.Template
+}
+
+// WaitsForCI reports whether CI has to confirm the push of any repository.
+func (c Config) WaitsForCI() bool {
+	return c.Automatic != nil && slices.ContainsFunc(c.Repositories, func(r Repository) bool { return !r.ReadOnly && !r.ChecksOnly })
 }
 
 // ParseConfig validates raw, the value of the publish block, against the
@@ -119,7 +128,7 @@ func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
 		for _, beside := range []struct {
 			key string
 			set bool
-		}{{"branch", only.Branch != ""}, {"commands", only.Commands != nil}, {"automatic: repository", only.Repo != ""}} {
+		}{{"branch", only.Branch != ""}, {"commands", only.Commands != nil}, {"automatic: repository", only.Repo != ""}, {"automatic: checks_only", only.ChecksOnly}} {
 			if beside.set {
 				return Config{}, fmt.Errorf("publish.%s: set it in each of publish.repositories", beside.key)
 			}
@@ -134,6 +143,9 @@ func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
 			}
 			return Config{}, fmt.Errorf("publish.%w", err)
 		}
+	}
+	if cfg.WaitsForCI() && cfg.Automatic.CI == "" {
+		return Config{}, errors.New("publish.automatic: ci: required")
 	}
 	if cfg.Automatic != nil {
 		return finishAutomatic(cfg, states, commitMessage, comment, m["from_state"] != nil)
@@ -168,15 +180,15 @@ func (r Repository) validate(automatic bool) error {
 		return fmt.Errorf("branch: %w", err)
 	}
 	if r.ReadOnly {
-		if r.Commands != nil || r.Repo != "" {
-			return errors.New("read_only: such a repository is not published, and has no commands or CI repository")
+		if r.Commands != nil || r.Repo != "" || r.ChecksOnly {
+			return errors.New("read_only: such a repository is not published, and has no commands, checks_only, or CI repository")
 		}
 		return nil
 	}
 	if len(r.Commands) == 0 {
 		return errors.New("commands: at least one check is required")
 	}
-	if automatic && r.Repo == "" {
+	if automatic && !r.ChecksOnly && r.Repo == "" {
 		if r.Path == "" {
 			return errors.New("automatic: repository: required")
 		}
@@ -239,10 +251,9 @@ func parseRepository(m map[string]any) (Repository, error) {
 		case "repository":
 			r.Owner, r.Repo, err = ownerAndName(value)
 		case "read_only":
-			var ok bool
-			if r.ReadOnly, ok = value.(bool); !ok {
-				err = errors.New("must be true or false")
-			}
+			r.ReadOnly, err = boolValue(value)
+		case "checks_only":
+			r.ChecksOnly, err = boolValue(value)
 		default:
 			err = errors.New("unknown key")
 		}
@@ -284,7 +295,7 @@ func finishAutomatic(cfg Config, states domain.TrackerStates, commitMessage, com
 	return withTexts(cfg, commitMessage, comment)
 }
 
-// parseAutomatic reads the block. Its CI repository goes to only.
+// parseAutomatic reads the block. What it says of the repository goes to only.
 func parseAutomatic(value any, only *Repository) (*Automatic, error) {
 	m, ok := value.(map[string]any)
 	if !ok {
@@ -299,6 +310,8 @@ func parseAutomatic(value any, only *Repository) (*Automatic, error) {
 			auto.CI, err = stringValue(value)
 		case "repository":
 			only.Owner, only.Repo, err = ownerAndName(value)
+		case "checks_only":
+			only.ChecksOnly, err = boolValue(value)
 		case "token_command":
 			auto.TokenCommand, err = stringValue(value)
 		case "failure_comment":
@@ -313,9 +326,6 @@ func parseAutomatic(value any, only *Repository) (*Automatic, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
-	}
-	if auto.CI == "" {
-		return nil, errors.New("ci: required")
 	}
 	var err error
 	if auto.failureComment, err = parseTemplate(failureComment); err == nil {
@@ -387,6 +397,14 @@ func stringValue(v any) (string, error) {
 		return "", errors.New("must be a non-empty text")
 	}
 	return strings.TrimSpace(s), nil
+}
+
+func boolValue(v any) (bool, error) {
+	b, ok := v.(bool)
+	if !ok {
+		return false, errors.New("must be true or false")
+	}
+	return b, nil
 }
 
 func stringList(v any) ([]string, error) {

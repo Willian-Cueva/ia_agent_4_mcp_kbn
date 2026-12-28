@@ -364,7 +364,11 @@ func TestChangeAndSwitchAProject(t *testing.T) {
 
 	// Switching on shows what would start, and demands the CI.
 	d.key("s")
-	d.shows("no CI has run")
+	d.shows("no CI has run", "Confirm with")
+	if f := d.m.(model).form; f.fields[f.at].key != keyConfirm {
+		t.Errorf("the selected question is %q", f.fields[f.at].key)
+	}
+	d.press(tea.KeyEsc)
 	ci = nil
 	d.key("s")
 	d.shows("KAN-1", "First issue")
@@ -700,4 +704,22 @@ func TestDaemonActionOnlyTargetsOpenProject(t *testing.T) {
 	if services[repo].On || services[other] != running {
 		t.Fatal(services)
 	}
+}
+
+// A project of one repository without CI is published after its checks.
+func TestPublishWithoutCI(t *testing.T) {
+	repo := savedProject(t)
+	opts := testOptions(t, repo, &fakeServices{})
+	opts.CheckCI = func(context.Context, project.Settings) error { return ErrNoCI }
+	d := start(t, opts)
+	d.key("s")
+	d.fill(keyConfirm, "only")
+	d.hides("CI repository")
+	d.button("Save")
+	d.shows("Saved.", "Checks of "+filepath.Base(repo))
+	if got, err := project.Load(repo); err != nil || !got.ChecksOnly || got.CIRepository != "owner/app" {
+		t.Errorf("settings = %+v, %v", got, err)
+	}
+	d.key("s")
+	d.shows("KAN-1")
 }

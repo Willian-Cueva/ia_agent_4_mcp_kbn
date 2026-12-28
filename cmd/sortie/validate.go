@@ -181,12 +181,12 @@ func runValidate(_ context.Context, args []string, stdout io.Writer, stderr io.W
 	if raw, ok := wf.Config["publish"]; ok {
 		settings, err := publish.ParseConfig(raw, trackerStates(cfg))
 		if err == nil && settings.Automatic != nil {
-			if _, ciErr := registry.CIProviders.Get(settings.Automatic.CI); ciErr != nil {
+			if _, ciErr := registry.CIProviders.Get(settings.Automatic.CI); ciErr != nil && settings.Automatic.CI != "" {
 				err = fmt.Errorf("publish.automatic.ci: %w", ciErr)
 			}
 			if !strings.Contains(wf.PromptTemplate, ".park.statement") {
 				forgeDiags = append(forgeDiags, validateDiag{Severity: "warning", Check: "publish.automatic",
-					Message: "the prompt does not use .park.statement, so an agent whose work failed CI is not told why it runs again"})
+					Message: "the prompt does not use .park.statement, so an agent whose work failed a check or CI is not told why it runs again"})
 			}
 		}
 		if err != nil {

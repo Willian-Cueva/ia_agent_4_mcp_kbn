@@ -62,11 +62,14 @@ func (m *model) enterRepositories() tea.Cmd {
 	if s := m.draft; len(s.Repositories) == 0 {
 		if at := indexOf(m.list, m.repo); at >= 0 {
 			r := &m.list[at]
-			r.Branch, r.Install, r.Checks, r.CIRepository = s.Branch, s.Install, s.Checks, s.CIRepository
+			r.Branch, r.Install, r.Checks, r.CIRepository, r.ChecksOnly = s.Branch, s.Install, s.Checks, s.CIRepository, s.ChecksOnly
 		}
 	}
 	m.screen, m.at, m.form, m.reached = screenRepositories, 0, form{}, max(m.reached, screenRepositories)
 	m.offerContinue()
+	if at := slices.IndexFunc(m.list, func(r project.Repository) bool { return m.noCI[r.Source] }); at >= 0 {
+		m.at, m.navigation = at, 0
+	}
 	return nil
 }
 
@@ -97,12 +100,12 @@ func (m *model) answerRepositories() {
 	s := &m.draft
 	if !m.single() {
 		s.Repositories = slices.Clone(m.list)
-		s.Branch, s.Install, s.Checks, s.CIRepository = "", "", "", ""
+		s.Branch, s.Install, s.Checks, s.CIRepository, s.ChecksOnly = "", "", "", "", false
 		return
 	}
 	if at := indexOf(m.list, m.repo); at >= 0 {
 		r := m.list[at]
-		s.Repositories, s.Branch, s.Install, s.Checks, s.CIRepository = nil, r.Branch, r.Install, r.Checks, r.CIRepository
+		s.Repositories, s.Branch, s.Install, s.Checks, s.CIRepository, s.ChecksOnly = nil, r.Branch, r.Install, r.Checks, r.CIRepository, r.ChecksOnly
 	}
 }
 
@@ -121,30 +124,78 @@ func (m *model) checkRepositories() tea.Cmd {
 		}
 		if saved && draft.Publish == project.PublishAutomatic {
 			if err := checkCIs(ctx, checkCI, folder, draft); err != nil && (on || !errors.Is(err, ErrNoCI)) {
-				return nil, err
+				return noCIScreen(err)
 			}
 		}
 		return (*model).leave, nil
 	})
 }
 
-// checkCIs reads the CI of every repository that is published. It returns
-// ErrNoCI only when nothing else is wrong.
+// noCIError lists the published repositories that wait for a CI and have none.
+type noCIError struct {
+	places []project.Place
+	single bool // the project is one repository, and has the question in Publish
+}
+
+func (e *noCIError) Error() string {
+	const why = " Without one, a publish that waits for it never ends. Choose " + confirmChecks + ", or add a CI."
+	if e.single {
+		return "Confirm with: " + ErrNoCI.Error() + "." + why
+	}
+	names := make([]string, len(e.places))
+	for i, place := range e.places {
+		names[i] = place.Name()
+	}
+	return ErrNoCI.Error() + " of " + strings.Join(names, ", ") + "." + why
+}
+
+func (e *noCIError) Unwrap() error { return ErrNoCI }
+
+// noCIScreen takes the person to where each repository without a CI can be
+// answered. Any other error stays as it is.
+func noCIScreen(err error) (func(*model) tea.Cmd, error) {
+	missing, ok := errors.AsType[*noCIError](err)
+	if !ok {
+		return nil, err
+	}
+	return func(m *model) tea.Cmd {
+		m.noCI = map[string]bool{}
+		for _, place := range missing.places {
+			m.noCI[place.Source] = true
+		}
+		section := screenRepositories
+		if missing.single {
+			section = screenPublish
+		}
+		cmd := m.enter(section)
+		m.problem = missing.Error()
+		m.pointOut()
+		return cmd
+	}, nil
+}
+
+// checkCIs reads the CI of every repository whose publish waits for it. It
+// returns a [*noCIError] only when nothing else is wrong.
 func checkCIs(ctx context.Context, check func(context.Context, project.Settings) error, folder string, s project.Settings) error {
-	var missing error
+	missing := &noCIError{single: len(s.Repositories) == 0}
 	for _, place := range s.Published(folder) {
+		if place.ChecksOnly {
+			continue
+		}
 		one := s
 		one.Repositories, one.Branch, one.CIRepository = nil, place.Branch, place.CIRepository
 		err := check(ctx, one)
-		if err != nil && len(s.Repositories) > 0 {
-			err = fmt.Errorf("%s: %w", place.Name(), err)
-		}
-		if err != nil && !errors.Is(err, ErrNoCI) {
+		switch {
+		case errors.Is(err, ErrNoCI):
+			missing.places = append(missing.places, place)
+		case err != nil && !missing.single:
+			return fmt.Errorf("%s: %w", place.Name(), err)
+		case err != nil:
 			return err
 		}
-		if missing == nil {
-			missing = err
-		}
+	}
+	if len(missing.places) == 0 {
+		return nil
 	}
 	return missing
 }
@@ -185,10 +236,12 @@ func (m *model) repositoriesKey(key string) tea.Cmd {
 func (m *model) acceptRepository() tea.Cmd {
 	r, f := m.list[m.which], m.form
 	r.Use, r.Branch, r.Install, r.Checks, r.CIRepository = f.value(keyUse), f.value(keyBranch), f.value(keyInstall), f.value(keyChecks), f.value(keyRepository)
+	r.ChecksOnly = f.value(keyConfirm) == confirmChecks
 	if m.problem = r.Problem(); m.problem != "" {
 		return nil
 	}
 	m.list[m.which] = r
+	delete(m.noCI, r.Source) // it is looked at again
 	m.screen, m.at = screenRepositories, m.which
 	m.offerContinue()
 	return nil

@@ -251,7 +251,7 @@ func TestCancelStopsTheAgent(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		_, err := advise(ctx, repo, "")
+		_, err := advise(ctx, repo, "", "github", "")
 		done <- err
 	}()
 	pid := waittest.PIDFile(t, started)
@@ -285,8 +285,19 @@ func TestCompareTheSuggestion(t *testing.T) {
 		t.Error("accepting the suggestion saved it")
 	}
 
+	// Publish asks how a push is confirmed, so the draft gets the answer.
+	fakeOpenCode(t, `echo '{"confirm":"checks","ci":"on: push"}'`)
+	d.button("Suggest with AI")
+	d.shows("CONFIRM WITH", confirmChecks)
+	d.press(tea.KeyEnter)
+	if !d.m.(model).draft.ChecksOnly {
+		t.Error("the accepted answer is not in the draft")
+	}
 	d.button("Suggest with AI")
 	d.press(tea.KeyRight, tea.KeyEnter)
+	if d.m.(model).draft.ChecksOnly {
+		t.Error("a new CI file is not waited for")
+	}
 	if text, err := os.ReadFile(filepath.Join(repo, ciFile)); err != nil || string(text) != "on: push\n" {
 		t.Errorf("CI = %q, %v", text, err)
 	}

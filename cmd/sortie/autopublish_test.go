@@ -82,6 +82,22 @@ func TestAutomaticPublishTokenCommandFailures(t *testing.T) {
 	}
 }
 
+// A project whose repositories have no CI needs no provider and no login.
+func TestAutomaticPublishWithChecksOnly(t *testing.T) {
+	path := writePublishWorkflow(t, "publish:\n  branch: staging\n  commands: [make test]\n  automatic:\n    checks_only: true\n    token_command: exit 1\n")
+	got, err := readAutomaticPublish(t, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if passed, err := got.Publisher.CheckCI(t.Context(), "0123456789abcdef0123456789abcdef01234567"); err != nil || !passed {
+		t.Errorf("CheckCI = %v, %v, want passed", passed, err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run(t.Context(), []string{"validate", path}, &stdout, &stderr); code != 0 {
+		t.Errorf("validate = %d: %s%s", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestValidateKnowsTheAutomaticPublishCIBlock(t *testing.T) {
 	path := writePublishWorkflow(t, autoPublishBlock+"github:\n  endpoint: https://ci.example\ngitlab: {}\n")
 	var stdout, stderr bytes.Buffer

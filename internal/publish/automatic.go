@@ -61,7 +61,8 @@ func (r *Rejection) Error() string {
 type AutomaticPublisher struct {
 	Publisher
 
-	// FetchCI reads the CI result of one commit of a repository's shared branch.
+	// FetchCI reads the CI result of one commit of a repository's shared
+	// branch. It is not called for one that needs only its checks.
 	FetchCI func(ctx context.Context, repository Repository, commit string) (domain.CIResult, error)
 
 	// NoChangeState is where an issue without work to publish goes. Empty
@@ -133,13 +134,14 @@ func (j *job) pushFirst(ctx context.Context, pending []*tree, passed merges) (st
 	return published.text(), nil
 }
 
-// CheckCI returns whether CI passed for every merge in merge. A failed CI is a
-// [*Rejection].
+// CheckCI returns whether CI passed for every merge in merge that has to wait
+// for it. The others passed their checks before they were pushed. A failed CI
+// is a [*Rejection].
 func (p AutomaticPublisher) CheckCI(ctx context.Context, merge string) (bool, error) {
 	recorded, all := parseMerges(merge), true
 	for _, r := range p.Config.Repositories {
 		commit := recorded[r.Path]
-		if commit == "" {
+		if commit == "" || r.ChecksOnly {
 			continue
 		}
 		passed, err := p.checkCI(ctx, r, commit)
@@ -178,7 +180,7 @@ func (p AutomaticPublisher) checkCI(ctx context.Context, r Repository, commit st
 
 // Finish comments on the issue, moves it, and removes its worktrees. It is
 // repeated safely after a failure. An empty merge publishes no comment. Work
-// that changed after the push is a [*Rejection]: CI never saw it.
+// that changed after the push is a [*Rejection]: nothing checked it.
 func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merge string) error {
 	j := p.newJob(issue, issue.State)
 	if err := j.locate(ctx); err != nil {
@@ -236,7 +238,7 @@ func (p AutomaticPublisher) Finish(ctx context.Context, issue domain.Issue, merg
 func (t *tree) unchanged(ctx context.Context) error {
 	changes, err := t.changes(ctx)
 	if err == nil && changes != "" {
-		err = &Rejection{Summary: "the worktree changed after it was pushed, so CI did not check all of it", Output: changes}
+		err = &Rejection{Summary: "the worktree changed after it was pushed, so not all of it was checked", Output: changes}
 	}
 	return err
 }

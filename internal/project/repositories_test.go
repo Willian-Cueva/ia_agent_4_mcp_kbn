@@ -101,6 +101,29 @@ func TestRenderRepositories(t *testing.T) {
 	}
 }
 
+func TestRenderChecksOnly(t *testing.T) {
+	t.Parallel()
+
+	s := manySettings(
+		Repository{Source: "/srv/app/web", Use: UseEdit, Branch: "staging", Checks: "a", CIRepository: "o/web", ChecksOnly: true},
+		Repository{Source: "/srv/app/api", Use: UseEdit, Branch: "main", Checks: "b", CIRepository: "o/api"},
+	)
+	got, _ := frontMatter(t, s)
+	publish := got["publish"].(map[string]any)
+	if text := fmt.Sprint(publish["repositories"], publish["automatic"]); text != "[map[branch:staging checks_only:true commands:[a] path:app/web] map[branch:main commands:[b] path:app/api repository:o/api]] map[ci:github]" {
+		t.Errorf("publish = %s", text)
+	}
+
+	s.Repositories, s.Branch, s.Checks, s.CIRepository, s.ChecksOnly = nil, "staging", "a", "o/r", true
+	got, _ = frontMatter(t, s)
+	if text := fmt.Sprint(got["publish"].(map[string]any)["automatic"]); text != "map[checks_only:true ci:github]" {
+		t.Errorf("automatic = %s", text)
+	}
+	if one := s.Published("/srv/app"); len(one) != 1 || !one[0].ChecksOnly {
+		t.Errorf("Published = %+v", one)
+	}
+}
+
 // hookScene runs the after_create of a project on real repositories.
 type hookScene struct {
 	*testing.T

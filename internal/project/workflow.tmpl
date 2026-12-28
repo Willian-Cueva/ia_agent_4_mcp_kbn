@@ -124,7 +124,7 @@ questions:
 publish:
   target_state: [[yaml .Delivered]]
 [[- if .Places]]
-  # In the order they are pushed, each after the CI of the one before.
+  # In the order they are pushed, each once the one before is confirmed.
   repositories:
 [[- range .Places]]
     - path: [[yaml .Path]]
@@ -138,7 +138,11 @@ publish:
 [[- end]]
         - [[yaml .Checks]]
 [[- if $.Automatic]]
+[[- if .ChecksOnly]]
+      checks_only: true
+[[- else]]
       repository: [[yaml .CIRepository]]
+[[- end]]
 [[- end]]
 [[- end]]
 [[- end]]
@@ -161,7 +165,11 @@ publish:
   automatic:
     ci: [[yaml .S.CI]]
 [[- if not .Places]]
+[[- if .S.ChecksOnly]]
+    checks_only: true
+[[- else]]
     repository: [[yaml .S.CIRepository]]
+[[- end]]
 [[- end]]
 [[- if .S.CITokenCommand]]
     token_command: [[yaml .S.CITokenCommand]]

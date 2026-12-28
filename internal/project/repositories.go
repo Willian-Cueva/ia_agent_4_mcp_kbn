@@ -26,6 +26,7 @@ type Repository struct {
 	Install      string `json:"install,omitempty"`
 	Checks       string `json:"checks,omitempty"`
 	CIRepository string `json:"ci_repository,omitempty"` // owner/name
+	ChecksOnly   bool   `json:"checks_only,omitempty"`   // a publish does not wait for CI
 }
 
 // Name returns the name of the repository's folder.
@@ -87,7 +88,7 @@ func (s Settings) Places(folder string) []Place {
 // project of one repository has that one.
 func (s Settings) Published(folder string) []Place {
 	if len(s.Repositories) == 0 {
-		return []Place{{Repository: Repository{Source: folder, Use: UseEdit, Branch: s.Branch, Install: s.Install, Checks: s.Checks, CIRepository: s.CIRepository}}}
+		return []Place{{Repository: Repository{Source: folder, Use: UseEdit, Branch: s.Branch, Install: s.Install, Checks: s.Checks, CIRepository: s.CIRepository, ChecksOnly: s.ChecksOnly}}}
 	}
 	var published []Place
 	for _, place := range s.Places(folder) {

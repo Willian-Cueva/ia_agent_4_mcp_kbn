@@ -28,8 +28,8 @@ const (
 
 // automaticPublish reads publish.automatic of the workflow at path. A workflow
 // without it gives the zero value, whatever else its publish block holds. It
-// opens the CI provider once, so that a missing login stops the start instead
-// of the first publish.
+// opens the CI provider once, when a repository waits for CI, so that a missing
+// login stops the start instead of the first publish.
 func automaticPublish(ctx context.Context, path string, cfg config.ServiceConfig, tracker publish.Tracker, logger *slog.Logger) (orchestrator.AutomaticPublish, error) {
 	wf, err := workflow.Load(path)
 	if err != nil {
@@ -44,8 +44,10 @@ func automaticPublish(ctx context.Context, path string, cfg config.ServiceConfig
 	}
 
 	auto := settings.Automatic
-	if _, err := publishCI(ctx, cfg, auto); err != nil {
-		return orchestrator.AutomaticPublish{}, err
+	if settings.WaitsForCI() {
+		if _, err := publishCI(ctx, cfg, auto); err != nil {
+			return orchestrator.AutomaticPublish{}, err
+		}
 	}
 	return orchestrator.AutomaticPublish{
 		Publisher: publish.AutomaticPublisher{

@@ -105,15 +105,15 @@ func TestAdvise(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "seen")
 	t.Setenv("SEEN", seen)
 	fakeOpenCode(t, `printf '%s\n' "$@" "$OPENCODE_CONFIG_CONTENT" > "$SEEN"
-printf '%s\n' 'Here it is: {"branch":"staging","install":"npm ci","checks":"npm test\nnpm run lint","reason":"r","ci":"on: push"}'`)
+printf '%s\n' 'Here it is: {"branch":"staging","install":"npm ci","checks":"npm test\nnpm run lint","reason":"r","confirm":"checks","ci":"on: push"}'`)
 
-	got, err := advise(t.Context(), repo, "a/one")
-	if err != nil || got != (Advice{Branch: "staging", Install: "npm ci", Checks: "npm test && npm run lint", Reason: "r", CI: "on: push"}) {
+	got, err := advise(t.Context(), repo, "develop", "github", "a/one")
+	if err != nil || got != (Advice{Branch: "staging", Install: "npm ci", Checks: "npm test && npm run lint", Reason: "r", Confirm: "checks", CI: "on: push"}) {
 		t.Errorf("advice = %+v, %v", got, err)
 	}
 	data, err := os.ReadFile(seen)
 	text := string(data)
-	for _, want := range []string{"vitest", "src.ts", "Branches on origin: staging", "a/one", `"permission":{"*":"deny"}`} {
+	for _, want := range []string{"vitest", "src.ts", "Branches on origin: staging", "chosen so far: develop", "a/one", `"permission":{"*":"deny"}`} {
 		if err != nil || !strings.Contains(text, want) {
 			t.Errorf("the agent did not get %q (%v)", want, err)
 		}
@@ -127,13 +127,23 @@ printf '%s\n' 'Here it is: {"branch":"staging","install":"npm ci","checks":"npm 
 		t.Error("parseAdvice of prose = nil error")
 	}
 
-	if err := writeCI(repo, "on: push\n\n"); err != nil {
-		t.Fatal(err)
+	if advice, err := parseAdvice(`{"confirm":"whatever"}`); err != nil || advice.Confirm != "" {
+		t.Errorf("an unknown answer = %+v, %v", advice, err)
+	}
+
+	if path, err := writeCI(repo, "on: push\n\n"); err != nil || path != ciFile {
+		t.Fatal(path, err)
 	}
 	if text, _ := os.ReadFile(filepath.Join(repo, ciFile)); string(text) != "on: push\n" {
 		t.Errorf("ci = %q", text)
 	}
-	if err := writeCI(repo, "other"); err == nil {
+	if path, err := writeCI(repo, "other"); err != nil || path == ciFile {
+		t.Errorf("beside another CI: %q, %v", path, err)
+	}
+	if _, err := writeCI(repo, "third"); err == nil {
 		t.Error("writeCI replaced a file")
+	}
+	if text, _ := os.ReadFile(filepath.Join(repo, ciFile)); string(text) != "on: push\n" {
+		t.Errorf("ci = %q", text)
 	}
 }

@@ -33,8 +33,15 @@ type form struct {
 	open   bool // the advanced questions are shown
 }
 
-// asked reports whether the other answers leave the question open.
-func (f form) asked(q field) bool { return q.on == "" || slices.Contains(q.when, f.value(q.on)) }
+// asked reports whether the other answers leave the question open. One that
+// depends on a question that is not asked is not asked either.
+func (f form) asked(q field) bool {
+	if q.on == "" {
+		return true
+	}
+	at := slices.IndexFunc(f.fields, func(other field) bool { return other.key == q.on })
+	return at >= 0 && slices.Contains(q.when, f.value(q.on)) && f.asked(f.fields[at])
+}
 
 func (f form) shown(q field) bool { return f.asked(q) && (f.open || !q.advanced) }
 

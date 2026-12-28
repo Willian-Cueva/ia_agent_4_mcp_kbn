@@ -5473,7 +5473,7 @@ publish:
 | `target_state` | string | _(required)_ | State the issue moves to after the push. With `automatic` it is `tracker.handoff_state`, and may be left out. It cannot be an active or a terminal state: closing an issue stays a person's decision. |
 | `commands` | list of strings | _(required)_ | Checks, each run with the hook shell and environment ([Section 6](#6-hook-lifecycle-reference)) in the merged tree. The tree is a fresh checkout, so install dependencies first. Any failure stops the publish. The shell expands `$VAR`; Sortie changes nothing in this block. |
 | `from_state` | string | `tracker.handoff_state` | State the issue must be in, before the publish and again before the push. It cannot be an active state. Not allowed with `automatic`. |
-| `automatic` | map | absent | Publish without a person and wait for CI; see [Automatic publish](#automatic-publish). |
+| `automatic` | map | absent | Publish without a person and wait for CI, or only for the checks; see [Automatic publish](#automatic-publish). |
 | `remote` | string | `origin` | Git remote to fetch from and push to. |
 | `timeout_ms` | integer | `600000` (10m) | Limit of each command. |
 | `env` | map of string to string | absent | Variables for `commands` and for every Git command of the publish, and so for the hooks of the repository, such as `pre-commit`. They win over the environment of Sortie. The values are used as written. Names that start with `SORTIE_`, and the ones that point Git at a repository, such as `GIT_DIR`, are refused. |
@@ -5515,10 +5515,11 @@ publish:
 | `path` | string | _(required)_ | Folder of the worktree in the workspace. No repository can contain another. |
 | `branch` | string | _(required)_ | As above, for this repository. |
 | `commands` | list of strings | _(required)_ | Checks, run in this repository. The others are next to it in the same places as in the workspace, with the work of the issue merged, so a path such as `../api/schema.json` works. Not allowed with `read_only`. |
-| `repository` | string | _(required with `automatic`)_ | `owner/name` at the CI provider. |
+| `repository` | string | _(required with `automatic`, unless `checks_only`)_ | `owner/name` at the CI provider. |
+| `checks_only` | boolean | `false` | With `automatic`, passing `commands` is enough for this repository, and no CI is waited for. See [Without CI](#automatic-publish). Not allowed with `read_only`. |
 | `read_only` | boolean | `false` | The agent can read it. Changes in it are a failure, and it is never pushed. |
 
-Only the repositories the issue changed are published. All of them are merged and checked before the first push. Then they are pushed in the order of the list, and with `automatic` each one waits for the CI of the one before. The issue moves when all have passed. After a failure or a restart, what is already on its branch is not pushed again.
+Only the repositories the issue changed are published. All of them are merged and checked before the first push. Then they are pushed in the order of the list, and with `automatic` each one waits for the CI of the one before, unless that one is `checks_only`. The issue moves when all have passed. After a failure or a restart, what is already on its branch is not pushed again.
 
 A push to several repositories cannot be undone as one. If the CI of the second fails, the first stays on its shared branch until the corrected work is published, so put first the repository that the others need, and make its change work without theirs.
 
@@ -5526,7 +5527,7 @@ In `comment`, `.branch` lists the shared branches of the published repositories,
 
 #### Automatic publish
 
-With an `automatic` block, an issue reaches `tracker.handoff_state` only after its work is on `branch` and CI passed there. Nobody approves the push.
+With an `automatic` block, an issue reaches `tracker.handoff_state` only after its work is on `branch` and CI passed there, or after the push alone with `checks_only`. Nobody approves the push.
 
 ```yaml
 tracker:
@@ -5544,8 +5545,9 @@ publish:
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `ci` | string | _(required)_ | CI provider that reports on a commit: `github`, `gitlab`, or `gitea`. Its own block, such as `github`, can set `endpoint` and `api_key`. |
-| `repository` | string | _(required)_ | Repository of `branch` on the provider, as `owner/name`. |
+| `ci` | string | _(required, unless every repository is `checks_only`)_ | CI provider that reports on a commit: `github`, `gitlab`, or `gitea`. Its own block, such as `github`, can set `endpoint` and `api_key`. |
+| `repository` | string | _(required, unless `checks_only`)_ | Repository of `branch` on the provider, as `owner/name`. |
+| `checks_only` | boolean | `false` | Passing `commands` before the push is enough, and no CI is waited for. With `publish.repositories`, set it in each entry instead. |
 | `token_command` | string | absent | Shell command that prints the provider's token, run with Sortie's own directory and environment before each read. The token stays in memory: it is not logged and agents do not receive it. Without the command, the provider's block or, for the same kind, the tracker's credentials are used. |
 | `timeout_ms` | integer | `1800000` (30m) | Longest wait for a CI result. Also how long a publish may keep failing for reasons that are not the work's own, such as the network. |
 | `max_attempts` | integer | `3` | Failures of one issue that leave it to a person. |
@@ -5554,6 +5556,8 @@ publish:
 **Steps.** When the agent finishes, the issue stays in its state, parked as `publishing`: it holds no agent slot, and nobody is asked for anything. Sortie merges, checks, and pushes as `sortie publish` does, then reads the CI result of that merge on each poll. Once CI passes, it comments, moves the issue, and removes the worktree. An issue that ended without changes skips the push and CI and moves to `tracker.no_change_state`, or to `tracker.handoff_state` when that is not set. A restart continues where the publish was.
 
 **CI must run on pushes to `branch`.** A commit without any check, or with a cancelled one, counts as one that still waits, and ends at `timeout_ms`.
+
+**Without CI.** For a repository whose CI does not run on `branch`, set `checks_only: true`. The checks in `commands` still run on the merged work before the push, and nothing is pushed when one fails. After the push the publish is confirmed at once. This is less safe than CI: the checks run on the computer of Sortie, with its tools and settings, and not in a clean environment. Prefer CI where you can add one.
 
 **Failures.** A failed check, a conflict, a red CI, or files that changed after the push return the work to the same agent session. `.park.statement` tells it why, so use it in the prompt, as `sortie setup` does; the full output is in `.sortie/publish-failure.txt`. The corrected work is published again. After `max_attempts` failures, or at `timeout_ms`, Sortie comments on the issue and parks it as `publish_failed` under the parking label. Removing the label publishes again, and moving the issue to another active state gives it back to the agent.
 
@@ -5593,7 +5597,7 @@ Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them 
 | Agent | Orchestrator and model, from the ones OpenCode reports, issues at once, and instructions for every agent. |
 | Repositories | Which repositories an issue can change. For a single repository, press Continue. |
 | Work | Expert, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, checks, and project variables. With several repositories, the branch and the commands are asked for each in Repositories. |
-| Publish | `publish.automatic` with its CI, or `sortie publish` by hand. |
+| Publish | `publish.automatic` and what confirms it, CI or only the checks, or `sortie publish` by hand. |
 | Hours | The [`schedule`](#214-schedule--working-hours) block. |
 
 | Use of a state | What the workflow does with it |
@@ -5617,7 +5621,7 @@ A project set up by an earlier version, which kept these variables in another fi
 - Run `sortie` in the general folder that contains them. It does not have to be a repository. Sortie finds the repositories up to three folders deep and proposes `staging` as the branch when the repository has it, or else its main branch.
 - Run it in the main repository and choose **Add another folder** for one that is anywhere else on this computer.
 
-Enter opens a repository to set its use, shared branch, install command, checks, and CI repository. `u` and `d` change the order in which they are published. `x` takes an added folder off the list.
+Enter opens a repository to set its use, shared branch, install command, checks, and what confirms its automatic publish: its CI, or only the checks. `u` and `d` change the order in which they are published. `x` takes an added folder off the list.
 
 | Use | What it means |
 | --- | --- |
@@ -5627,9 +5631,11 @@ Enter opens a repository to set its use, shared branch, install command, checks,
 
 Each issue gets a folder with a worktree of every repository in use, placed to each other as on your computer, so a script that reads `../backend/schema.prisma` still finds it. An `AGENTS.md` in a general folder is copied there too. Publishing works as in [Several repositories](#several-repositories).
 
+**A repository without CI.** An automatic publish that waits for a CI that never runs does not end, so Start daemon looks for one first. When it finds none on the shared branch, it opens the section with the question and marks every repository that has the problem. For each, set **Confirm with** to `only the Checks` (`checks_only`, less safe; see [Without CI](#automatic-publish)), or add a CI to the repository.
+
 A repository that appears later in the general folder is announced when you open the project, and is not used until you say so. While issues still have a workspace, the repositories in use cannot be changed, because those workspaces hold the old ones; the interface names them.
 
-**Suggest with AI.** In Work, or in each repository when there are several, press **Suggest with AI** (or `ctrl+a`) when you want an agent to find the commands. It never starts by itself. It uses the model you chose in Agent, or OpenCode's choice for `build` if you left it blank. The screen shows how long it has taken, five minutes at most, and Esc cancels it. Then your answers and the suggested ones are shown together: use them, or keep yours. It asks OpenCode for the shared branch, the install command, the checks, and, when the repository has none, a GitHub Actions workflow. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
+**Suggest with AI.** In Work, or in each repository when there are several, press **Suggest with AI** (or `ctrl+a`) when you want an agent to find the commands. It never starts by itself. It uses the model you chose in Agent, or OpenCode's choice for `build` if you left it blank. The screen shows how long it has taken, five minutes at most, and Esc cancels it. Then your answers and the suggested ones are shown together: use them, or keep yours. It asks OpenCode for the shared branch, the install command, the checks, and what confirms a publish: the CI, when one runs on a push to the shared branch, or else only the checks. In the second case it can also suggest a GitHub Actions workflow, and the publish waits for that CI if you create the file. An existing file is never replaced. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
 
 **Project variables.** Each issue is worked on in its own folder, and published from a temporary one, so a file next to your repository is not next to them. When a script or a Git hook needs such a file, or any other setting, give it a variable in the Work section:
 
