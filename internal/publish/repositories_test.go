@@ -457,3 +457,50 @@ func TestParseConfig_Repositories(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositories_FixOnSecondRepositoryAfterItsCIFailed(t *testing.T) {
+	m := newManyScene(t, nil)
+	m.write(m.tree("api"), "new.txt", "api\n")
+	m.write(m.tree("web"), "new.txt", "web\n")
+	both := m.next(m.push(""))
+	m.ci["api"], m.ci["web"] = domain.CIStatusPassing, domain.CIStatusFailing
+	if _, err := m.publisher.CheckCI(t.Context(), both); err == nil {
+		t.Fatal("the failed CI of web was not reported")
+	}
+	pushed := m.git(m.remoteOf("api"), "rev-parse", "staging")
+
+	m.write(m.tree("web"), "new.txt", "webfix\n")
+	m.ci["web"] = domain.CIStatusPassing
+	again, err := m.publisher.Push(t.Context(), m.tracker.issue, both)
+	if err != nil {
+		t.Fatalf("Push of the fix: %v", err)
+	}
+	next, err := m.publisher.Next(t.Context(), m.tracker.issue, again)
+	if err != nil {
+		t.Fatalf("Next of the fix: %v", err)
+	}
+	if got := m.git(m.remoteOf("web"), "show", "staging:new.txt"); got != "webfix" {
+		t.Errorf("web = %q, want the fix", got)
+	}
+	if got := m.git(m.remoteOf("api"), "rev-parse", "staging"); got != pushed {
+		t.Error("api was pushed again")
+	}
+	if err := m.publisher.Finish(t.Context(), m.tracker.issue, next); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+}
+
+// Databases of earlier versions hold the bare merge.
+func TestRepositories_SingleMergeTextIsBare(t *testing.T) {
+	s, p := newAutomatic(t, "true")
+	merge, err := p.Push(t.Context(), s.tracker.issue, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(merge, " \n") {
+		t.Errorf("merge = %q, want it bare", merge)
+	}
+	if next, err := p.Next(t.Context(), s.tracker.issue, merge); err != nil || next != merge {
+		t.Errorf("Next = %q, %v, want %q", next, err, merge)
+	}
+}
