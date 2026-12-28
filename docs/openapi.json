@@ -278,6 +278,138 @@
         }
       }
     },
+    "/api/v1/questions": {
+      "get": {
+        "tags": [
+          "State"
+        ],
+        "summary": "Questions of agents",
+        "description": "Lists the questions agents left that nobody has answered, oldest first. `waits_for` is `approval` for a business question the expert does not see until it is approved, `owner` for one the project's owner answers here, or `expert` for one asked in a comment on the issue.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/questions/{identifier}": {
+      "post": {
+        "tags": [
+          "Operator actions"
+        ],
+        "summary": "Approve, answer, or reject a question",
+        "description": "Applies `action` to the question of the issue `{identifier}` that was asked at `asked_at`, both as `GET /api/v1/questions` lists them. `approve` sends a question that waits for approval to the expert, in the words of `text` when it is given. `answer` gives the agent `text` as the answer, whomever the question waits for. `reject` returns a question that waits for approval to the agent with `text` as guidance.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveQuestionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveQuestionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/reactions/{identifier}/{kind}/check": {
       "post": {
         "tags": [
@@ -3674,6 +3806,63 @@
         ],
         "type": "object"
       },
+      "QuestionResponse": {
+        "properties": {
+          "asked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "display_identifier": {
+            "type": "string"
+          },
+          "issue_identifier": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "waits_for": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue_identifier",
+          "display_identifier",
+          "title",
+          "url",
+          "waits_for",
+          "text",
+          "asked_at"
+        ],
+        "type": "object"
+      },
+      "QuestionsResponse": {
+        "properties": {
+          "questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QuestionResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "questions"
+        ],
+        "type": "object"
+      },
       "ReactionCheckResponse": {
         "properties": {
           "actionable_comments": {
@@ -4026,6 +4215,40 @@
           "by_provenance",
           "skill_calls",
           "self_review"
+        ],
+        "type": "object"
+      },
+      "ResolveQuestionRequest": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "asked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asked_at",
+          "action"
+        ],
+        "type": "object"
+      },
+      "ResolveQuestionResponse": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "issue_identifier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue_identifier",
+          "action"
         ],
         "type": "object"
       },

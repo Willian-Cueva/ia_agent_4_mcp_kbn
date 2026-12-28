@@ -381,6 +381,14 @@ type Params struct {
 	// answers 503.
 	CheckNowFn CheckNowFunc
 
+	// QuestionsFn lists the questions agents left. Called on
+	// GET /api/v1/questions; nil answers 503.
+	QuestionsFn QuestionsFunc
+
+	// ResolveQuestionFn applies what the owner decided on a question. Called
+	// on POST /api/v1/questions/{identifier}; nil answers 503.
+	ResolveQuestionFn ResolveQuestionFunc
+
 	// Logger is the structured logger for request and error logging.
 	Logger *slog.Logger
 
@@ -469,18 +477,20 @@ type Params struct {
 // application's assets, and metrics endpoints. Construct via [New]. Safe for concurrent use
 // after construction.
 type Server struct {
-	httpServer      *http.Server
-	mux             *http.ServeMux
-	logger          *slog.Logger
-	snapshotFn      SnapshotFunc
-	refreshFn       RefreshFunc
-	retryNowFn      RetryNowFunc
-	acknowledgeFn   AcknowledgeFunc
-	checkNowFn      CheckNowFunc
-	workflowShapeFn func() orchestrator.WorkflowShape
-	healthFn        func() orchestrator.SnapshotHealth
-	version         string
-	startedAt       time.Time
+	httpServer        *http.Server
+	mux               *http.ServeMux
+	logger            *slog.Logger
+	snapshotFn        SnapshotFunc
+	refreshFn         RefreshFunc
+	retryNowFn        RetryNowFunc
+	acknowledgeFn     AcknowledgeFunc
+	checkNowFn        CheckNowFunc
+	questionsFn       QuestionsFunc
+	resolveQuestionFn ResolveQuestionFunc
+	workflowShapeFn   func() orchestrator.WorkflowShape
+	healthFn          func() orchestrator.SnapshotHealth
+	version           string
+	startedAt         time.Time
 
 	drainingFlag     atomic.Bool
 	dbPingFn         DBPingFunc
@@ -526,25 +536,27 @@ func New(params Params) *Server {
 	mux := http.NewServeMux()
 
 	s := &Server{
-		mux:              mux,
-		logger:           logger,
-		snapshotFn:       params.SnapshotFn,
-		refreshFn:        params.RefreshFn,
-		retryNowFn:       params.RetryNowFn,
-		acknowledgeFn:    params.AcknowledgeFn,
-		checkNowFn:       params.CheckNowFn,
-		workflowShapeFn:  params.WorkflowShapeFn,
-		healthFn:         params.HealthFn,
-		version:          params.Version,
-		startedAt:        params.StartedAt,
-		dbPingFn:         params.DBPingFn,
-		preflightFn:      params.PreflightFn,
-		workflowLoadedFn: params.WorkflowLoadedFn,
-		runHistory:       params.RunHistory,
-		runEventsFn:      params.RunEventsFn,
-		runEventsAfterFn: params.RunEventsAfterFn,
-		stats:            params.Stats,
-		statsSpan:        params.StatsSpan,
+		mux:               mux,
+		logger:            logger,
+		snapshotFn:        params.SnapshotFn,
+		refreshFn:         params.RefreshFn,
+		retryNowFn:        params.RetryNowFn,
+		acknowledgeFn:     params.AcknowledgeFn,
+		checkNowFn:        params.CheckNowFn,
+		questionsFn:       params.QuestionsFn,
+		resolveQuestionFn: params.ResolveQuestionFn,
+		workflowShapeFn:   params.WorkflowShapeFn,
+		healthFn:          params.HealthFn,
+		version:           params.Version,
+		startedAt:         params.StartedAt,
+		dbPingFn:          params.DBPingFn,
+		preflightFn:       params.PreflightFn,
+		workflowLoadedFn:  params.WorkflowLoadedFn,
+		runHistory:        params.RunHistory,
+		runEventsFn:       params.RunEventsFn,
+		runEventsAfterFn:  params.RunEventsAfterFn,
+		stats:             params.Stats,
+		statsSpan:         params.StatsSpan,
 
 		modelUse:           params.ModelUse,
 		configuredModelsFn: params.ConfiguredModelsFn,
@@ -585,6 +597,8 @@ func New(params Params) *Server {
 	mux.HandleFunc("/api/v1/retries/{identifier}/run", s.routeRetryNow)
 	mux.HandleFunc("/api/v1/attention/{id}/acknowledge", s.routeAcknowledge)
 	mux.HandleFunc("/api/v1/reactions/{identifier}/{kind}/check", s.routeCheckNow)
+	mux.HandleFunc("/api/v1/questions", s.routeQuestions)
+	mux.HandleFunc("/api/v1/questions/{identifier}", s.routeResolveQuestion)
 	mux.HandleFunc("/api/v1/events", s.routeEvents)
 	mux.HandleFunc("/api/v1/{identifier}", s.routeIssueDetail)
 

@@ -19,6 +19,7 @@ type apiRoute struct {
 	query       []string            // query parameter names, in order
 	headers     []string            // request header names, in order
 	params      map[string]apiParam // keyed by query parameter or request header name
+	request     reflect.Type        // the application/json body the route takes; nil for none
 	responses   []apiResponse
 	unstable    bool // the route is not yet stable
 	deprecated  bool
@@ -266,6 +267,29 @@ var apiRoutes = []apiRoute{
 		responses: slices.Concat(
 			jsonResponses(reflect.TypeFor[checkNowResponse](), http.StatusAccepted, http.StatusConflict),
 			errorResponses(http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable),
+		),
+	},
+	{
+		pattern:     "/api/v1/questions",
+		tag:         tagState,
+		summary:     "Questions of agents",
+		description: "Lists the questions agents left that nobody has answered, oldest first. `waits_for` is `approval` for a business question the expert does not see until it is approved, `owner` for one the project's owner answers here, or `expert` for one asked in a comment on the issue.",
+		method:      http.MethodGet,
+		responses: slices.Concat(
+			jsonResponses(reflect.TypeFor[questionsResponse](), http.StatusOK),
+			errorResponses(http.StatusInternalServerError, http.StatusServiceUnavailable),
+		),
+	},
+	{
+		pattern:     "/api/v1/questions/{identifier}",
+		tag:         tagActions,
+		summary:     "Approve, answer, or reject a question",
+		description: "Applies `action` to the question of the issue `{identifier}` that was asked at `asked_at`, both as `GET /api/v1/questions` lists them. `approve` sends a question that waits for approval to the expert, in the words of `text` when it is given. `answer` gives the agent `text` as the answer, whomever the question waits for. `reject` returns a question that waits for approval to the agent with `text` as guidance.",
+		method:      http.MethodPost,
+		request:     reflect.TypeFor[resolveQuestionRequest](),
+		responses: slices.Concat(
+			jsonResponses(reflect.TypeFor[resolveQuestionResponse](), http.StatusOK),
+			errorResponses(http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable),
 		),
 	},
 	{

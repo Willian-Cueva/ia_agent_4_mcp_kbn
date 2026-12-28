@@ -73,6 +73,7 @@ type openAPIOperation struct {
 	Summary        string         `json:"summary"`
 	Description    string         `json:"description"`
 	Parameters     []any          `json:"parameters,omitempty"`
+	RequestBody    map[string]any `json:"requestBody,omitempty"`
 	Responses      map[string]any `json:"responses"`
 	Deprecated     bool           `json:"deprecated,omitempty"`
 	StabilityLevel string         `json:"x-stability-level,omitempty"`
@@ -437,6 +438,9 @@ func (c *contract) typescript() []byte {
 func contractRoots(routes []apiRoute) []reflect.Type {
 	var roots []reflect.Type
 	for _, route := range routes {
+		if route.request != nil {
+			roots = append(roots, route.request)
+		}
 		for _, response := range route.responses {
 			if response.body != nil {
 				roots = append(roots, response.body)
@@ -626,6 +630,14 @@ func (c *contract) openAPI(routes []apiRoute) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		var request map[string]any
+		if route.request != nil {
+			content, err := c.content(apiResponse{body: route.request})
+			if err != nil {
+				return nil, fmt.Errorf("%s request: %w", route.pattern, err)
+			}
+			request = map[string]any{"required": true, "content": content}
+		}
 		responses := map[string]any{}
 		for _, response := range route.responses {
 			content, err := c.content(response)
@@ -641,7 +653,7 @@ func (c *contract) openAPI(routes []apiRoute) ([]byte, error) {
 		}
 		operation := openAPIOperation{
 			Tags: []string{route.tag}, Summary: route.summary, Description: description,
-			Parameters: parameters, Responses: responses,
+			Parameters: parameters, RequestBody: request, Responses: responses,
 			Deprecated: route.deprecated, StabilityLevel: stability,
 		}
 		item, ok := paths[path].(map[string]any)

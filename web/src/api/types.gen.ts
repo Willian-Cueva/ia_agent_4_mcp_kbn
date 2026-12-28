@@ -539,6 +539,20 @@ export interface PullRequestResponse {
   head_sha?: string;
 }
 
+export interface QuestionResponse {
+  issue_identifier: string;
+  display_identifier: string;
+  title: string;
+  url: string;
+  waits_for: string;
+  text: string;
+  asked_at: string;
+}
+
+export interface QuestionsResponse {
+  questions: QuestionResponse[] | null;
+}
+
 export interface ReactionCheckResponse {
   observed_at: string;
   head_sha?: string;
@@ -591,6 +605,17 @@ export interface Report {
   by_provenance: Group[] | null;
   skill_calls: SkillCallReport | null;
   self_review: SelfReview | null;
+}
+
+export interface ResolveQuestionRequest {
+  asked_at: string;
+  action: string;
+  text?: string;
+}
+
+export interface ResolveQuestionResponse {
+  issue_identifier: string;
+  action: string;
 }
 
 export interface RetryEntryResponse {
