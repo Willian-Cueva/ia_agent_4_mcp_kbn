@@ -436,7 +436,7 @@ Written only while `questions` is configured, by the detached question pass. The
 | ----------- | ------- | ---------------------------------------------------------------------------- |
 | `issue_id`  | TEXT PK | Tracker-internal issue ID                                                    |
 | `parked_at` | TEXT    | Park the row was last written for; empty once that park ended                |
-| `merge_commit` | TEXT | Merge that holds the issue's work on the shared branch; empty without one    |
+| `merge_commit` | TEXT | Merge that holds the issue's work on the shared branch; empty without one. With several repositories, one `<merge> <path>` line per published repository |
 | `pushed_at` | TEXT    | When that merge was pushed: RFC 3339, in UTC                                 |
 | `failures`  | INTEGER | Failures in a row that the work itself caused                                |
 | `reason`    | TEXT    | Masked one-line reason of a failure the event loop has not applied yet       |

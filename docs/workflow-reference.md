@@ -5522,6 +5522,8 @@ Only the repositories the issue changed are published. All of them are merged an
 
 A push to several repositories cannot be undone as one. If the CI of the second fails, the first stays on its shared branch until the corrected work is published, so put first the repository that the others need, and make its change work without theirs.
 
+In `comment`, `.branch` lists the shared branches of the published repositories, and `.commit` and `.merge` list one commit per repository together with its path, separated by commas.
+
 #### Automatic publish
 
 With an `automatic` block, an issue reaches `tracker.handoff_state` only after its work is on `branch` and CI passed there. Nobody approves the push.
