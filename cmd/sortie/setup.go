@@ -85,7 +85,7 @@ func runInterface(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	repo, err := setup.Repository(ctx, folder)
+	repo, err := setup.Folder(ctx, folder)
 	if err != nil && len(args) == 1 {
 		return err
 	}

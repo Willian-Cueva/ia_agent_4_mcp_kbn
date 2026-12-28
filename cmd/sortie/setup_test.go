@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -104,6 +105,39 @@ func TestInterfaceWritesAValidWorkflow(t *testing.T) {
 		if code != 1 || !strings.Contains(stderr.String(), want) {
 			t.Errorf("check = %d, %q, want 1 and %q", code, stderr.String(), want)
 		}
+	}
+}
+
+func TestInterfaceWritesAValidWorkflowForSeveralRepositories(t *testing.T) {
+	clearTrackerEnv(t)
+	repo := t.TempDir()
+	s := setupProject(t, "https://x.example.com", "me@example.com:x")
+	s.Branch, s.Checks, s.Publish, s.CI = "", "", project.PublishAutomatic, "github"
+	s.States = slices.DeleteFunc(s.States, func(state project.StateRole) bool { return state.Role == project.RolePublished })
+	s.Repositories = []project.Repository{
+		{Source: filepath.Join(repo, "web"), Use: project.UseEdit, Branch: "staging", Install: "npm ci", Checks: "npm test", CIRepository: "o/web"},
+		{Source: filepath.Join(repo, "docs"), Use: project.UseRead, Branch: "main"},
+		{Source: filepath.Join(repo, "old"), Use: project.UseNone},
+		{Source: filepath.Join(repo, "group", "api"), Use: project.UseEdit, Branch: "main", Checks: "make test", CIRepository: "o/api"},
+	}
+	if err := project.Save(repo, s, checkRendered); err != nil {
+		t.Fatal(err)
+	}
+	_, _, settings, err := loadForSetup(project.WorkflowPath(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range settings.Repositories {
+		got = append(got, fmt.Sprintf("%s %s %v %s/%s %q", r.Path, r.Branch, r.ReadOnly, r.Owner, r.Repo, r.Commands))
+	}
+	if want := []string{`web staging false o/web ["npm ci" "npm test"]`, `docs main true / []`, `group/api main false o/api ["make test"]`}; !slices.Equal(got, want) {
+		t.Errorf("repositories = %q, want %q", got, want)
+	}
+
+	s.Repositories[3].CIRepository = ""
+	if err := project.Save(repo, s, checkRendered); err == nil || !strings.Contains(err.Error(), "group/api") {
+		t.Errorf("Save without a CI repository = %v", err)
 	}
 }
 

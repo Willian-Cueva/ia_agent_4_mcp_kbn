@@ -202,7 +202,7 @@ func TestVerifyS3SprintAnyClearsPreset(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := start(t, testOptions(t, repo, &fakeServices{}))
-	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter) // Work (index 3)
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter) // Work (index 4)
 	d.shows("Active sprint")
 	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown) // expert, only-mine, exclude -> sprint
 	if got := d.m.(model).form.value("sprint"); got != "Active sprint" {

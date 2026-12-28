@@ -44,7 +44,7 @@ cd your-project
 sortie
 ```
 
-`sortie` opens the interface and walks you through the setup of that project. It needs Git, [OpenCode](https://opencode.ai) signed in to a provider, and `gh` signed in when your CI is on GitHub. See [the reference](docs/workflow-reference.md#47-sortie-ui--set-up-and-switch-on-projects). Later, `sortie update` or the interface installs a new version.
+`sortie` opens the interface and walks you through the setup of that project. It needs Git, [OpenCode](https://opencode.ai) signed in to a provider, and `gh` signed in when your CI is on GitHub. See [the reference](docs/workflow-reference.md#47-sortie-ui--set-up-and-switch-on-projects). Run it in a folder with several related repositories to let one issue change all of them. Later, `sortie update` or the interface installs a new version.
 
 The links to the website, the container image, and the guides on this page are of the original project.
 

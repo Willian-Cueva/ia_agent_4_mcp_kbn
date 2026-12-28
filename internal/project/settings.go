@@ -123,6 +123,10 @@ type Settings struct {
 	Comment        string `json:"comment"`
 	FailureComment string `json:"failure_comment,omitempty"`
 
+	// Repositories is empty when the project is one repository, which Branch,
+	// Install, Checks, and CIRepository are for. Otherwise each has its own.
+	Repositories []Repository `json:"repositories,omitempty"`
+
 	Schedule *Schedule `json:"schedule,omitempty"` // nil for any time
 	Port     int       `json:"port"`               // of the dashboard
 }
@@ -260,7 +264,8 @@ func (s Settings) Publishes() bool {
 	return s.Publish == PublishAutomatic || StateFor(s.States, RolePublished) != ""
 }
 
-// Render returns the workflow for the repository at the absolute path repo.
+// Render returns the workflow for the project at the absolute path repo: a
+// repository, or a folder with several.
 func (s Settings) Render(repo string) (string, error) {
 	agentConfig, err := s.agentConfig()
 	if err != nil {
@@ -270,13 +275,17 @@ func (s Settings) Render(repo string) (string, error) {
 	if s.Publish == PublishAutomatic {
 		review = s.Delivered()
 	}
-	atOnce := max(s.AtOnce, 1)
+	atOnce, places := max(s.AtOnce, 1), s.Places(repo)
 	var b strings.Builder
 	err = workflowTemplate.Execute(&b, map[string]any{
-		"S":           s,
-		"Token":       s.TokenReference(),
-		"Repository":  repo,
-		"Name":        ID(repo),
+		"S":          s,
+		"Token":      s.TokenReference(),
+		"Repository": repo,
+		"Name":       ID(repo),
+		"Places":     places,
+		// The instructions of a repository are for its own folder.
+		"General":     !slices.ContainsFunc(places, func(p Place) bool { return p.Source == repo }),
+		"HookTimeout": 600000 * max(len(places), 1),
 		"Active":      StatesFor(s.States, RoleStart, RoleWorking),
 		"Working":     StateFor(s.States, RoleWorking),
 		"Review":      review,

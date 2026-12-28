@@ -60,6 +60,102 @@ func Repository(ctx context.Context, dir string) (string, error) {
 	return top, nil
 }
 
+// folderDepth is how deep below a general folder its repositories are looked for.
+const folderDepth = 3
+
+// Folder returns the folder of the project dir belongs to: the repository dir
+// is in, or dir itself when it is a general folder with repositories in it.
+func Folder(ctx context.Context, dir string) (string, error) {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	top, err := Repository(ctx, dir)
+	if err == nil && top == dir {
+		return dir, nil
+	}
+	// The general folder can itself lie in a repository, such as one that
+	// keeps the files of the home folder.
+	if _, loadErr := project.Load(dir); loadErr == nil {
+		return dir, nil
+	}
+	if err == nil {
+		if _, loadErr := project.Load(top); loadErr == nil {
+			return top, nil
+		}
+	}
+	if len(detect(dir)) > 0 {
+		return dir, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w, and has none in it", err)
+	}
+	return top, nil
+}
+
+// detect returns the repositories below folder. Linked worktrees and
+// submodules are left out, because they belong to another repository. The home
+// folder is no project: everything on the computer could be in it.
+func detect(folder string) []string {
+	home, err := os.UserHomeDir()
+	if err == nil {
+		if resolved, err := filepath.EvalSymlinks(home); err == nil {
+			home = resolved
+		}
+		if rel, err := filepath.Rel(folder, home); err == nil && filepath.IsLocal(rel) {
+			return nil
+		}
+	}
+	var found []string
+	//nolint:errcheck,gosec // the function returns no error of its own
+	filepath.WalkDir(folder, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return filepath.SkipDir // what cannot be read cannot be worked on
+		}
+		if !entry.IsDir() || path == folder {
+			return nil
+		}
+		if name := entry.Name(); strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
+			return filepath.SkipDir
+		}
+		if info, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+			if info.IsDir() {
+				found = append(found, path)
+			}
+			return filepath.SkipDir
+		}
+		if rel, err := filepath.Rel(folder, path); err != nil || strings.Count(rel, string(filepath.Separator)) >= folderDepth-1 {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return found
+}
+
+// proposed returns the repository at source with what can be read from it.
+func proposed(ctx context.Context, source, use string) project.Repository {
+	r := project.Repository{Source: source, Use: use}
+	remote, err := git(ctx, source, "remote", "get-url", "origin")
+	if err != nil {
+		r.Use = project.UseNone // work starts from origin, and is published there
+		return r
+	}
+	r.CIRepository = ownerAndName(remote)
+	if hasBranch(ctx, source, "staging") {
+		r.Branch = "staging"
+	} else if head, err := git(ctx, source, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		r.Branch = strings.TrimPrefix(head, "origin/")
+	} else {
+		for _, name := range []string{"main", "master"} {
+			if hasBranch(ctx, source, name) {
+				r.Branch = name
+				break
+			}
+		}
+	}
+	return r
+}
+
 // firstSettings returns the settings the interface proposes for a repository
 // that has none, with what can be read from it.
 func firstSettings(ctx context.Context, repo string) project.Settings {
@@ -69,15 +165,18 @@ func firstSettings(ctx context.Context, repo string) project.Settings {
 		EnvFile: project.EnvPath(repo),
 		Comment: "Published to {{ .branch }} in commit {{ .merge }}.",
 	}
-	if hasBranch(ctx, repo, "staging") {
-		s.Branch = "staging"
-	} else if head, err := git(ctx, repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		s.Branch = strings.TrimPrefix(head, "origin/")
-	}
-	if remote, err := git(ctx, repo, "remote", "get-url", "origin"); err == nil {
-		s.CIRepository = ownerAndName(remote)
+	if isRepository(repo) {
+		r := proposed(ctx, repo, project.UseEdit)
+		s.Branch, s.CIRepository = r.Branch, r.CIRepository
 	}
 	return s
+}
+
+// isRepository reports whether folder is the top of a repository and not only
+// a folder with, or in, others.
+func isRepository(folder string) bool {
+	_, err := os.Lstat(filepath.Join(folder, ".git"))
+	return err == nil
 }
 
 func regular(path string) bool {

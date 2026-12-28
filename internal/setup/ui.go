@@ -91,13 +91,18 @@ const (
 	screenBoard
 	screenStates
 	screenAgent
+	screenRepositories
 	screenWork
 	screenPublish
 	screenHours
+
+	// Opened from the section of the repositories.
+	screenRepository
+	screenRelated
 )
 
 var sectionNames = map[screen]string{
-	screenBoard: "Board", screenStates: "States", screenWork: "Work", screenAgent: "Agent", screenPublish: "Publish", screenHours: "Hours",
+	screenBoard: "Board", screenStates: "States", screenRepositories: "Repositories", screenWork: "Work", screenAgent: "Agent", screenPublish: "Publish", screenHours: "Hours",
 }
 
 const (
@@ -123,6 +128,7 @@ const (
 	keyPublish      = "publish"
 	keyCI           = "ci"
 	keyRepository   = "repository"
+	keyUse          = "use"
 	keyTokenCommand = "token-command"
 	keyComment      = "comment"
 	keyFailure      = "failure"
@@ -176,10 +182,13 @@ type model struct {
 
 	orchestrators, models []string
 	listsRead             bool
-	asked                 bool
+	asked                 map[string]bool      // repositories an agent was asked about
+	list                  []project.Repository // of the project, as the section shows them; nil until it is read
+	which                 int                  // the one that is open
 	picker                *picker
 	navigation            int
 	advice                Advice
+	advised               screen         // the one the advice is for
 	ready                 []domain.Issue // what switching on would start
 
 	busy, problem, notice string
@@ -263,7 +272,7 @@ func (m *model) do(text string, work func() (func(*model) tea.Cmd, error)) tea.C
 func (m *model) open(folder string) tea.Cmd {
 	ctx, check, services := m.ctx, m.opts.Check, m.opts.Services
 	return m.do("Reading the repository...", func() (func(*model) tea.Cmd, error) {
-		repo, err := Repository(ctx, folder)
+		repo, err := Folder(ctx, folder)
 		if err != nil {
 			return nil, err
 		}
@@ -282,14 +291,22 @@ func (m *model) open(folder string) tea.Cmd {
 				problem = redact.Mask(moveErr.Error())
 			}
 		}
+		if err == nil && saved {
+			if added := unknown(repo, settings); len(added) > 0 {
+				notice = strings.TrimSpace(notice + " New in this folder: " + strings.Join(added, ", ") + ". Sortie does not use it until you say so in Repositories.")
+			}
+		}
 		return func(m *model) tea.Cmd {
 			m.repo, m.saved, m.stored, m.draft, m.board, m.at = repo, saved, settings, settings, nil, 0
-			m.renewed, m.asked = false, false
+			m.renewed, m.asked, m.list = false, map[string]bool{}, nil
 			if saved {
 				m.screen, m.notice, m.problem = screenProject, notice, problem
 				return m.look
 			}
 			m.notice = "This repository is not set up yet."
+			if !isRepository(repo) {
+				m.notice = "This folder with several repositories is not set up yet."
+			}
 			return m.enter(screenBoard)
 		}, err
 	})
@@ -335,6 +352,9 @@ func (m *model) enter(section screen) tea.Cmd {
 			}, err
 		})
 	}
+	if section == screenRepositories {
+		return m.enterRepositories()
+	}
 	if section == screenAgent && !m.saved && !slices.Contains(m.orchestrators, m.draft.Orchestrator) {
 		m.draft.Orchestrator = "" // the proposed one is not installed
 	}
@@ -346,8 +366,7 @@ func (m *model) enter(section screen) tea.Cmd {
 			m.sprintChoice()
 		}
 	}
-	if section == screenWork && !m.saved && !m.asked {
-		m.asked = true
+	if section == screenWork && !m.saved && len(m.draft.Repositories) == 0 && !m.asked[m.repo] {
 		return m.askAdvice()
 	}
 	if section == screenBoard {
@@ -445,13 +464,15 @@ func (m *model) fields(section screen) []field {
 		if project.StateFor(s.States, project.RoleQuestion) != "" {
 			fields = append(fields, field{key: keyExpert, label: "Expert", value: s.Expert, help: "Full name of the person who answers the agents' questions, or their email or username."})
 		}
-		return append(fields,
+		fields = append(fields,
 			field{key: keyOnlyMine, label: "Only my issues", value: yes(s.OnlyMine), choices: yesNo, help: "Work only on issues assigned to the owner of the token."},
 			field{key: keyExclude, label: "Label to skip", value: s.ExcludeLabel, optional: true, help: "Issues with this label are yours: Sortie never takes them."},
 			field{key: keyFilter, label: "Extra filter", value: s.ExtraFilter, optional: true, help: strings.TrimSpace("Take only issues that also match this. " + m.tracker(s.Kind).FilterHelp)},
-			field{key: keyBranch, label: "Shared branch", value: s.Branch, help: "Branch on origin that work starts from and is published to, for example staging."},
-			field{key: keyInstall, label: "Install", value: s.Install, optional: true, help: "Command that installs the dependencies in the worktree of each issue, for example: npm ci"},
-			field{key: keyChecks, label: "Checks", value: s.Checks, help: "Command that must pass before a publish, for example: npm run lint && npm test"},
+		)
+		if len(s.Repositories) == 0 {
+			fields = append(fields, commandFields(s.Branch, s.Install, s.Checks)...)
+		}
+		return append(fields,
 			field{key: keyVariables, label: "Project variables", value: formatVariables(s.Variables), optional: true, help: "Variables for the agent, Install, Checks, and the Git hooks of the repository, for example: SCHEMA_PATH=/home/me/backend/schema.prisma. Use full paths. The agent can read the values."},
 		)
 	case screenAgent:
@@ -461,8 +482,18 @@ func (m *model) fields(section screen) []field {
 			{key: keyAtOnce, label: "Issues at once", value: strconv.Itoa(s.AtOnce), help: "How many issues can be worked on at the same time. Issues that depend on another wait for it."},
 			{key: keyInstructions, label: "Instructions", value: s.Instructions, optional: true, help: "Anything every agent of this project must know, in your own words."},
 		}
+	case screenRepository:
+		r := m.list[m.which]
+		fields := []field{{key: keyUse, label: "Use", value: r.Use, choices: []string{project.UseEdit, project.UseRead, project.UseNone}, help: "editable: agents change it, and Sortie publishes it. read-only: agents see it and change nothing. not used: agents do not get it."}}
+		fields = append(fields, commandFields(r.Branch, r.Install, r.Checks)...)
+		for i := range fields {
+			fields[i].optional = true // the use decides what is needed
+		}
+		return append(fields, field{key: keyRepository, label: "CI repository", value: r.CIRepository, optional: true, help: "owner/name, for the automatic publish."})
+	case screenRelated:
+		return []field{{key: keyFolder, label: "Folder", help: "Folder of another repository on this computer that the same issues can need, or a folder with several."}}
 	case screenPublish:
-		return []field{
+		fields := []field{
 			{key: keyPublish, label: "Publish", value: s.Publish, choices: []string{project.PublishAutomatic, project.PublishCommand}, help: "automatic: Sortie pushes finished work and moves the issue once CI passes. command: you run sortie publish."},
 			{key: keyCI, label: "CI", value: s.CI, choices: choices(m.opts.CIKinds, s.CI)[1:], help: "Service that runs your checks after a push."},
 			{key: keyRepository, label: "CI repository", value: s.CIRepository, optional: true, help: "owner/name"},
@@ -470,6 +501,10 @@ func (m *model) fields(section screen) []field {
 			{key: keyComment, label: "Comment", value: s.Comment, help: "Comment left on the issue after a publish. Keep {{ .merge }}, the commit."},
 			{key: keyFailure, label: "Failure comment", value: s.FailureComment, optional: true, help: "Comment left when a publish cannot be completed. Empty uses a standard text."},
 		}
+		if len(s.Repositories) > 0 {
+			fields = slices.DeleteFunc(fields, func(f field) bool { return f.key == keyRepository })
+		}
+		return fields
 	case screenHours:
 		hours := project.Schedule{Days: []string{"mon", "tue", "wed", "thu", "fri"}, From: "08:00", To: "18:00"}
 		if s.Schedule != nil {
@@ -484,6 +519,15 @@ func (m *model) fields(section screen) []field {
 		}
 	}
 	return nil
+}
+
+// commandFields are the questions about how one repository is worked on.
+func commandFields(branch, install, checks string) []field {
+	return []field{
+		{key: keyBranch, label: "Shared branch", value: branch, help: "Branch on origin that work starts from and is published to, for example staging."},
+		{key: keyInstall, label: "Install", value: install, optional: true, help: "Command that installs the dependencies in the worktree of each issue, for example: npm ci"},
+		{key: keyChecks, label: "Checks", value: checks, help: "Command that must pass before a publish, for example: npm run lint && npm test"},
+	}
 }
 
 // choices adds the empty choice, and the current value when it is not among
@@ -645,7 +689,11 @@ func (m *model) answer() error {
 				s.ExtraFilter = preset
 			}
 		}
-		s.Branch, s.Install, s.Checks = f.value(keyBranch), f.value(keyInstall), f.value(keyChecks)
+		if len(s.Repositories) == 0 {
+			s.Branch, s.Install, s.Checks = f.value(keyBranch), f.value(keyInstall), f.value(keyChecks)
+		}
+	case screenRepositories:
+		m.answerRepositories()
 	case screenAgent:
 		n, err := strconv.Atoi(f.value(keyAtOnce))
 		if err != nil || n < 1 {
@@ -653,7 +701,10 @@ func (m *model) answer() error {
 		}
 		s.AtOnce, s.Orchestrator, s.Model, s.Instructions = n, f.value(keyOrchestrator), f.value(keyModel), f.value(keyInstructions)
 	case screenPublish:
-		s.Publish, s.CI, s.CIRepository, s.CITokenCommand = f.value(keyPublish), f.value(keyCI), f.value(keyRepository), f.value(keyTokenCommand)
+		s.Publish, s.CI, s.CITokenCommand = f.value(keyPublish), f.value(keyCI), f.value(keyTokenCommand)
+		if len(s.Repositories) == 0 {
+			s.CIRepository = f.value(keyRepository)
+		}
 		s.Comment, s.FailureComment = f.value(keyComment), f.value(keyFailure)
 	case screenHours:
 		s.Schedule = nil
@@ -683,6 +734,12 @@ func schedule(s project.Settings) (*config.Schedule, error) {
 
 // next leaves the open section with its answers, once they hold.
 func (m *model) next() tea.Cmd {
+	switch m.screen {
+	case screenRepository:
+		return m.acceptRepository()
+	case screenRelated:
+		return m.addRelated()
+	}
 	if m.screen == screenStates {
 		m.problem = project.RolesProblem(m.draft.States)
 	} else {
@@ -715,6 +772,8 @@ func (m *model) next() tea.Cmd {
 				return m.leave()
 			}, err
 		})
+	case screenRepositories:
+		return m.checkRepositories()
 	case screenWork:
 		return m.do("Checking...", func() (func(*model) tea.Cmd, error) {
 			return (*model).leave, checkWork(ctx, repo, tracker, connect, draft)
@@ -729,7 +788,7 @@ func (m *model) next() tea.Cmd {
 		}
 		return m.do("Reading the CI...", func() (func(*model) tea.Cmd, error) {
 			// A CI can be added after the setup; switching on demands it.
-			err := checkCI(ctx, draft)
+			err := checkCIs(ctx, checkCI, repo, draft)
 			if errors.Is(err, ErrNoCI) {
 				err = nil
 			}
@@ -753,6 +812,16 @@ func (m *model) save() tea.Cmd {
 	ctx, repo, draft, stored, saved, renewed := m.ctx, m.repo, m.draft, m.stored, m.saved, m.renewed
 	check, services := m.opts.Check, m.opts.Services
 	return m.do("Saving...", func() (func(*model) tea.Cmd, error) {
+		if saved {
+			open, err := draft.OpenWork(repo, stored)
+			if err != nil {
+				return nil, err
+			}
+			if len(open) > 0 {
+				root, _ := project.WorkspaceRoot(repo) //nolint:errcheck // OpenWork just read it
+				return nil, fmt.Errorf("not saved: %s still have work in %s with the repositories as they were. Close those issues first, or delete the folders of the ones whose work is published or not needed", strings.Join(open, ", "), root)
+			}
+		}
 		var err error
 		if draft.Port == 0 {
 			if draft.Port, err = project.FreePort(); err != nil {
@@ -776,7 +845,7 @@ func (m *model) save() tea.Cmd {
 		}
 		return func(m *model) tea.Cmd {
 			m.draft, m.stored, m.saved, m.notice, m.renewed = draft, draft, true, notice, false
-			m.screen, m.at = screenProject, 0
+			m.screen, m.at, m.list = screenProject, 0, nil
 			if !saved {
 				m.screen = screenComplete
 			}
@@ -795,11 +864,20 @@ func checkWork(ctx context.Context, repo string, tracker domain.TrackerAdapter, 
 			return fmt.Errorf("expert: %w", err)
 		}
 	}
-	if !hasBranch(ctx, repo, s.Branch) {
-		return fmt.Errorf("shared branch: the repository has no origin/%s; if the branch is new, run git fetch first", s.Branch)
+	if len(s.Repositories) == 0 {
+		if err := checkBranch(ctx, repo, s.Branch); err != nil {
+			return err
+		}
 	}
 	if _, err := readyIssues(ctx, connect, s); err != nil {
 		return fmt.Errorf("extra filter: %w", err)
+	}
+	return nil
+}
+
+func checkBranch(ctx context.Context, repo, branch string) error {
+	if !hasBranch(ctx, repo, branch) {
+		return fmt.Errorf("shared branch: the repository has no origin/%s; if the branch is new, run git fetch first", branch)
 	}
 	return nil
 }
@@ -822,7 +900,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.busy = ""
 		if msg.err != nil {
 			m.problem = redact.Mask(msg.err.Error())
-			if m.screen == screenWork && strings.HasPrefix(busy, "An agent") {
+			if (m.screen == screenWork || m.screen == screenRepository) && strings.HasPrefix(busy, "An agent") {
 				m.problem += " (Ctrl+A to retry the proposal)"
 			}
 			return m, nil
@@ -864,7 +942,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) inForm() bool {
-	return m.screen == screenFolder || m.screen >= screenBoard && m.screen != screenStates
+	return m.screen == screenFolder || m.screen >= screenBoard && m.screen != screenStates && m.screen != screenRepositories
 }
 
 func (m *model) edit(msg tea.Msg) {
@@ -932,13 +1010,17 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		if m.screen == screenStates {
 			at, n = m.at, len(m.draft.States)
 		}
+		if m.screen == screenRepositories {
+			at, n = m.at, len(m.list)+1
+		}
 		if m.navigation > 0 {
 			switch key {
 			case "enter":
-				if m.navigation == 2 {
-					key = "esc"
+				chosen := m.navigation
+				if m.navigation = 0; chosen == 1 {
+					return m.next()
 				}
-				m.navigation = 0
+				key = "esc"
 			case "down", "tab", "up", "shift+tab":
 				step := 1
 				if key == "up" || key == "shift+tab" {
@@ -951,7 +1033,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 						at = 0
 					}
 					m.navigation = 0
-					if m.screen == screenStates {
+					if m.screen == screenStates || m.screen == screenRepositories {
 						m.at = at
 					} else {
 						m.form.at = at
@@ -969,7 +1051,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		} else if (key == "up" || key == "shift+tab") && at == 0 {
 			m.navigation = 2
 			return nil
-		} else if key == "enter" && (m.screen == screenStates || len(m.form.fields[at].choices) > 0) {
+		} else if key == "enter" && m.screen != screenRepositories && (m.screen == screenStates || len(m.form.fields[at].choices) > 0) {
 			m.pick()
 			return nil
 		}
@@ -989,6 +1071,15 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case screenAdvice:
 		return m.adviceKey(key)
+	case screenRepositories:
+		if key != "esc" {
+			return m.repositoriesKey(key)
+		}
+	case screenRepository, screenRelated:
+		if key == "esc" {
+			m.screen = screenRepositories
+			return nil
+		}
 	}
 
 	switch key {
@@ -1008,7 +1099,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "esc":
 		switch {
 		case m.saved && m.screen != screenFolder:
-			m.draft, m.board, m.screen, m.at = m.stored, nil, screenProject, 0
+			m.draft, m.board, m.screen, m.at, m.list = m.stored, nil, screenProject, 0, nil
 		case m.screen > screenBoard:
 			if err := m.answer(); err != nil && m.screen != screenHours {
 				m.problem = err.Error()
@@ -1020,7 +1111,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	case "ctrl+a":
-		if m.screen == screenWork {
+		if m.screen == screenWork && len(m.draft.Repositories) == 0 || m.screen == screenRepository {
 			return m.askAdvice()
 		}
 	}
@@ -1123,7 +1214,7 @@ func (m *model) projectKey(key string) tea.Cmd {
 		connect, checkCI := m.opts.Connect, m.opts.CheckCI
 		return m.do("Reading which issues are ready...", func() (func(*model) tea.Cmd, error) {
 			if stored.Publish == project.PublishAutomatic {
-				if err := checkCI(ctx, stored); err != nil {
+				if err := checkCIs(ctx, checkCI, repo, stored); err != nil {
 					return nil, err
 				}
 			}
@@ -1154,6 +1245,10 @@ func (m *model) switchOn() tea.Cmd {
 
 func (m *model) askAdvice() tea.Cmd {
 	ctx, repo, chosen := m.ctx, m.repo, m.draft.Model
+	if m.advised = m.screen; m.screen == screenRepository {
+		repo = m.list[m.which].Source
+	}
+	m.asked[repo] = true
 	return m.do("An agent is reading how the repository is built. It can take some minutes...", func() (func(*model) tea.Cmd, error) {
 		advice, err := advise(ctx, repo, chosen)
 		return func(m *model) tea.Cmd { m.advice, m.screen = advice, screenAdvice; return nil }, err
@@ -1164,7 +1259,7 @@ func (m *model) adviceKey(key string) tea.Cmd {
 	if key != "enter" && key != "c" && key != "esc" {
 		return nil
 	}
-	m.screen = screenWork
+	m.screen = m.advised
 	if key == "esc" {
 		return nil
 	}
@@ -1175,7 +1270,11 @@ func (m *model) adviceKey(key string) tea.Cmd {
 	}
 	m.notice = "Look over the answers, then press enter."
 	if key == "c" && m.advice.CI != "" {
-		if err := writeCI(m.repo, m.advice.CI); err != nil {
+		repo := m.repo
+		if m.screen == screenRepository {
+			repo = m.list[m.which].Source
+		}
+		if err := writeCI(repo, m.advice.CI); err != nil {
 			m.problem = err.Error()
 			return nil
 		}
@@ -1230,15 +1329,18 @@ func (m model) View() tea.View {
 			keys = "enter use the answers, c use them and create " + ciFile + ", esc keep mine"
 		}
 	default:
-		title, keys = sectionNames[m.screen], "up/down move, left/right change, ctrl+u clear, enter save, esc back, ctrl+c quit"
-		if !m.saved {
+		title, keys = m.sectionTitle(), "up/down move, left/right change, ctrl+u clear, enter save, esc back, ctrl+c quit"
+		if !m.saved && m.screen <= screenHours {
 			title = fmt.Sprintf("%s: %d of %d: %s", filepath.Base(m.repo), m.screen-screenBoard+1, len(sectionNames), title)
 			keys = strings.Replace(keys, "enter save", "enter continue", 1)
 		}
 
-		if m.screen == screenStates {
+		switch m.screen {
+		case screenStates:
 			body, help = m.statesView()
-		} else {
+		case screenRepositories:
+			body, help = m.repositoriesView()
+		default:
 			body, help = m.form.view()
 		}
 		if chosen := m.tracker(m.form.value(keyKind)); m.screen == screenBoard && chosen.TokenURL != "" {
@@ -1251,6 +1353,9 @@ func (m model) View() tea.View {
 		if m.saved || m.screen == screenHours {
 			action = "Save"
 		}
+		if m.screen > screenHours {
+			action = "Accept"
+		}
 		for i, label := range []string{action, "Back"} {
 			if m.navigation == i+1 {
 				body += "\n" + selectedStyle.Render("> "+label)
@@ -1259,7 +1364,10 @@ func (m model) View() tea.View {
 			}
 		}
 		keys = "up/down move, enter select, left/right change, esc back, ctrl+c quit"
-		if m.screen == screenWork {
+		if m.screen == screenRepositories {
+			keys = "up/down move, enter open, u/d change the order, x take off the list, esc back, ctrl+c quit"
+		}
+		if m.screen == screenWork && len(m.draft.Repositories) == 0 || m.screen == screenRepository {
 			keys = "Ctrl+A: propose commands. " + keys
 		}
 	}
@@ -1323,13 +1431,13 @@ func (m model) projectView() (body, help string) {
 	s := m.stored
 	text, style := m.current().state(time.Now())
 	lines := []string{
-		fmt.Sprintf("  %-10s %s", "Folder", m.repo),
-		fmt.Sprintf("  %-10s %s", "Status", style.Render(text)),
+		fmt.Sprintf("  %-12s %s", "Folder", m.repo),
+		fmt.Sprintf("  %-12s %s", "Status", style.Render(text)),
 	}
 	if m.current().status.On {
 		lines = append(lines,
-			fmt.Sprintf("  %-10s http://127.0.0.1:%d", "Dashboard", s.Port),
-			fmt.Sprintf("  %-10s journalctl --user -f -u %s", "Log", service.Unit(m.repo)))
+			fmt.Sprintf("  %-12s http://127.0.0.1:%d", "Dashboard", s.Port),
+			fmt.Sprintf("  %-12s journalctl --user -f -u %s", "Log", service.Unit(m.repo)))
 	}
 	lines = append(lines, "")
 
@@ -1345,9 +1453,17 @@ func (m model) projectView() (body, help string) {
 	}
 	publish := "with the command sortie publish"
 	if s.Publish == project.PublishAutomatic {
-		publish = "automatic, after the CI of " + orBuiltIn(s.CIRepository, s.CI)
+		var names []string
+		for _, r := range s.Published(m.repo) {
+			names = append(names, orBuiltIn(r.CIRepository, s.CI))
+		}
+		publish = "automatic, after the CI of " + strings.Join(names, ", then ")
 	}
 	work := []string{"to " + s.Branch, "checks: " + s.Checks}
+	repositories := "this one"
+	if len(s.Repositories) > 0 {
+		work, repositories = nil, summary(s.Repositories)
+	}
 	if s.OnlyMine {
 		work = append([]string{"only mine"}, work...)
 	}
@@ -1361,11 +1477,12 @@ func (m model) projectView() (body, help string) {
 		fmt.Sprintf("%s on %s, token %s in %s", s.Project, s.Endpoint, s.TokenVar, s.EnvFile),
 		strings.Join(project.StatesFor(s.States, project.RoleStart, project.RoleWorking), ", ") + " to " + s.Delivered(),
 		fmt.Sprintf("%s, model %s, %d at once", orBuiltIn(s.Orchestrator, "default orchestrator"), orBuiltIn(s.Model, "of the orchestrator"), s.AtOnce),
-		strings.Join(work, ", "),
+		repositories,
+		orBuiltIn(strings.Join(work, ", "), "every issue"),
 		publish,
 		hours,
 	} {
-		name, marker := fmt.Sprintf("%-10s", sectionNames[screenBoard+screen(i)]), "  "
+		name, marker := fmt.Sprintf("%-12s", sectionNames[screenBoard+screen(i)]), "  "
 		if i == m.at {
 			marker, name = "> ", selectedStyle.Render(name)
 		}

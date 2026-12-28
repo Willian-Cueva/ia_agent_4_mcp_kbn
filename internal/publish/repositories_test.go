@@ -3,6 +3,7 @@ package publish
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -356,7 +357,7 @@ func TestRepositories_ManualPublish(t *testing.T) {
 	})
 	m.write(m.tree("api"), "new.txt", "api\n")
 	m.write(m.tree("web"), "new.txt", "web\n")
-	if err := m.publisher.Publisher.Publish(t.Context(), "PROJ-1"); err != nil {
+	if err := m.publisher.Publish(t.Context(), "PROJ-1"); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	m.wantPublished("after Publish", "api web")
@@ -382,7 +383,7 @@ func TestRepositories_ManualPublishContinuesAfterAFailedPush(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // a hook must be executable
 		t.Fatal(err)
 	}
-	err := m.publisher.Publisher.Publish(t.Context(), "PROJ-1")
+	err := m.publisher.Publish(t.Context(), "PROJ-1")
 	if err == nil || !strings.Contains(err.Error(), "already pushed: group/api ") {
 		t.Errorf("error = %v, want it to name what is already pushed", err)
 	}
@@ -391,7 +392,7 @@ func TestRepositories_ManualPublishContinuesAfterAFailedPush(t *testing.T) {
 	if err := os.Remove(hook); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.publisher.Publisher.Publish(t.Context(), "PROJ-1"); err != nil {
+	if err := m.publisher.Publish(t.Context(), "PROJ-1"); err != nil {
 		t.Fatalf("Publish again: %v", err)
 	}
 	m.wantPublished("after the second run", "api web")
@@ -438,9 +439,7 @@ func TestParseConfig_Repositories(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			block := map[string]any{"automatic": map[string]any{"ci": "github"}, "repositories": tt.repositories}
-			for key, value := range tt.top {
-				block[key] = value
-			}
+			maps.Copy(block, tt.top)
 			cfg, err := ParseConfig(block, automaticStates)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {

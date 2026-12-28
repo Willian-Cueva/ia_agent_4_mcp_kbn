@@ -195,8 +195,18 @@ func updateList(change func([]string) []string) error {
 	return replaceFile(path, data)
 }
 
-// ignore adds the project folder to the repository's .gitignore.
-func ignore(repo string) error { return Ignore(repo, "/"+Dir+"/") }
+// ignore adds the project folder to the repository's .gitignore. Outside of Git
+// there is nothing to keep it out of.
+func ignore(repo string) error {
+	for dir := repo; ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return Ignore(repo, "/"+Dir+"/")
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
+	}
+}
 
 // Ignore adds a pattern to the repository's .gitignore, when it is not there.
 func Ignore(repo, pattern string) error {

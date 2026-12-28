@@ -196,7 +196,7 @@ func TestSetUpAProject(t *testing.T) {
 		}
 		return string(text)
 	}
-	d.shows("1 of 6: Board", "jira", "JIRA_API_TOKEN")
+	d.shows("1 of 7: Board", "jira", "JIRA_API_TOKEN")
 	if strings.Contains(d.m.View().Content, "own.example.com") {
 		t.Error("the board was filled in from the application's .env")
 	}
@@ -231,7 +231,7 @@ func TestSetUpAProject(t *testing.T) {
 	d.press(tea.KeyDown, tea.KeyEnter)
 
 	// States: take the review role away, see it demanded, give it back.
-	d.shows("2 of 6: States", "Por hacer", "Otra", project.RoleStart.String())
+	d.shows("2 of 7: States", "Por hacer", "Otra", project.RoleStart.String())
 	d.press(tea.KeyDown, tea.KeyRight, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.shows("needs a state", project.RoleReview.String())
 	d.press(tea.KeyUp, tea.KeyUp, tea.KeyUp, tea.KeyLeft, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
@@ -240,17 +240,19 @@ func TestSetUpAProject(t *testing.T) {
 *'--model b/two'*) echo '{"install":"pnpm install","checks":"pnpm test"}' ;;
 *) exit 1 ;;
 esac`)
-	d.shows("3 of 6: Agent", "gentle-orchestrator", "the one gentle-ai or OpenCode set")
+	d.shows("3 of 7: Agent", "gentle-orchestrator", "the one gentle-ai or OpenCode set")
 	d.fill(keyModel, "two")
 	d.fill(keyAtOnce, "0")
 	d.press(tea.KeyEnter)
 	d.shows("write a number from 1")
 	d.fill(keyAtOnce, "3")
 	d.press(tea.KeyEnter)
+	d.shows("4 of 7: Repositories", "staging", "> Continue")
+	d.press(tea.KeyEnter)
 
 	d.shows("What the agent proposes", "pnpm install", "pnpm test")
 	d.press(tea.KeyEsc)
-	d.shows("4 of 6: Work", "manual", "staging")
+	d.shows("5 of 7: Work", "manual", "staging")
 	if d.m.(model).form.value(keyChecks) != "" || d.m.(model).form.value(keyInstall) != "" {
 		t.Fatal("rejected commands were applied")
 	}
@@ -258,8 +260,8 @@ esac`)
 	d.press(tea.KeyEnter)
 	d.shows("pnpm install", "pnpm test")
 	d.fill(keyChecks, "make test")
-	d.press(tea.KeyEsc, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
-	d.shows("4 of 6: Work", "make test")
+	d.press(tea.KeyEsc, tea.KeyEnter)
+	d.shows("5 of 7: Work", "make test")
 	d.fill(keyExpert, "Nadie")
 	d.fill(keyChecks, "make test")
 	d.press(tea.KeyEnter)
@@ -277,12 +279,12 @@ esac`)
 	d.press(tea.KeyEnter)
 
 	// A person can go back and finds the answers there.
-	d.shows("5 of 6: Publish", "automatic", "owner/app")
+	d.shows("6 of 7: Publish", "automatic", "owner/app")
 	d.press(tea.KeyEsc)
 	d.shows("make test")
 	d.press(tea.KeyEnter, tea.KeyUp, tea.KeyUp, tea.KeyEnter)
 
-	d.shows("6 of 6: Hours")
+	d.shows("7 of 7: Hours")
 	d.press(tea.KeyRight)
 	d.fill(keyFrom, "8")
 	d.press(tea.KeyEnter)
@@ -370,13 +372,13 @@ func TestChangeAndSwitchAProject(t *testing.T) {
 	if got, _ := project.Load(repo); got.Model != "a/one" || !slices.Equal(services.calls, []string{"on"}) {
 		t.Errorf("model = %q, calls %q", got.Model, services.calls)
 	}
-	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.fill(keyChecks, "make check")
 	d.press(tea.KeyEsc)
 	if got, _ := project.Load(repo); got.Checks != "make test" {
 		t.Error("leaving a section without saving changed it")
 	}
-	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.shows("make test")
 	d.fill(keyChecks, "make check")
 	d.fill(keyFilter, "sprint")
@@ -634,6 +636,8 @@ func TestWizardFeedback(t *testing.T) {
 	d.shows("b/two")
 	fakeOpenCode(t, "exit 1")
 	d.press(tea.KeyDown, tea.KeyDown, tea.KeyEnter)
+	d.shows("4 of 7: Repositories")
+	d.press(tea.KeyEnter)
 	d.shows("Ctrl+A to retry the proposal")
 	d.press(tea.KeyDown, tea.KeyDown, tea.KeyDown, tea.KeyEnter)
 	d.shows("Active sprint")

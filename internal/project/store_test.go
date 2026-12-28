@@ -74,6 +74,9 @@ func TestIgnore(t *testing.T) {
 		entry + "\n":          entry + "\n",
 	} {
 		repo := t.TempDir()
+		if err := os.Mkdir(filepath.Join(repo, ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		path := filepath.Join(repo, ".gitignore")
 		if before != "" {
 			if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
@@ -86,6 +89,14 @@ func TestIgnore(t *testing.T) {
 		if got, _ := os.ReadFile(path); string(got) != want {
 			t.Errorf("ignore over %q = %q, want %q", before, got, want)
 		}
+	}
+
+	folder := t.TempDir()
+	if err := ignore(folder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, ".gitignore")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a folder outside of Git got a .gitignore: %v", err)
 	}
 }
 

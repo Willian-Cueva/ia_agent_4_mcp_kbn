@@ -45,12 +45,46 @@ hooks:
 [[- range $name, $value := .S.Variables]]
     export [[$name]]=[[sh $value]]
 [[- end]]
+    branch="task/$SORTIE_ISSUE_IDENTIFIER"
+    # An earlier try that failed can have left its branch. It goes only when it
+    # holds nothing that is not published.
+    forget() {
+      git -C "$1" worktree prune
+      if git -C "$1" show-ref -q --verify "refs/heads/$branch" && git -C "$1" merge-base --is-ancestor "$branch" "origin/$2"; then
+        git -C "$1" branch -q -D "$branch"
+      fi
+    }
+[[- if .Places]]
+[[- range .Places]]
+    git -C [[sh .Source]] fetch -q origin [[sh .Branch]]
+[[- if .ReadOnly]]
+    git -C [[sh .Source]] worktree prune
+    git -C [[sh .Source]] worktree add -q --detach "$PWD"/[[sh .Path]] origin/[[sh .Branch]]
+[[- else]]
+    forget [[sh .Source]] [[sh .Branch]]
+    git -C [[sh .Source]] worktree add -q --no-track -b "$branch" "$PWD"/[[sh .Path]] origin/[[sh .Branch]]
+[[- end]]
+[[- end]]
+[[- if .General]]
+    if [ -f [[sh .Repository]]/AGENTS.md ]; then cp [[sh .Repository]]/AGENTS.md AGENTS.md; fi
+[[- end]]
+[[- range .Places]]
+[[- if and .Install (not .ReadOnly)]]
+    (
+      cd "$PWD"/[[sh .Path]]
+      [[.Install]]
+    )
+[[- end]]
+[[- end]]
+[[- else]]
     git -C [[sh .Repository]] fetch -q origin [[sh .S.Branch]]
-    git -C [[sh .Repository]] worktree add -q --no-track -b "task/$SORTIE_ISSUE_IDENTIFIER" "$PWD" origin/[[sh .S.Branch]]
+    forget [[sh .Repository]] [[sh .S.Branch]]
+    git -C [[sh .Repository]] worktree add -q --no-track -b "$branch" "$PWD" origin/[[sh .S.Branch]]
 [[- if .S.Install]]
     [[.S.Install]]
 [[- end]]
-  timeout_ms: 600000
+[[- end]]
+  timeout_ms: [[.HookTimeout]]
 
 notifications:
   - kind: tracker_comment
@@ -88,13 +122,34 @@ questions:
 [[- if .Publishes]]
 
 publish:
-  branch: [[yaml .S.Branch]]
   target_state: [[yaml .Delivered]]
+[[- if .Places]]
+  # In the order they are pushed, each after the CI of the one before.
+  repositories:
+[[- range .Places]]
+    - path: [[yaml .Path]]
+      branch: [[yaml .Branch]]
+[[- if .ReadOnly]]
+      read_only: true
+[[- else]]
+      commands:
+[[- if .Install]]
+        - [[yaml .Install]]
+[[- end]]
+        - [[yaml .Checks]]
+[[- if $.Automatic]]
+      repository: [[yaml .CIRepository]]
+[[- end]]
+[[- end]]
+[[- end]]
+[[- else]]
+  branch: [[yaml .S.Branch]]
   commands:
 [[- if .S.Install]]
     - [[yaml .S.Install]]
 [[- end]]
     - [[yaml .S.Checks]]
+[[- end]]
   comment: [[yaml .S.Comment]]
 [[- if .S.Variables]]
   env:
@@ -105,7 +160,9 @@ publish:
 [[- if .Automatic]]
   automatic:
     ci: [[yaml .S.CI]]
+[[- if not .Places]]
     repository: [[yaml .S.CIRepository]]
+[[- end]]
 [[- if .S.CITokenCommand]]
     token_command: [[yaml .S.CITokenCommand]]
 [[- end]]
@@ -122,8 +179,22 @@ You are working alone on issue {{ .issue.identifier }}: {{ .issue.title }}
 Your earlier run on this issue ended with: {{ .park.statement }}
 {{ end }}{{ end }}
 
+[[if .Places -]]
+Work only in the current directory. It is not a repository: it holds these, each in its own folder, placed to each other as in the project:
+[[range .Places]]
+- [[prompt .Path]][[if .ReadOnly]] (read-only: use it to understand the others, and change nothing in it)[[end]]
+[[- end]]
+
+Decide which of them the issue concerns, and change every one it needs and no other. Read the instructions in AGENTS.md here, when there is one, and those of each repository you work in. Make the smallest change that completes the issue, keep the repositories consistent with each other, and run their tests. Nobody can answer you during the run. Do not commit or push: Sortie does it.
+
+Before you finish, this must pass in each repository that you changed:
+[[range .Places]][[if not .ReadOnly]]
+- in [[prompt .Path]]: [[prompt .Checks]]
+[[- end]][[end]]
+[[- else -]]
 Work only in the current directory. Read the repository's own instructions first, make the smallest change that completes the issue, and run its tests. Nobody can answer you during the run. Do not commit or push: Sortie does it.
-[[- if .S.Checks]]
+[[- end]]
+[[- if and .S.Checks (not .Places)]]
 
 Before you finish, this must pass: [[prompt .S.Checks]]
 [[- end]]
@@ -132,8 +203,8 @@ Before you finish, this must pass: [[prompt .S.Checks]]
 [[prompt .S.Instructions]]
 [[- end]]
 
-When everything is done, run: mkdir -p .sortie && echo needs-human-review > .sortie/status
+When everything is done, run[[if .Places]] in the directory you started in[[end]]: mkdir -p .sortie && echo needs-human-review > .sortie/status
 [[- if .Question]]
 
-If you need a business decision to continue, do not guess and change no files. Instead run mkdir -p .sortie, write `blocked` on the first line of .sortie/status and your question on the next lines, in the language of the issue, then stop.
+If you need a business decision to continue, do not guess and change no files. Instead run mkdir -p .sortie[[if .Places]] in the directory you started in[[end]], write `blocked` on the first line of .sortie/status and your question on the next lines, in the language of the issue, then stop.
 [[- end]]

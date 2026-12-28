@@ -5487,6 +5487,41 @@ publish:
 
 The workspace must be a local Git worktree with a branch of its own, for example one a `hooks.after_create` script made with `git worktree add -b`. Workspaces on SSH hosts are not supported.
 
+#### Several repositories
+
+When an issue can span several repositories, the workspace is a folder with one worktree per repository, and `repositories` takes the place of `branch`, `commands`, and `automatic.repository`:
+
+```yaml
+publish:
+  target_state: In Review
+  repositories:
+    - path: api
+      branch: staging
+      commands: [go test ./...]
+      repository: acme/api
+    - path: web
+      branch: staging
+      commands: [npm ci, npm test]
+      repository: acme/web
+    - path: docs
+      branch: main
+      read_only: true
+  automatic:
+    ci: github
+```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `path` | string | _(required)_ | Folder of the worktree in the workspace. No repository can contain another. |
+| `branch` | string | _(required)_ | As above, for this repository. |
+| `commands` | list of strings | _(required)_ | Checks, run in this repository. The others are next to it in the same places as in the workspace, with the work of the issue merged, so a path such as `../api/schema.json` works. Not allowed with `read_only`. |
+| `repository` | string | _(required with `automatic`)_ | `owner/name` at the CI provider. |
+| `read_only` | boolean | `false` | The agent can read it. Changes in it are a failure, and it is never pushed. |
+
+Only the repositories the issue changed are published. All of them are merged and checked before the first push. Then they are pushed in the order of the list, and with `automatic` each one waits for the CI of the one before. The issue moves when all have passed. After a failure or a restart, what is already on its branch is not pushed again.
+
+A push to several repositories cannot be undone as one. If the CI of the second fails, the first stays on its shared branch until the corrected work is published, so put first the repository that the others need, and make its change work without theirs.
+
 #### Automatic publish
 
 With an `automatic` block, an issue reaches `tracker.handoff_state` only after its work is on `branch` and CI passed there. Nobody approves the push.
@@ -5528,20 +5563,21 @@ publish:
 
 ### 4.7 `sortie ui` — Set Up and Switch On Projects
 
-`sortie ui [folder]` is a terminal interface for your projects. `sortie` alone opens it too, in a terminal and a folder without a `WORKFLOW.md`. Inside a Git repository it opens that project, or starts its setup when it has none. `sortie setup` is an earlier name of the same command.
+`sortie ui [folder]` is a terminal interface for your projects. `sortie` alone opens it too, in a terminal and a folder without a `WORKFLOW.md`. Inside a Git repository it opens that project, or starts its setup when it has none. A folder with several repositories in it can be a project too; see Repositories below. `sortie setup` is an earlier name of the same command.
 
 Use Continue and Back to navigate. Enter opens a searchable list on a choice, including state roles and models sorted by provider. Type to filter, Enter to select or Esc to cancel. On completion, Enter opens the summary and Esc exits. Start daemon previews eligible issues before confirmation; Stop daemon stops only this project. Both actions also use `s`.
 
 Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them after validation, using the tracker prefix for other boards. Saved settings take precedence. In Work, Active sprint supplies `sprint in openSprints()`; Custom accepts advanced JQL.
 
-**Sections.** A new project goes through six sections, and each can be changed later:
+**Sections.** A new project goes through seven sections, and each can be changed later:
 
 | Section | What it asks |
 | --- | --- |
 | Board | Tracker, site, project code, the email of the account when the tracker needs it, and the token. The variable that keeps the token is proposed. It offers the trackers whose adapter can list the states of a board. |
 | States | What Sortie does with each state of the board. |
 | Agent | Orchestrator and model, from the ones OpenCode reports, issues at once, and instructions for every agent. |
-| Work | Expert, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, checks, and project variables. |
+| Repositories | Which repositories an issue can change. For a single repository, press Continue. |
+| Work | Expert, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, checks, and project variables. With several repositories, the branch and the commands are asked for each in Repositories. |
 | Publish | `publish.automatic` with its CI, or `sortie publish` by hand. |
 | Hours | The [`schedule`](#214-schedule--working-hours) block. |
 
@@ -5561,7 +5597,24 @@ The interface only reads the tracker. A model you choose applies to the orchestr
 
 A project set up by an earlier version, which kept these variables in another file, is moved when you open it: the variables are copied to `.ia_agent_4_mcp_kbn/.env`, and a project that is on starts again. The old file stays as it is, and the interface names the variables you can remove from it.
 
-**A proposal from an agent.** For a new project, Agent comes before Work. On the first visit to Work, Sortie asks automatically using the selected model (or OpenCode’s choice for `build` if left blank). Use `ctrl+a` to ask again or when editing a saved project. This asks OpenCode for the shared branch, the install command, the checks, and, when the repository has none, a GitHub Actions workflow. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
+**Repositories.** An issue can change several repositories in one run. There are two ways to set that up:
+
+- Run `sortie` in the general folder that contains them. It does not have to be a repository. Sortie finds the repositories up to three folders deep and proposes `staging` as the branch when the repository has it, or else its main branch.
+- Run it in the main repository and choose **Add another folder** for one that is anywhere else on this computer.
+
+Enter opens a repository to set its use, shared branch, install command, checks, and CI repository. `u` and `d` change the order in which they are published. `x` takes an added folder off the list.
+
+| Use | What it means |
+| --- | --- |
+| editable | Agents change it when the issue needs it, and Sortie publishes it. |
+| read-only | Agents can read it. A change in it fails the publish. |
+| not used | Agents do not get it. |
+
+Each issue gets a folder with a worktree of every repository in use, placed to each other as on your computer, so a script that reads `../backend/schema.prisma` still finds it. An `AGENTS.md` in a general folder is copied there too. Publishing works as in [Several repositories](#several-repositories).
+
+A repository that appears later in the general folder is announced when you open the project, and is not used until you say so. While issues still have a workspace, the repositories in use cannot be changed, because those workspaces hold the old ones; the interface names them.
+
+**A proposal from an agent.** For a new project, Agent comes before Work. On the first visit to Work, or with several repositories the first time you open each editable one, Sortie asks automatically using the selected model (or OpenCode’s choice for `build` if left blank). Use `ctrl+a` to ask again or when editing a saved project. This asks OpenCode for the shared branch, the install command, the checks, and, when the repository has none, a GitHub Actions workflow. The agent has no tools. It receives the names of the tracked files and the content of the ones that describe the build, never the `.env`. Nothing changes until you accept.
 
 **Project variables.** Each issue is worked on in its own folder, and published from a temporary one, so a file next to your repository is not next to them. When a script or a Git hook needs such a file, or any other setting, give it a variable in the Work section:
 
@@ -5571,7 +5624,7 @@ SCHEMA_PATH=~/projects/backend/prisma/schema.prisma MODE="two words"
 
 The agent, the install command, the checks, and the Git hooks of the repository get these variables. Use full paths; only a `~/` at the start of a value is expanded. The values are saved in `project.json` and `WORKFLOW.md`, and the agent can read them, so do not put a production credential here. A change starts a project that is on again.
 
-**Files.** The settings are in the folder `.ia_agent_4_mcp_kbn` of the repository, which the interface adds to `.gitignore`:
+**Files.** The settings are in the folder `.ia_agent_4_mcp_kbn` of the repository or general folder. Inside Git, the interface adds it to `.gitignore`:
 
 | File | Content |
 | --- | --- |

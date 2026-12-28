@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- One issue can change several repositories. The new Repositories section of the interface finds the ones in a general folder, or adds one from anywhere on the computer, each with its own use, branch, commands, and CI. In a workflow, `publish.repositories` lists them; all are checked before the first push, and each push waits for the CI of the one before.
 - Project variables: the Work section of the interface takes variables that reach the agent, the install command, the checks, and the Git hooks of the repository, so a hook can find a file outside of the worktree. In a workflow, the new `publish.env` gives them to the checks and to Git.
 - Project setup now offers searchable choices, active sprint filtering, board defaults from the `.env` of the project folder, a completion screen and project-specific daemon controls.
 
@@ -26,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An issue whose workspace could not be prepared, for example because the install command failed, no longer fails every later try with "a branch named task/... already exists". Save a project again to renew its workflow.
 - Project setup keeps the tracker's variables in `.ia_agent_4_mcp_kbn/.env` and no longer reads or writes the `.env` of your application. A project set up before is moved when you open it, and its old file is left as it was.
 - Jira: states configured under the names a non-English account sees, such as `Tareas por hacer`, now find their issues. Jira searches built-in states only by their English name and reported no error, so those issues were never picked up.
 
