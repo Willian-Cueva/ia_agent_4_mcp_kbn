@@ -663,3 +663,43 @@ func TestNestedRepositories_TheOuterStaysWithAnInnerThatIsKept(t *testing.T) {
 		t.Errorf("the outer worktree is gone: %v", err)
 	}
 }
+
+func TestNestedRepositories_AKeptOneKeepsOnlyThoseAroundIt(t *testing.T) {
+	for _, test := range []struct {
+		name, late string
+		places     map[string]string
+		kept       string
+	}{
+		{"innermost of three", "docs", map[string]string{"api": "app", "web": "app/x", "docs": "app/x/y"}, "api web docs"},
+		{"sibling with a similar name", "web", map[string]string{"api": "app", "web": "app-b", "docs": "app/x"}, "web"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := newPlacedScene(t, test.places, func(block map[string]any) {
+				list := block["repositories"].([]any)
+				list[0].(map[string]any)["commands"] = []any{"true"}
+				list[1].(map[string]any)["commands"] = []any{"true"}
+				block["repositories"] = []any{list[1], list[2], list[0]}
+			})
+			m.write(m.tree("api"), "new.txt", "api\n")
+			m.write(m.tree("web"), "new.txt", "web\n")
+			m.ci["api"], m.ci["web"] = domain.CIStatusPassing, domain.CIStatusPassing
+			merge := m.next(m.push(""))
+			m.tracker.onWrite = func() { m.write(m.tree(test.late), "late.txt", "late\n") }
+			if err := m.publisher.Finish(t.Context(), m.tracker.issue, merge); err != nil {
+				t.Fatalf("Finish: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(m.tree(test.late), "late.txt")); err != nil {
+				t.Errorf("late work is gone: %v", err)
+			}
+			var kept []string
+			for _, name := range []string{"api", "web", "docs"} {
+				if _, err := os.Stat(filepath.Join(m.tree(name), "base.txt")); err == nil {
+					kept = append(kept, name)
+				}
+			}
+			if got := strings.Join(kept, " "); got != test.kept {
+				t.Errorf("kept %q, want %q", got, test.kept)
+			}
+		})
+	}
+}
