@@ -62,7 +62,8 @@ func adviseGuide(ctx context.Context, repos []string, current, model string) (Ad
 			if names.Len()+len(d.name) > guideNamesLimit {
 				break
 			}
-			names.WriteString(d.name + "\n")
+			names.WriteString(d.name)
+			names.WriteByte('\n')
 		}
 		text, err := askAgent(ctx, model, guideFilesPrompt+strings.ToValidUTF8(names.String(), ""))
 		if err != nil {
