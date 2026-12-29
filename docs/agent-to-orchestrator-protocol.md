@@ -112,7 +112,7 @@ The status token is case-sensitive. Implementations MUST NOT normalize case.
 
 ### 2.3 Recognized values (version 1)
 
-Version 1 defines three status tokens:
+Version 1 defines four status tokens:
 
 #### 2.3.1 `blocked`
 
@@ -139,7 +139,7 @@ Where `self_review.enabled` is set and the self-review phase's other gate condit
 
 #### 2.3.3 Common orchestrator response
 
-For all three recognized values, the orchestrator:
+For all recognized values, the orchestrator:
 
 1. Completes the current turn normally (does not abort mid-turn).
 2. Breaks the turn loop (no further continuation turns in this worker run).
@@ -161,11 +161,11 @@ For `needs-human-review` and a stood `no-change-needed` declaration, after the o
 
 The orchestrator reads the status file once, after the turn completes (Section 3.1). The file's contents at the moment of that read determine the signal. If the agent writes `blocked` early in the turn and later deletes the file or overwrites it with an empty string before the turn ends, the orchestrator sees the final state (absent or empty) and proceeds with default behavior. Conversely, if the agent writes `blocked` as its last action in the turn, that value is what the orchestrator reads.
 
-#### 2.3.5 In-phase meaning of the three values
+#### 2.3.5 In-phase meaning of the values
 
-The self-review phase reads `.sortie/status` again after each review turn and each fix turn (Section 3.1). Inside the phase the three values diverge from their meaning outside it.
+The self-review phase reads `.sortie/status` again after each review turn and each fix turn (Section 3.1). Inside the phase the values diverge from their meaning outside it.
 
-`blocked` aborts the phase. The iteration in progress is recorded as aborted, naming the signal, and the run proceeds to its exit as if the phase had produced this outcome directly: the run ends as a blocked soft stop whichever of the admissions (Section 2.3.2, Section 2.3.6) brought it into the phase. It is consumed at the same point and on the same terms as `needs-human-review` and `no-change-needed`: the file is removed before the phase acts on the value, so the abort is not visible to a later reader of the file.
+`blocked` aborts the phase, and so does `incomplete`, which the run then ends on. The iteration in progress is recorded as aborted, naming the signal, and the run proceeds to its exit as if the phase had produced this outcome directly: the run ends as a blocked soft stop whichever of the admissions (Section 2.3.2, Section 2.3.6) brought it into the phase. It is consumed at the same point and on the same terms as `needs-human-review` and `no-change-needed`: the file is removed before the phase acts on the value, so the abort is not visible to a later reader of the file.
 
 `needs-human-review` does not end the phase. It is consumed on the same terms as the value that admitted the run: the file is removed, and the iteration continues exactly as if the file had been absent. Written during a review turn, the verdict file, not the status file, decides what the iteration does next. Written during a fix turn, the loop proceeds to re-verification, where the next verification commands and review turn decide whether the fix holds. An agent that restates `needs-human-review` on every fix turn does not extend the phase past `self_review.max_iterations`; the cap still bounds it.
 
@@ -180,6 +180,14 @@ The agent has determined that the requested outcome already held before it began
 The self-review phase's verification commands and review turn are what can falsify this declaration. The declaration stands only where the phase confirms it: exactly one recorded iteration, ending on a `pass` verdict, with no verification result failing. A phase that ran no verification command still confirms, because `self_review.verification_commands` is optional and an absent check is not a falsification. Any other phase outcome, including a fix turn that produced a second iteration, retracts the declaration: the orchestrator clears it to the empty string and the run continues on the ordinary path, exactly as if the run had exhausted its turn budget with no status file written.
 
 Where the declaration stands, it is treated as positive evidence under `tracker.handoff_evidence`: no absence verdict is computed, the run is recorded as `succeeded`, no session-failure comment is written, no continuation retry is scheduled, the consecutive-absence count is not advanced, that count is reset, and a park held for consecutive absences is released. The transition target is `tracker.no_change_state` where that field is configured, and `tracker.handoff_state` otherwise; where no handoff path applies (Section 3.6), the declaration changes no issue state. On a rule that carries `next`, a stood declaration hops like any other successful run and selects `tracker.no_change_state` only when the hop is not made; the next stage's template learns of the declaration from `stage.previous_outcome`, which is `no_change`. A terminal tracker state observed at exit keeps its own meaning and is not affected by this value (Section 2.3.2).
+
+#### 2.3.7 `incomplete`
+
+The agent did part of the work, and something the task asks for is still missing or does not work. Typical causes include: a step needs access or a tool the agent does not have, a check the work itself broke still fails, or the run must stop before the last part is done.
+
+**Orchestrator behavior:** The same as `blocked` (Section 2.3.1), at a coding turn and inside the self-review phase (Section 2.3.5) alike: the run ends, nothing is handed off, hopped, or published, and, where the dispatch drives issue state, the issue is parked. Two things differ. The park carries the reason `agent_incomplete` and shows the statement, which says what is missing. And the statement is never a question: with `questions` configured, the issue takes the parking label like any other park, and nothing reaches the expert. Wherever this document says what `blocked` does to the turn loop, the phase, the status file, the handoff, or the retry, it holds for `incomplete` as well.
+
+An agent MUST NOT report unfinished work as `needs-human-review`: that value says the work is complete, and the orchestrator may publish it.
 
 ### 2.4 Absent file
 
@@ -215,7 +223,7 @@ The orchestrator keeps the statement that belongs to the status token that ends 
 | Read | Statement |
 |---|---|
 | After a coding turn, recognized token | Kept with the token |
-| After a review turn or a fix turn inside the self-review phase, token `blocked` | Kept, replacing any statement already kept |
+| After a review turn or a fix turn inside the self-review phase, token `blocked` or `incomplete` | Kept, replacing any statement already kept |
 | After a review turn or a fix turn inside the self-review phase, token `needs-human-review` or `no-change-needed` | Discarded with the consumed token (Section 2.3.5) |
 | Retraction of a `no-change-needed` declaration (Section 2.3.6) | Cleared with the token |
 
@@ -243,9 +251,9 @@ An absent statement is the same as a status file that holds only the token. A on
 
 #### 2.7.4 Where the reason goes
 
-The orchestrator publishes the statement with the `session.stopped` event, which a soft stop on any of the three recognized values produces unless the orchestrator withholds a `needs-human-review` handoff, and stores the same text with the run, where the run row of the HTTP API serves it, a withheld `needs-human-review` run included, and the dashboard shows the statement beside the run on the issue page, the session view, and History. Notifications carry it as follows:
+The orchestrator publishes the statement with the `session.stopped` event, which a soft stop on any of the recognized values produces unless the orchestrator withholds a `needs-human-review` handoff, and stores the same text with the run, where the run row of the HTTP API serves it, a withheld `needs-human-review` run included, and the dashboard shows the statement beside the run on the issue page, the session view, and History. Notifications carry it as follows:
 
-- **Tracker comment.** When a `notifications` entry of kind `tracker_comment` lists `session.stopped`, or the deprecated `tracker.comments.on_completion` setting is on, the stop comment carries the statement after Sortie's own text and a blank line: the comment that accompanies the park for `blocked`, and the completion comment for `no-change-needed` and `needs-human-review`. Sortie's own text never changes. A template the entry holds for `session.stopped` replaces that text and places the statement where it says ([architecture Section 10.4.8](architecture/10-agent-adapter-contract.md#1048-notification-templates)).
+- **Tracker comment.** When a `notifications` entry of kind `tracker_comment` lists `session.stopped`, or the deprecated `tracker.comments.on_completion` setting is on, the stop comment carries the statement after Sortie's own text and a blank line: the comment that accompanies the park for `blocked` and `incomplete`, and the completion comment for `no-change-needed` and `needs-human-review`. Sortie's own text never changes. A template the entry holds for `session.stopped` replaces that text and places the statement where it says ([architecture Section 10.4.8](architecture/10-agent-adapter-contract.md#1048-notification-templates)).
 - **Slack, Telegram, Discord, and webhook.** Every Slack, Telegram, Discord, or webhook entry that lists `session.stopped` receives the statement. Slack, Telegram, and Discord append it after the body as written, unless the entry holds a template for `session.stopped`, which places it where it says; the webhook carries it in the `agent_text` key.
 
 A `session.failed` event never carries a statement, including a `needs-human-review` run whose handoff evidence withheld the transition. Neither does an `agent.message` notification.
@@ -284,7 +292,7 @@ while true:
 
     // --- STATUS FILE READ POINT ---
     status = read_sortie_status(workspace.path)
-    if status in ["blocked", "needs-human-review", "no-change-needed"]:
+    if status in ["blocked", "incomplete", "needs-human-review", "no-change-needed"]:
         pending_reason = status
         break    // leaves the turn loop; the phase and teardown follow below
     // --- END STATUS FILE READ ---
@@ -292,7 +300,7 @@ while true:
     refreshed_issue = tracker.fetch_issue_states_by_ids([issue.id])
     ...
 
-// --- LOOP LEFT: pending_reason may be "", "blocked", "needs-human-review", or "no-change-needed" ---
+// --- LOOP LEFT: pending_reason may be "", "blocked", "incomplete", "needs-human-review", or "no-change-needed" ---
 // See architecture Section 16.5 for the self-review admission gate and the
 // consumption of .sortie/status on entry (Section 3.4).
 stop_session()
@@ -362,9 +370,9 @@ function pre_dispatch_cleanup(workspace_path):
 
 The orchestrator applies this same removal at three further points during a run. On admission to the self-review phase (Section 2.3.2), the file is removed for the recognized status value that admitted the run, immediately before the phase's first review turn, so the phase's own first read does not observe the value that admitted it. Inside the phase, the file is removed again after each review turn and after each fix turn, whenever the value read there is recognized (Section 2.3.5). Every one of these removals applies the same rejection and the same tolerance of failure as the pre-dispatch removal; a failed removal does not prevent the phase from running and does not change the run's exit.
 
-The table below states, for each point at which the orchestrator reads or removes the file, whether it removes the file for each of the three recognized values and for the unrecognized-or-absent case:
+The table below states, for each point at which the orchestrator reads or removes the file, whether it removes the file for each of the recognized values and for the unrecognized-or-absent case:
 
-| Point | `blocked` | `needs-human-review` | `no-change-needed` | Unrecognized or absent |
+| Point | `blocked`, `incomplete` | `needs-human-review` | `no-change-needed` | Unrecognized or absent |
 |---|---|---|---|---|
 | Pre-dispatch cleanup | Removed | Removed | Removed | Removed |
 | Read after a coding turn | Not removed | Not removed | Not removed | Not removed |
@@ -374,7 +382,7 @@ The table below states, for each point at which the orchestrator reads or remove
 
 The rule behind this table is a property of the point, not of the value read: whether a point removes the file MUST NOT depend on which recognized value was read there, only on whether the value is recognized at all. The self-review phase's two reads consume because the point reads again: a recognized value read after a review turn or a fix turn is, in the general case, followed by a further read inside the same phase, and that later read must not re-observe a value the phase has already acted on. This reasoning holds for the in-phase `blocked` case too, even though the branch that handles `blocked` ends the phase and reads nothing further; the point still consumes, because the answer belongs to the point and not to the value the branch happened to receive. The read after a coding turn has no later read behind it, except through the admission to the self-review phase, and that case is already covered by the admission removal. The pre-dispatch cleanup stands outside this reasoning: it precedes every read of the run and exists to stop one run's value from reaching the next, rather than to protect a later read within the same run. The difference between the phase's reads and the coding-turn read is therefore a deliberate boundary stated here, not an artifact of where a removal call happens to appear in the code.
 
-Because the rule is stated over the five points above and over whether a value is recognized, rather than over the values `blocked`, `needs-human-review`, and `no-change-needed` themselves, a status value a later protocol version adds inherits each point's answer with no further edit to this section: consumed at the two in-phase reads, and left in place at the read after a coding turn. What the self-review phase does with such a value once it has consumed it is a separate question, settled by whichever section defines the value.
+Because the rule is stated over the five points above and over whether a value is recognized, rather than over the values `blocked`, `incomplete`, `needs-human-review`, and `no-change-needed` themselves, a status value a later protocol version adds inherits each point's answer with no further edit to this section: consumed at the two in-phase reads, and left in place at the read after a coding turn. What the self-review phase does with such a value once it has consumed it is a separate question, settled by whichever section defines the value.
 
 ### 3.5 Idempotency
 
@@ -402,11 +410,11 @@ The `.sortie/status` file protocol and the `tracker.handoff_state` configuration
 |---|---|---|---|
 | `needs-human-review` | Normal | Performed (if configured, issue is active, and the dispatch drives issue state), or replaced by the stage hop where the run's rule carries `next` and the hop is made | Suppressed |
 | `no-change-needed`, stood | Normal | Performed to `tracker.no_change_state`, or `tracker.handoff_state` where that field is unset (if configured, issue is active, and the dispatch drives issue state), or replaced by the stage hop where the run's rule carries `next` and the hop is made | Suppressed |
-| `blocked` | Normal | Skipped; issue parked instead where the dispatch drives issue state | Suppressed |
+| `blocked`, `incomplete` | Normal | Skipped; issue parked instead where the dispatch drives issue state | Suppressed |
 | absent or unrecognized | Normal | Performed (if configured, issue is active, and the dispatch drives issue state), or replaced by the stage hop where the run's rule carries `next` and the hop is made | Depends on handoff result |
 | (any) | Error | Skipped | Standard error retry |
 
-A stage hop replaces the handoff transition with a stage label write. A hop is made only where the same conditions that select the handoff transition hold, the run's rule carries `next`, the consecutive hop count is below `dispatch.max_consecutive_hops`, and the label add succeeds. A made hop writes no tracker state, leaves the issue in its active state, releases the claim, and seeds no reaction; the poll tick then dispatches the next stage on a fresh session. Where the hop is not made, the row's handoff transition applies unchanged. A `blocked` exit and an error exit never hop.
+A stage hop replaces the handoff transition with a stage label write. A hop is made only where the same conditions that select the handoff transition hold, the run's rule carries `next`, the consecutive hop count is below `dispatch.max_consecutive_hops`, and the label add succeeds. A made hop writes no tracker state, leaves the issue in its active state, releases the claim, and seeds no reaction; the poll tick then dispatches the next stage on a fresh session. Where the hop is not made, the row's handoff transition applies unchanged. A `blocked` or `incomplete` exit and an error exit never hop.
 
 The parking label the orchestrator applies on a `blocked` park is a non-state write: it marks the issue without transitioning it, the same way the handoff transition moves the issue's state without touching any label.
 
@@ -414,7 +422,7 @@ The `needs-human-review` row is additionally subject to the run's `tracker.hando
 
 The semantic distinction drives the difference: `blocked` means the agent cannot proceed, so there is no completed work to hand off. `needs-human-review` means the agent completed its work and the issue should move to a review state in the tracker. `no-change-needed` means the requested outcome already held and the agent changed nothing, so the issue moves to whichever state the operator configured for that conclusion.
 
-All three values suppress continuation retries and release the issue claim.
+All values suppress continuation retries and release the issue claim.
 
 When a `handoff_state` is configured and the agent writes `blocked`, the orchestrator skips the handoff transition entirely. The issue remains in its current tracker state. This is correct: blocked work should not advance in the tracker.
 
@@ -453,7 +461,7 @@ If you determine that you cannot make further progress on this task without huma
 intervention, or if your work is complete and requires human review, or if you
 determine that the requested outcome already held and you changed nothing, signal
 the orchestrator by running the following, replacing STATUS with exactly one of
-the three values below:
+the four values below:
 
     mkdir -p .sortie && echo "STATUS" > .sortie/status
 
@@ -463,9 +471,13 @@ already held before you started and you made no change to reach it. Do not write
 "no-change-needed" if you performed any work. Do not write this file during normal
 productive work.
 
+Use "incomplete" when you did part of the work and something the task asks for is
+still missing or does not work. Never report such work as "needs-human-review":
+Sortie may publish it as finished.
+
 Give your reason on the lines after the value: for "blocked", what you need from a
-person; for "no-change-needed", why nothing had to change; for
-"needs-human-review", what the reviewer should check. For example:
+person; for "incomplete", what is still missing; for "no-change-needed", why nothing
+had to change; for "needs-human-review", what the reviewer should check. For example:
 
     mkdir -p .sortie && printf '%s\n' "blocked" "The ticket asks for both soft and hard delete of invoices." "Which one should the API expose?" > .sortie/status
 
@@ -541,7 +553,7 @@ The protocol's design aligns with several principles from the distributed system
 
 ### 6.1 Version identification
 
-This document specifies version 1.1 of the protocol. Version 1.1 gives the lines after the first the meaning of a statement (Section 2.7) and leaves the status vocabulary of version 1 unchanged. The protocol version is implicit in the set of recognized status tokens and the lines the reader gives meaning to. There is no explicit version field in the file format.
+This document specifies version 1.2 of the protocol. Version 1.1 gave the lines after the first the meaning of a statement (Section 2.7). Version 1.2 adds the status token `incomplete` (Section 2.3.7). The protocol version is implicit in the set of recognized status tokens and the lines the reader gives meaning to. There is no explicit version field in the file format.
 
 ### 6.2 Evolution rules
 
@@ -549,7 +561,7 @@ The following rules govern protocol evolution:
 
 1. **New values MAY be added** in future versions. Each new value must be accompanied by a specification of the orchestrator's behavioral response.
 
-2. **Existing values MUST NOT change meaning.** The semantics of `blocked`, `needs-human-review`, and `no-change-needed` as defined in Section 2.3 are permanent. This permanence covers what each value states about the agent's assessment of the work; it does not fix the orchestrator's scheduling response to a value, which Section 2.3.2 and Section 2.3.6 document as configuration-dependent.
+2. **Existing values MUST NOT change meaning.** The semantics of `blocked`, `incomplete`, `needs-human-review`, and `no-change-needed` as defined in Section 2.3 are permanent. This permanence covers what each value states about the agent's assessment of the work; it does not fix the orchestrator's scheduling response to a value, which Section 2.3.2 and Section 2.3.6 document as configuration-dependent.
 
 3. **Values MUST NOT be removed.** An orchestrator must recognize all values from all previous protocol versions.
 
@@ -637,14 +649,14 @@ Operators can inspect the current status signal for any workspace:
 cat /path/to/workspace/.sortie/status
 ```
 
-A missing file or empty output means one of two things: the agent has written nothing since the file was last removed, or the orchestrator has already consumed a recognized value the agent wrote (Section 3.4). The presence of `blocked`, `needs-human-review`, or `no-change-needed` indicates the agent's last assessment, not yet acted on by the orchestrator.
+A missing file or empty output means one of two things: the agent has written nothing since the file was last removed, or the orchestrator has already consumed a recognized value the agent wrote (Section 3.4). The presence of `blocked`, `incomplete`, `needs-human-review`, or `no-change-needed` indicates the agent's last assessment, not yet acted on by the orchestrator.
 
 ## 9. Conformance
 
 An implementation conforms to this specification if it satisfies all of the following:
 
 1. The orchestrator reads `.sortie/status` after each completed turn, before the retry decision, and again after each review turn and each fix turn inside the self-review phase per Section 2.3.5.
-2. The orchestrator recognizes `blocked`, `needs-human-review`, and `no-change-needed` per Section 2.3.
+2. The orchestrator recognizes `blocked`, `incomplete`, `needs-human-review`, and `no-change-needed` per Section 2.3.
 3. The orchestrator ignores unrecognized values per Section 2.5.
 4. The orchestrator handles read errors per Section 2.6.
 5. The orchestrator deletes `.sortie/status` at four points: before each new dispatch; at the moment it acts on a recognized value that admits the run to the self-review phase; after each review turn inside the phase, when the value read is recognized; and after each fix turn inside the phase, when the value read is recognized. All four are per Section 3.4.

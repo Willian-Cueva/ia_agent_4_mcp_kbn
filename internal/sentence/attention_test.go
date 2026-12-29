@@ -313,6 +313,13 @@ func TestAttentionTexts(t *testing.T) {
 			"The workspace could not be prepared, and trying again does not help: the branch is taken. Sortie parked the issue under the label `needs-human`.",
 			"Clears when a poll tick finds `needs-human` removed from the issue.",
 		}},
+		{"agent_incomplete park", parkedInput(func(r *orchestrator.SnapshotParkedEntry) {
+			r.Reason, r.Missing = "agent_incomplete", "The export is missing."
+		}), nil, texts{
+			"Parked: the work is incomplete",
+			"The agent says that its work is incomplete, so Sortie did not publish it or hand it off: The export is missing. Sortie parked the issue under the label `needs-human`.",
+			"Clears when a poll tick finds `needs-human` removed from the issue.",
+		}},
 		{"token hold with a lower-bound spend", budgetInput(func(r *orchestrator.SnapshotBudgetEntry) {
 			r.IssueID, r.Reason, r.UsedTokens, r.BudgetTokens = "id-651", "token_budget", new(int64(2_020_000)), 2_000_000
 			r.UnmeasuredSessions, r.StoppedInFlight = new(1), new(1)

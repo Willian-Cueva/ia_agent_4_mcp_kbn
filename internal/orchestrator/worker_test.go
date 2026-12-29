@@ -7111,6 +7111,17 @@ func TestRunWorkerAttempt_CompletionSignalEntersSelfReview(t *testing.T) {
 func TestRunWorkerAttempt_BlockedSignalSkipsSelfReview(t *testing.T) {
 	t.Parallel()
 
+	for _, status := range []string{"blocked", "incomplete"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			testUnfinishedSignalSkipsSelfReview(t, status)
+		})
+	}
+}
+
+func testUnfinishedSignalSkipsSelfReview(t *testing.T, status string) {
+	t.Helper()
+
 	tmpDir := t.TempDir()
 	cfg := defaultWorkerConfig(tmpDir)
 	cfg.Agent.MaxTurns = 5
@@ -7130,7 +7141,7 @@ func TestRunWorkerAttempt_BlockedSignalSkipsSelfReview(t *testing.T) {
 		AgentAdapter: &mockAgentAdapter{
 			startSessionFn: startFn,
 			runTurnFn: func(_ context.Context, session domain.Session, _ domain.RunTurnParams) (domain.TurnResult, error) {
-				writeStatusFile(t, wsPath(), "blocked")
+				writeStatusFile(t, wsPath(), status)
 				return domain.TurnResult{SessionID: session.ID, ExitReason: domain.EventTurnCompleted}, nil
 			},
 		},
@@ -7145,16 +7156,16 @@ func TestRunWorkerAttempt_BlockedSignalSkipsSelfReview(t *testing.T) {
 	result := ec.waitResult(t)
 
 	if result.ReviewMetadata != nil {
-		t.Error("ReviewMetadata != nil, want nil (blocked must never enter the phase)")
+		t.Error("ReviewMetadata != nil, want nil (unfinished work must never enter the phase)")
 	}
-	if result.SoftStopReason != "blocked" {
-		t.Errorf("SoftStopReason = %q, want %q", result.SoftStopReason, "blocked")
+	if result.SoftStopReason != status {
+		t.Errorf("SoftStopReason = %q, want %q", result.SoftStopReason, status)
 	}
 	if result.TurnsCompleted != 1 {
 		t.Errorf("TurnsCompleted = %d, want 1", result.TurnsCompleted)
 	}
 	if got := tracker.fetchStatesCalls.Load(); got != 0 {
-		t.Errorf("FetchIssueStatesByIDs called %d times, want 0 (no per-turn refresh on a blocked signal)", got)
+		t.Errorf("FetchIssueStatesByIDs called %d times, want 0 (no per-turn refresh on this signal)", got)
 	}
 
 	statusPath := filepath.Join(result.WorkspacePath, ".sortie", "status")
@@ -7162,8 +7173,8 @@ func TestRunWorkerAttempt_BlockedSignalSkipsSelfReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading %q: %v", statusPath, err)
 	}
-	if strings.TrimSpace(string(data)) != "blocked" {
-		t.Errorf("status file content = %q, want %q", strings.TrimSpace(string(data)), "blocked")
+	if strings.TrimSpace(string(data)) != status {
+		t.Errorf("status file content = %q, want %q", strings.TrimSpace(string(data)), status)
 	}
 }
 

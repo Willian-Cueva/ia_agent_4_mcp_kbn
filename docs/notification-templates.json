@@ -168,7 +168,8 @@
           "values": [
             "blocked",
             "needs-human-review",
-            "no-change-needed"
+            "no-change-needed",
+            "incomplete"
           ],
           "description": "The soft stop the agent signaled"
         },

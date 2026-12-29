@@ -228,6 +228,8 @@ Before you finish, this must pass: [[prompt .S.Checks]]
 [[- end]]
 
 When everything is done, run[[if .Places]] in the directory you started in[[end]]: mkdir -p .sortie && echo needs-human-review > .sortie/status
+
+If you must stop while something the issue asks for is still missing or does not work, write `incomplete` on the first line of that file instead, and what is missing on the next lines. Never write needs-human-review for unfinished work: it would be published as finished.
 [[- if and .Question .S.MinorDoubts]]
 
 Settle small technical doubts yourself when the choice is easy to undo, following what the project already does, and do not ask about them. When you finish, write each decision you took that way, and why, on the lines after needs-human-review in .sortie/status.

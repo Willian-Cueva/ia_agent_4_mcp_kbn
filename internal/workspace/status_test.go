@@ -98,6 +98,13 @@ func TestReadStatusFile(t *testing.T) {
 			want: StatusNoChangeNeeded,
 		},
 		{
+			name: "incomplete",
+			setup: func(t *testing.T, wsPath string) {
+				writeStatusFile(t, wsPath, []byte("incomplete\nThe export is missing.\n"))
+			},
+			want: StatusIncomplete,
+		},
+		{
 			name: "wrong case No-Change-Needed",
 			setup: func(t *testing.T, wsPath string) {
 				writeStatusFile(t, wsPath, []byte("No-Change-Needed\n"))

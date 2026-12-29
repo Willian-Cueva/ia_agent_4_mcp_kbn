@@ -1439,11 +1439,22 @@ func TestSelfReviewLoop_CancelledDuringTurnFailureLogging(t *testing.T) {
 func TestSelfReviewLoop_StatusBlocked(t *testing.T) {
 	t.Parallel()
 
+	for _, status := range []string{"blocked", "incomplete"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			testSelfReviewEndsOnStatus(t, status)
+		})
+	}
+}
+
+func testSelfReviewEndsOnStatus(t *testing.T, status string) {
+	t.Helper()
+
 	wsPath := t.TempDir()
 	turns := 0
 
-	// Adapter writes "blocked" status signal during the first review turn.
-	adapter := &statusWriterAdapter{wsPath: wsPath, status: "blocked"}
+	// Adapter writes the status signal during the first review turn.
+	adapter := &statusWriterAdapter{wsPath: wsPath, status: status}
 
 	meta, _, cancelledAtEnding, _ := runSelfReviewLoop(context.Background(), RunSelfReviewParams{
 		Session:        domain.Session{ID: "sess"},
@@ -1458,7 +1469,7 @@ func TestSelfReviewLoop_StatusBlocked(t *testing.T) {
 	})
 
 	if cancelledAtEnding {
-		t.Error("cancelledAtEnding = true, want false: a blocked signal ended the phase on its own")
+		t.Error("cancelledAtEnding = true, want false: the signal ended the phase on its own")
 	}
 
 	// TurnsCompleted increments because the turn itself succeeded even though

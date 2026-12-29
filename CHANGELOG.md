@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- An agent that leaves work unfinished says so by writing `incomplete` to `.sortie/status`, with what is missing on the next lines. Sortie does not publish that work or move the issue: it stops it under the parking label and shows what is missing in the interface and the dashboard, never to the expert. Before, the only words an agent had were "blocked" and "ready for review", and work it called unfinished could be published.
 - Each project chooses who answers the questions of its agents. **Review first** holds a business question until you approve, edit, answer, or reject it in the interface, **Send directly** sends it to the expert at once, and both keep technical questions for you alone; **I answer everything** is for a project without a separate expert. In a workflow, the new `questions.mode` takes `review`, `direct`, or `owner`. Existing projects keep sending every question to their expert until you choose.
 - The interface has a **Questions** section, with the number that wait for you in sight from the first screen, and an **Issues** section that shows every issue by what happens to it: at work, waiting for an answer, publishing, stopped, not started, or finished.
 - An agent can settle small technical doubts that are easy to undo by itself and note what it decided, with **Small technical doubts** in the Work section.

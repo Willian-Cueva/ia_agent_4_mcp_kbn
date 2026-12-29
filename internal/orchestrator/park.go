@@ -15,11 +15,12 @@ import (
 // Park reason and unpark trigger values, shared by both parking triggers
 // and by every release path.
 const (
-	parkReasonAgentBlocked   = "agent_blocked"
-	parkReasonHandoffAbsence = "handoff_absence"
-	parkReasonPublishing     = "publishing"     // finished work waits for its publish, not for a person
-	parkReasonPublishFailed  = "publish_failed" // the publish needs a person
-	parkReasonSetupBlocked   = "setup_blocked"  // a hook said that a person has to act first
+	parkReasonAgentBlocked    = "agent_blocked"
+	parkReasonAgentIncomplete = "agent_incomplete" // the agent says that something is still missing
+	parkReasonHandoffAbsence  = "handoff_absence"
+	parkReasonPublishing      = "publishing"     // finished work waits for its publish, not for a person
+	parkReasonPublishFailed   = "publish_failed" // the publish needs a person
+	parkReasonSetupBlocked    = "setup_blocked"  // a hook said that a person has to act first
 
 	unparkTriggerStateChanged     = "state_changed"
 	unparkTriggerLabelRemoved     = "label_removed"

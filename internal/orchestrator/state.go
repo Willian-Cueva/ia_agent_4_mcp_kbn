@@ -1101,7 +1101,7 @@ type ParkedEntry struct {
 	// read for the park; the zero value holds no read. Its State is never
 	// served: ParkedState is.
 	IssueIdentity IssueIdentity
-	Reason        string // "agent_blocked", "handoff_absence", "publishing", "publish_failed", or "setup_blocked"
+	Reason        string // "agent_blocked", "agent_incomplete", "handoff_absence", "publishing", "publish_failed", or "setup_blocked"
 	ParkedState   string // tracker state observed at park time; empty when unobserved
 	Label         string // parking label the orchestrator applied
 	LabelApplied  bool
@@ -1911,6 +1911,7 @@ type SnapshotParkedEntry struct {
 	Label        string    `json:"label"`
 	LabelApplied bool      `json:"label_applied"`
 	SetupError   string    `json:"setup_error,omitempty"` // what a hook said a person has to resolve
+	Missing      string    `json:"missing,omitempty"`     // what the agent said its work still lacks
 	ParkedAt     time.Time `json:"parked_at"`
 	ChainID      string    `json:"-"`
 
@@ -2473,9 +2474,12 @@ func captureSnapshot(state *State) *snapshotCapture {
 	parked := make([]SnapshotParkedEntry, 0, len(state.Parked))
 	for id, entry := range state.Parked {
 		identity := maskedIdentity(entry.IssueIdentity)
-		setupError := ""
-		if entry.Reason == parkReasonSetupBlocked {
+		setupError, missing := "", ""
+		switch entry.Reason {
+		case parkReasonSetupBlocked:
 			setupError = redact.Mask(entry.Statement)
+		case parkReasonAgentIncomplete:
+			missing = redact.Mask(entry.Statement)
 		}
 		parked = append(parked, SnapshotParkedEntry{
 			IssueID:      id,
@@ -2491,6 +2495,7 @@ func captureSnapshot(state *State) *snapshotCapture {
 			Label:        entry.Label,
 			LabelApplied: entry.LabelApplied,
 			SetupError:   setupError,
+			Missing:      missing,
 			ParkedAt:     entry.ParkedAt,
 			ChainID:      entry.StageLineage.ChainID,
 

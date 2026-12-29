@@ -166,7 +166,7 @@ var contractEvents = []contractEvent{
 	{event: domain.EventSessionCompleted, values: []contractValue{vElapsed, vTurns, vRetry}},
 	{event: domain.EventSessionStopped, values: []contractValue{
 		vElapsed, vTurns,
-		closedStr("stop_reason", "The soft stop the agent signaled", "blocked", "needs-human-review", "no-change-needed"),
+		closedStr("stop_reason", "The soft stop the agent signaled", "blocked", "needs-human-review", "no-change-needed", "incomplete"),
 		vAgentTextBody,
 	}},
 	{event: domain.EventSessionFailed, values: []contractValue{

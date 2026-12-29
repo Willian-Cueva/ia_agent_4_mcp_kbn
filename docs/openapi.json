@@ -3427,6 +3427,9 @@
           "label_applied": {
             "type": "boolean"
           },
+          "missing": {
+            "type": "string"
+          },
           "parked_at": {
             "format": "date-time",
             "type": "string"

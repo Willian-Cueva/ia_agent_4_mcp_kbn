@@ -16,8 +16,8 @@ const DefaultContinuationPrompt = "Continue working on this task. Review the cur
 // RuntimeStatusSuffix is a fixed instruction string appended to the agent
 // prompt on the first turn of each worker run. It informs the agent of
 // the A2O status-signaling protocol for reporting blocked,
-// needs-human-review, or no-change-needed status via the .sortie/status
-// file, and asks it to give its reason on the lines after the value.
+// incomplete, needs-human-review, or no-change-needed status via the
+// .sortie/status file, and asks it to give its reason on the lines after the value.
 //
 // Continuation turns omit this suffix because the instruction persists
 // in the agent's conversation history from turn 1.
@@ -27,7 +27,7 @@ If you determine that you cannot make further progress on this task without huma
 intervention, or if your work is complete and requires human review, or if you
 determine that the requested outcome already held and you changed nothing, signal
 the orchestrator by running the following, replacing STATUS with exactly one of
-the three values below:
+the four values below:
 
     mkdir -p .sortie && echo "STATUS" > .sortie/status
 
@@ -37,9 +37,13 @@ already held before you started and you made no change to reach it. Do not write
 "no-change-needed" if you performed any work. Do not write this file during normal
 productive work.
 
+Use "incomplete" when you did part of the work and something the task asks for is
+still missing or does not work. Never report such work as "needs-human-review":
+Sortie may publish it as finished.
+
 Give your reason on the lines after the value: for "blocked", what you need from a
-person; for "no-change-needed", why nothing had to change; for
-"needs-human-review", what the reviewer should check. For example:
+person; for "incomplete", what is still missing; for "no-change-needed", why nothing
+had to change; for "needs-human-review", what the reviewer should check. For example:
 
     mkdir -p .sortie && printf '%s\n' "blocked" "The ticket asks for both soft and hard delete of invoices." "Which one should the API expose?" > .sortie/status
 

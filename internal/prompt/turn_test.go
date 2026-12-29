@@ -15,7 +15,7 @@ const originalStatusSuffix = `If you determine that you cannot make further prog
 intervention, or if your work is complete and requires human review, or if you
 determine that the requested outcome already held and you changed nothing, signal
 the orchestrator by running the following, replacing STATUS with exactly one of
-the three values below:
+the four values below:
 
     mkdir -p .sortie && echo "STATUS" > .sortie/status
 
@@ -28,7 +28,7 @@ productive work.`
 func TestRuntimeStatusSuffixContent(t *testing.T) {
 	t.Parallel()
 
-	for _, want := range []string{"blocked", "needs-human-review", "no-change-needed"} {
+	for _, want := range []string{"blocked", "incomplete", "needs-human-review", "no-change-needed"} {
 		if !strings.Contains(RuntimeStatusSuffix, want) {
 			t.Errorf("RuntimeStatusSuffix missing substring %q:\n%s", want, RuntimeStatusSuffix)
 		}
@@ -62,7 +62,7 @@ func TestRuntimeStatusSuffixContent(t *testing.T) {
 
 	// An agent that copies the placeholder command verbatim would signal a
 	// value its run did not reach, and a hardcoded "blocked" parks the issue.
-	for _, v := range []string{"blocked", "needs-human-review", "no-change-needed"} {
+	for _, v := range []string{"blocked", "incomplete", "needs-human-review", "no-change-needed"} {
 		if strings.Contains(writeExamples[0], v) {
 			t.Errorf("placeholder write example %q hardcodes recognized status %q", writeExamples[0], v)
 		}

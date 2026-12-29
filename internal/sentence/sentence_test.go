@@ -161,6 +161,13 @@ func TestFor(t *testing.T) {
 			"Parked: the workspace could not be prepared, and trying again does not help: The branch is taken. Parking label: `sortie-parked`.",
 		},
 
+		{
+			"parked with incomplete work",
+			Entry{Parked: &orchestrator.SnapshotParkedEntry{Identifier: key, Reason: "agent_incomplete", Label: "sortie-parked", LabelApplied: true, Missing: "The export is missing."}},
+			"Parked: the work is incomplete",
+			"Parked: the agent says that its work is incomplete, so Sortie did not publish it or hand it off: The export is missing. Parking label: `sortie-parked`.",
+		},
+
 		{"escalated CI", escalated(reaction("ci", nil)), "CI escalated on #7", ""},
 		{"escalated other reaction", escalated(reaction("review", nil)), "Review comments escalated on #7", ""},
 		{"CI passing", reaction("ci", &orchestrator.ReactionCheck{CI: &orchestrator.CICheck{Status: "passing", Passing: 3}}), "CI passing on #7", ""},

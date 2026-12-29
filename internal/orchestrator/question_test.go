@@ -171,12 +171,16 @@ func (s *questionScene) restart() {
 }
 
 func (s *questionScene) exitBlocked(statement string) {
+	s.exitWith("blocked", statement)
+}
+
+func (s *questionScene) exitWith(status, statement string) {
 	entry := s.orch.state.Running[boardIssueID]
 	entry.SessionID = "sess-1"
 	entry.AgentKind = s.wm.config.Agent.Kind
 	s.orch.handleWorkerExit(s.Context(), WorkerResult{
 		IssueID: boardIssueID, Identifier: "PROJ-1", ExitKind: WorkerExitNormal, AgentAdapter: "mock", SessionID: "sess-1",
-		SoftStop: true, SoftStopReason: "blocked", SoftStopStatement: workspace.StatusStatement{Text: statement},
+		SoftStop: true, SoftStopReason: status, SoftStopStatement: workspace.StatusStatement{Text: statement},
 	})
 	s.orch.state.TrackerOpsWg.Wait()
 }
@@ -287,6 +291,25 @@ func TestBlockedRunWithoutQuestionKeepsParkingLabel(t *testing.T) {
 				t.Errorf("labels = %v, want needs-human", s.board.labels)
 			}
 		})
+	}
+}
+
+// What an agent left undone is for whoever looks after Sortie, however
+// questions are routed.
+func TestIncompleteRunAsksNobody(t *testing.T) {
+	t.Parallel()
+
+	for _, questions := range []config.QuestionsConfig{askWillian, reviewFirst, sendDirect, ownerOnly} {
+		s := newQuestionScene(t, questions)
+		s.exitWith("incomplete", "business\nThe export is missing.")
+		s.tick()
+		s.board.want(t, questions.Mode+": after the exit", "To Do", 0)
+		if !slices.Equal(s.board.labels, []string{"needs-human"}) {
+			t.Errorf("%q: labels = %v, want needs-human", questions.Mode, s.board.labels)
+		}
+		if waiting, err := s.orch.waitingQuestions(t.Context()); err != nil || len(waiting) != 0 {
+			t.Errorf("%q: waiting questions = %v, %v", questions.Mode, waiting, err)
+		}
 	}
 }
 

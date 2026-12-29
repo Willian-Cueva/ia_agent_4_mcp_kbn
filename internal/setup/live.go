@@ -44,6 +44,7 @@ type Work struct {
 	Reason  string `json:"reason"` // of a parked one
 	Label   string `json:"label"`  // of a parked one: a person removes it to go on
 	Setup   string `json:"setup_error"`
+	Missing string `json:"missing"` // of an incomplete one: what its agent left undone
 }
 
 // State holds the issues of a running Sortie by what happens to them.

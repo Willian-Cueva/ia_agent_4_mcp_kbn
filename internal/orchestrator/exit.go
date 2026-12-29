@@ -337,7 +337,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 	// consulted only where the handoff conditions already hold, and only
 	// after the blocked and terminal dispositions are ruled out.
 	var issueIsActive bool
-	var blockedSoftStop bool
+	var unfinishedSoftStop bool
 	var drivesIssue bool
 	var handoffPath bool
 	var observation string
@@ -350,9 +350,9 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 	var evidenceErr error
 	if workerResult.ExitKind == WorkerExitNormal {
 		issueIsActive = len(params.ActiveStates) == 0 || isActiveState(entry.Issue.State, params.ActiveStates)
-		blockedSoftStop = workerResult.SoftStop && workerResult.SoftStopReason == string(workspace.StatusBlocked)
+		unfinishedSoftStop = workerResult.SoftStop && workspace.StatusSignal(workerResult.SoftStopReason).IsUnfinished()
 		drivesIssue = dispatchPostureForReactionKind(entry.ReactionKind).DrivesIssueState()
-		handoffPath = params.HandoffState != "" && issueIsActive && !blockedSoftStop && drivesIssue
+		handoffPath = params.HandoffState != "" && issueIsActive && !unfinishedSoftStop && drivesIssue
 		observation, observationSource = resolveTerminalObservation(entry, workerResult)
 		terminal = isTerminalState(observation, params.TerminalStates)
 
@@ -521,7 +521,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 		SSHHost:      entry.SSHHost,
 
 		FirstAfterHop:   entry.FirstAfterHop,
-		AgentBlocked:    blockedSoftStop,
+		AgentBlocked:    unfinishedSoftStop,
 		DeclaredOutcome: declaredToken,
 		AgentText:       declaredStatement,
 	}
@@ -774,15 +774,17 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 		reactionIdentity := issueIdentityOf(entry.Issue)
 
 		switch {
-		case blockedSoftStop:
-			// Blocked agents have no further work; suppress continuation and
+		case unfinishedSoftStop:
+			// The agent cannot finish by itself; suppress continuation and
 			// release the claim.
 			log.Info("continuation retry suppressed",
 				slog.String("reason", workerResult.SoftStopReason),
 			)
 			if drivesIssue {
-				label := params.HandoffParkingLabel
-				if leavesQuestion(params.Questions, params.TrackerAdapter, followedRun.HandOver.Statement) {
+				reason, label := parkReasonAgentBlocked, params.HandoffParkingLabel
+				if workerResult.SoftStopReason == string(workspace.StatusIncomplete) {
+					reason = parkReasonAgentIncomplete
+				} else if leavesQuestion(params.Questions, params.TrackerAdapter, followedRun.HandOver.Statement) {
 					label = "" // the waiting state shows the park instead
 				}
 				parkIssue(state, parkIssueParams{
@@ -792,7 +794,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 					IssueIdentity:  issueIdentityOf(entry.Issue),
 					Run:            followedRun,
 					ObservedState:  observation,
-					Reason:         parkReasonAgentBlocked,
+					Reason:         reason,
 					Label:          label,
 					Store:          params.Store,
 					TrackerAdapter: params.TrackerAdapter,
@@ -1063,9 +1065,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 		case workerResult.SoftStop:
 			// Catch-all for soft-stop reasons not handled above. Release the
 			// claim without retry.
-			if workerResult.SoftStopReason != string(workspace.StatusBlocked) &&
-				workerResult.SoftStopReason != string(workspace.StatusNeedsHumanReview) &&
-				workerResult.SoftStopReason != string(workspace.StatusNoChangeNeeded) {
+			if !workspace.StatusSignal(workerResult.SoftStopReason).IsRecognized() {
 				log.Warn("unrecognized soft-stop reason",
 					slog.String("reason", workerResult.SoftStopReason),
 				)
@@ -1140,7 +1140,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 		// A fix session leaves the issue in the handoff state and releases
 		// its claim, but its push gives the pull request a new head, so the
 		// watches keyed on that head must start over.
-		fixExit := claimedAtExit && dispatchPostureForReactionKind(entry.ReactionKind) == PostureFix && !blockedSoftStop && !terminalSuppressed
+		fixExit := claimedAtExit && dispatchPostureForReactionKind(entry.ReactionKind) == PostureFix && !unfinishedSoftStop && !terminalSuppressed
 		headWatchesAllowed := reactionEnqueueAllowed || fixExit
 		var seededKinds []string
 

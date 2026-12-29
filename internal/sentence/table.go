@@ -187,6 +187,10 @@ var table = map[string]parts{
 		short: "Parked: the agent needs a person",
 		long:  "Parked: the agent stopped because it cannot go on without a person. " + parkingLabel,
 	},
+	"parked_agent_incomplete": {
+		short: "Parked: the work is incomplete",
+		long:  "Parked: the agent says that its work is incomplete, so Sortie did not publish it or hand it off{{if .Missing}}: {{.Missing}}{{end}}. " + parkingLabel,
+	},
 	"parked_handoff_absence": {
 		short: "Parked: no evidence of work",
 		long:  "Parked: the issue's runs ended without evidence of work as many times in a row as the limit allows. " + parkingLabel,
@@ -273,6 +277,12 @@ var table = map[string]parts{
 	"attn_parked_agent_blocked": {
 		reason: "Parked: the agent needs a person",
 		why:    "The agent stopped because it cannot go on without a person, so Sortie parked the issue under the label `{{.Label}}`" + parkedSeen + ".",
+		clears: parkedClears,
+	},
+	"attn_parked_agent_incomplete": {
+		reason: "Parked: the work is incomplete",
+		why: "The agent says that its work is incomplete, so Sortie did not publish it or hand it off{{if .Missing}}: {{.Missing}}{{end}}. " +
+			"Sortie parked the issue under the label `{{.Label}}`" + parkedSeen + ".",
 		clears: parkedClears,
 	},
 	"attn_parked_handoff_absence": {

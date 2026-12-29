@@ -594,7 +594,7 @@ func runSelfReviewLoop(ctx context.Context, params RunSelfReviewParams) (*domain
 
 		// Check A2O status for early abort signals.
 		statusFile := readAndConsumeStatusSignal(params.WorkspacePath, logger)
-		if statusFile.Signal == workspace.StatusBlocked {
+		if statusFile.Signal.IsUnfinished() {
 			logger.Info("self-review aborted by agent status",
 				slog.Int("iteration", i),
 				slog.String("status", string(statusFile.Signal)),
@@ -717,7 +717,7 @@ func runSelfReviewLoop(ctx context.Context, params RunSelfReviewParams) (*domain
 
 		// Check A2O status after fix turn.
 		statusFile = readAndConsumeStatusSignal(params.WorkspacePath, logger)
-		if statusFile.Signal == workspace.StatusBlocked {
+		if statusFile.Signal.IsUnfinished() {
 			logger.Info("self-review aborted by agent status after fix",
 				slog.Int("iteration", i),
 				slog.String("status", string(statusFile.Signal)),

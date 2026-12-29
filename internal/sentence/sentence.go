@@ -471,11 +471,14 @@ func heldTokenSpend(e *orchestrator.SnapshotBudgetEntry) (used *int64, atLeast b
 
 func selectParked(e *orchestrator.SnapshotParkedEntry) (string, map[string]any) {
 	data := map[string]any{
-		"Label":  strings.TrimSpace(e.Label),
-		"Unseen": !e.LabelApplied,
-		"Setup":  strings.TrimSuffix(strings.TrimSpace(e.SetupError), "."),
+		"Label":   strings.TrimSpace(e.Label),
+		"Unseen":  !e.LabelApplied,
+		"Setup":   strings.TrimSuffix(strings.TrimSpace(e.SetupError), "."),
+		"Missing": strings.TrimSuffix(strings.TrimSpace(e.Missing), "."),
 	}
 	switch e.Reason {
+	case parkReasonAgentIncomplete:
+		return "parked_agent_incomplete", data
 	case parkReasonHandoffAbsence:
 		return "parked_handoff_absence", data
 	case parkReasonPublishing:

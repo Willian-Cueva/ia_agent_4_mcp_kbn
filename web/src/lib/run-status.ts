@@ -59,6 +59,7 @@ export function runStatus(status: string): { word: string; mark: Mark | null } {
 
 const DECLARED_OUTCOMES: Record<string, { word: string; mark: Mark }> = {
   blocked: { word: "Action required", mark: "stopped" },
+  incomplete: { word: "Incomplete", mark: "stopped" },
   "needs-human-review": { word: "Ready for human review", mark: "handed" },
   "no-change-needed": { word: "No change needed", mark: "succeeded" },
 };

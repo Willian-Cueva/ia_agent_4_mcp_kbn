@@ -16,6 +16,7 @@ import (
 	"github.com/sortie-ai/sortie/internal/storage"
 	"github.com/sortie-ai/sortie/internal/storage/sqlite"
 	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/sortie-ai/sortie/internal/workspace"
 )
 
 const (
@@ -341,6 +342,29 @@ func TestIssueWithoutWorkMovesWithoutCI(t *testing.T) {
 	s.want("after the exit", "Nothing To Do", parkReasonPublishing)
 	s.tick()
 	s.want("on the next poll", "Nothing To Do", "")
+}
+
+// Work its agent calls incomplete is never published, and what is missing is
+// shown to a person and reaches the agent's next run.
+func TestIncompleteWorkIsNotPublished(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	const missing = "The export is missing."
+	s.finish(pubFirst, WorkerResult{SoftStop: true, SoftStopReason: "incomplete", SoftStopStatement: workspace.StatusStatement{Text: missing + "\n"}})
+	s.want("after the exit", "To Do", parkReasonAgentIncomplete)
+	s.tick()
+	s.want("on the next poll", "To Do", parkReasonAgentIncomplete)
+	if len(s.publisher.pushes) != 0 || len(s.records()) != 0 {
+		t.Errorf("pushed %v with records %v, want nothing published", s.publisher.pushes, s.records())
+	}
+	entry := s.orch.state.Parked[pubFirst]
+	if entry.Label != "needs-human" || entry.Statement != missing || entry.SessionID != "sess-1" {
+		t.Errorf("park = %+v", entry)
+	}
+	if parked := RuntimeSnapshot(s.orch.state, time.Now()).Parked; len(parked) != 1 || parked[0].Missing != missing {
+		t.Errorf("snapshot = %+v", parked)
+	}
 }
 
 func TestFailedCIReturnsToTheSameSessionThenStops(t *testing.T) {

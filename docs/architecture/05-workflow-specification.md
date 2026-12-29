@@ -706,7 +706,7 @@ notifications:
 |---|---|
 | `session.started` | A session was dispatched on an issue whose dispatch drives issue state. A retry that follows a run refused by a provider usage limit publishes none |
 | `session.completed` | A worker exited normally |
-| `session.stopped` | A worker exited on a soft stop: `blocked`, `needs-human-review`, or `no-change-needed`; it carries the agent's reason when the agent wrote one (Section 21.1) |
+| `session.stopped` | A worker exited on a soft stop: `blocked`, `incomplete`, `needs-human-review`, or `no-change-needed`; it carries the agent's reason when the agent wrote one (Section 21.1) |
 | `session.failed` | A worker exited with an error, or its handoff was withheld by the evidence verdict. When a provider usage limit refuses an issue's runs one after another, only the first refusal publishes it |
 | `escalation.ci_failure`, `escalation.review_comments`, `escalation.bot_review`, `escalation.merge_conflicts`, `escalation.auto_merge`, `escalation.merge_completion` | The matching reaction (Section 5.3.8) handed its subject to a person, under any `escalation` value |
 | `auto_merge.merged` | The auto-merge reaction merged a pull request, or its merge call found the pull request already merged |
@@ -918,7 +918,7 @@ Template input variables:
   - `previous` and `previous_outcome` are frozen with the dispatch selection, so a retry or reaction continuation renders the pair its first dispatch rendered, also after a restart.
 - `park` (object or null)
   - Always present as a key, so a template that references it never fails; null except on turn 1 of the first run after a park is released: by a person, with a label removal or a state change, or by an automatic publish that failed.
-  - `reason` (string): `agent_blocked`, `handoff_absence`, `publishing`, `publish_failed`, or `setup_blocked`.
+  - `reason` (string): `agent_blocked`, `agent_incomplete`, `handoff_absence`, `publishing`, `publish_failed`, or `setup_blocked`.
   - `statement` (string): the stop statement of the run the park follows; empty when that run declared none.
   - `parked_at` and `released_at` (strings): RFC 3339 times in UTC, whole seconds.
   - `gesture` (string): `label_removed`, `state_changed`, or `publish_failed`.

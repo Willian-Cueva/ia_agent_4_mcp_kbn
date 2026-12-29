@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/internal/workspace"
 )
 
 // RunOutcome is how one attempt ended, grouped the way the dashboard groups a
@@ -44,7 +45,7 @@ func attemptStatus(kind WorkerExitKind, ceilingStop bool, err error) string {
 func runOutcomeOf(status, declared string) RunOutcome {
 	switch status {
 	case "succeeded":
-		if declared == "blocked" {
+		if workspace.StatusSignal(declared).IsUnfinished() {
 			return RunOutcomeStopped
 		}
 		return RunOutcomeSucceeded

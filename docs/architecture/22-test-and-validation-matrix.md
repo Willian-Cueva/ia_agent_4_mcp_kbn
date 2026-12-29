@@ -398,7 +398,7 @@ Unless otherwise noted, Sections 17.1 through 17.7 are `Core Conformance`. Bulle
 - A `blocked` signal read inside self-review aborts the phase, and becomes the run's exit reason on either admission path into the phase
 - The status file is removed at both in-phase read sites, after a review turn and after a fix turn, when the phase reads `blocked`, on either admission path into the phase
 - A deployment with self-review disabled treats the completion signal exactly as before, ending the run without entering the phase
-- A recognized signal read outside the self-review phase, at the read after a coding turn, leaves the status file in place at teardown, for `blocked`, `needs-human-review`, and `no-change-needed`
+- A recognized signal read outside the self-review phase, at the read after a coding turn, leaves the status file in place at teardown, for `blocked`, `incomplete`, `needs-human-review`, and `no-change-needed`
 - `IsRecognized` returns true for `no-change-needed`, and `ReadStatusFile` maps the literal `no-change-needed` to the third status value while `No-Change-Needed`, `no_change_needed`, and `nochangeneeded` fall through to unrecognized
 - Self-review is admitted from a `no-change-needed` declaration on the same terms as `needs-human-review`, run once per admitting value over the same five gate conditions, with identical admission and skip outcomes
 - A `no-change-needed` declaration stands only where the phase recorded exactly one iteration ending on a `pass` verdict with no failing verification result; a non-zero exit, a timeout, a command that could not start, a second recorded iteration, or a non-`pass` final verdict each retract it, and a phase that did not run leaves it standing

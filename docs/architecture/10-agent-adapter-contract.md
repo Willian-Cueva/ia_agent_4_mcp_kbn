@@ -393,7 +393,7 @@ The backend packages obey the adapter-family boundary rules: no cross-adapter im
 |---|---|---|
 | `session.started` | the dispatch drives issue state, after the in-progress transition and before workspace preparation; a retry that follows a run refused by a provider usage limit publishes none | `info` |
 | `session.completed` | a worker exits normally | `info` |
-| `session.stopped` | a worker exits on a soft stop (`blocked`, `needs-human-review`, or `no-change-needed`) | `warning`; `info` for `no-change-needed` |
+| `session.stopped` | a worker exits on a soft stop (`blocked`, `incomplete`, `needs-human-review`, or `no-change-needed`) | `warning`; `info` for `no-change-needed` |
 | `session.failed` | a worker exits with an error, or a run whose handoff the evidence verdict withheld; when a provider usage limit refuses an issue's runs one after another, only the first refusal publishes it, and the next refusal after a run the limit did not refuse publishes it again | `warning` |
 | `escalation.ci_failure`, `escalation.review_comments`, `escalation.bot_review`, `escalation.merge_conflicts`, `escalation.auto_merge`, `escalation.merge_completion` | the reaction hands its subject to a person, under any `escalation` value | `warning` |
 | `auto_merge.merged` | an auto-merge succeeds | `info` |
@@ -483,7 +483,7 @@ An event no dispatch produced is every escalation event, `auto_merge.merged`, an
 | | `retry_scheduled` | bool | The issue is re-queued |
 | `session.stopped` | `elapsed_seconds` | float | Run time |
 | | `turns` | int | Turns taken |
-| | `stop_reason` | string | `blocked`, `needs-human-review`, or `no-change-needed` |
+| | `stop_reason` | string | `blocked`, `incomplete`, `needs-human-review`, or `no-change-needed` |
 | | `agent_text` | string | The agent's statement, masked, empty when the agent gave none |
 | `session.failed` | `elapsed_seconds` | float | Run time |
 | | `retry_scheduled` | bool | A retry is scheduled |

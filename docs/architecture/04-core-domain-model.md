@@ -112,7 +112,7 @@ Fields (logical):
 - `agent_blocked` (boolean)
   - True when the run's agent ended it with a `blocked` soft stop (Section 21.1). False otherwise, and on a row recorded before the flag was kept.
 - `declared_outcome` (string)
-  - The recognized `.sortie/status` token that ended the run (`blocked`, `needs-human-review`, or `no-change-needed`), as the agent wrote it (Section 21.1). Empty when the run ended on no recognized token, and on a row recorded before the field was kept.
+  - The recognized `.sortie/status` token that ended the run (`blocked`, `incomplete`, `needs-human-review`, or `no-change-needed`), as the agent wrote it (Section 21.1). Empty when the run ended on no recognized token, and on a row recorded before the field was kept.
 - `agent_text` (string)
   - The statement that came with the token in `declared_outcome`, normalized and masked as Section 21.1 states. Empty when `declared_outcome` is empty, when the agent wrote no statement, and when normalization empties it.
 - `chain_id` (string)

@@ -897,7 +897,7 @@ function run_agent_attempt(issue, attempt, settings, orchestrator_channel, dispa
         verification_cache.record(key, now())
 
     status = read_sortie_status(workspace.path)  // token, plus the statement when the token is recognized
-    if status.token in ["blocked", "needs-human-review", "no-change-needed"]:
+    if status.token in ["blocked", "incomplete", "needs-human-review", "no-change-needed"]:
       pending_reason = status.token
       pending_statement = status.statement
       break  // leaves the loop; the phase and teardown below run regardless of which value this is
@@ -930,7 +930,7 @@ function run_agent_attempt(issue, attempt, settings, orchestrator_channel, dispa
   // Self-review phase (between turn loop exit and session teardown). The gate
   // that already admits an exhausted turn budget also admits pending_reason
   // when it is empty or names the completion signal or the no-change
-  // declaration; a pending "blocked" reason skips the phase. A "blocked"
+  // declaration; a pending "blocked" or "incomplete" reason skips the phase. Such a
   // signal the phase itself reports becomes the run's soft-stop reason
   // whichever admission the gate granted. A stop request that cuts the
   // phase short or keeps it from starting once it was otherwise admitted
@@ -952,8 +952,8 @@ function run_agent_attempt(issue, attempt, settings, orchestrator_channel, dispa
       turn_timeout_ms=turn_timeout_ms,  // the attempt-start snapshot, bounding both phase turns
       prepare_prompt=feed_prepare(feed)  // null with the feed off; otherwise selects and places the block on each review and fix prompt, then reports the placed comments as the turn starts
     )
-    if phase_signal == "blocked":
-      pending_reason = "blocked"
+    if phase_signal in ["blocked", "incomplete"]:
+      pending_reason = phase_signal
       pending_statement = phase_statement  // replaces the pending one; the other in-phase values discard theirs
     // The phase's own verification commands and review turn are what can
     // falsify a no-change declaration. It stands only where the phase
@@ -1107,9 +1107,9 @@ on_worker_exit(issue_id, reason, worker_result, state):
     terminal = is_terminal_state(observation, cfg.tracker.terminal_states)
     is_active = is_active_state(running_entry.issue.state, cfg.tracker.active_states)
     drives_state = dispatch_drives_issue_state(running_entry)
-    blocked_soft_stop = is_blocked_soft_stop(running_entry, worker_result)
+    unfinished_soft_stop = is_unfinished_soft_stop(running_entry, worker_result)
     handoff_path = cfg.tracker.handoff_state is not empty and is_active
-        and not blocked_soft_stop and drives_state
+        and not unfinished_soft_stop and drives_state
 
     # The evidence verdict is a fifth condition on the handoff path, read
     # only where those four already select it and no terminal observation
@@ -1227,9 +1227,9 @@ on_worker_exit(issue_id, reason, worker_result, state):
     # drives issue state, park the issue instead of merely releasing the
     # claim, so it stays out of dispatch until a later tick observes a
     # release (Section 14.2). Parking ends the issue's hop count.
-    if blocked_soft_stop:
+    if unfinished_soft_stop:
       if drives_state:
-        park_issue(state, issue_id, reason="agent_blocked")
+        park_issue(state, issue_id, reason="agent_incomplete" if worker_result.soft_stop_reason == "incomplete" else "agent_blocked")
       else:
         cancel_retry(state, issue_id)
         state.claimed.remove(issue_id)

@@ -19,6 +19,7 @@ func TestRunOutcomeOf(t *testing.T) {
 		{"succeeded", "", RunOutcomeSucceeded},
 		{"succeeded", "needs-human-review", RunOutcomeSucceeded},
 		{"succeeded", "no-change-needed", RunOutcomeSucceeded},
+		{"succeeded", "incomplete", RunOutcomeStopped},
 		{"succeeded", "unrecognized", RunOutcomeSucceeded},
 		{"succeeded", "blocked", RunOutcomeStopped},
 		{"needs_person", "", RunOutcomeStopped},

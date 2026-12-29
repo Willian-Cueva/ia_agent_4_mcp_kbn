@@ -191,8 +191,9 @@ type RunHistory struct {
 	// only a run stored before the field existed.
 	DispatchID *string
 
-	// AgentBlocked is true when the run's agent ended it with a blocked soft
-	// stop. Only the appends write it; the run-history reads do not select it.
+	// AgentBlocked is true when the run's agent ended it with a blocked or
+	// incomplete soft stop. Only the appends write it; the run-history reads
+	// do not select it.
 	AgentBlocked bool
 
 	// DeclaredOutcome is the recognized status token the run's agent ended

@@ -77,14 +77,15 @@ const (
 )
 
 const (
-	parkReasonHandoffAbsence = "handoff_absence"
-	parkReasonPublishing     = "publishing"
-	parkReasonPublishFailed  = "publish_failed"
-	parkReasonSetupBlocked   = "setup_blocked"
-	budgetReasonTokens       = "token_budget"
-	budgetReasonMoney        = "money_budget"
-	checkVerdictFailing      = "failing"
-	checkVerdictPending      = "pending"
+	parkReasonAgentIncomplete = "agent_incomplete"
+	parkReasonHandoffAbsence  = "handoff_absence"
+	parkReasonPublishing      = "publishing"
+	parkReasonPublishFailed   = "publish_failed"
+	parkReasonSetupBlocked    = "setup_blocked"
+	budgetReasonTokens        = "token_budget"
+	budgetReasonMoney         = "money_budget"
+	checkVerdictFailing       = "failing"
+	checkVerdictPending       = "pending"
 )
 
 // escalatedTemplates names the attention template of each escalating reaction
@@ -141,6 +142,8 @@ func parkedItem(cause orchestrator.AttentionCause) AttentionItem {
 	e := cause.Parked
 	template := "attn_parked_agent_blocked"
 	switch e.Reason {
+	case parkReasonAgentIncomplete:
+		template = "attn_parked_agent_incomplete"
 	case parkReasonHandoffAbsence:
 		template = "attn_parked_handoff_absence"
 	case parkReasonPublishFailed:
@@ -149,10 +152,11 @@ func parkedItem(cause orchestrator.AttentionCause) AttentionItem {
 		template = "attn_parked_setup_blocked"
 	}
 	reason, why, clears := attentionTexts(template, map[string]any{
-		"Label":  strings.TrimSpace(e.Label),
-		"Unseen": !e.LabelApplied,
-		"State":  strings.TrimSpace(e.ParkedState),
-		"Setup":  strings.TrimSuffix(strings.TrimSpace(e.SetupError), "."),
+		"Label":   strings.TrimSpace(e.Label),
+		"Unseen":  !e.LabelApplied,
+		"State":   strings.TrimSpace(e.ParkedState),
+		"Setup":   strings.TrimSuffix(strings.TrimSpace(e.SetupError), "."),
+		"Missing": strings.TrimSuffix(strings.TrimSpace(e.Missing), "."),
 	})
 	return AttentionItem{
 		ID:                cause.ID,

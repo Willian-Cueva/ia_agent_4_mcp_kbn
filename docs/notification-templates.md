@@ -56,7 +56,7 @@ The event offers no values beyond the common ones.
 | --- | --- | --- | --- | --- |
 | `elapsed_seconds` | float (seconds) |  |  | Run time |
 | `turns` | int |  |  | Turns taken |
-| `stop_reason` | string | `blocked`, `needs-human-review`, `no-change-needed` |  | The soft stop the agent signaled |
+| `stop_reason` | string | `blocked`, `needs-human-review`, `no-change-needed`, `incomplete` |  | The soft stop the agent signaled |
 | `agent_text` | string |  | yes | The agent's statement, masked of registered secrets, empty when the agent gave none |
 
 ### `session.failed`

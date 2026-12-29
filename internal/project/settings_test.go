@@ -98,6 +98,9 @@ func TestRender(t *testing.T) {
 	t.Parallel()
 
 	got, prompt := frontMatter(t, fullSettings())
+	if !strings.Contains(prompt, "`incomplete`") {
+		t.Error("the prompt does not say how to report incomplete work")
+	}
 	tracker := got["tracker"].(map[string]any)
 	for key, want := range map[string]string{
 		"active_states": "[Por hacer En curso]", "in_progress_state": "En curso", "handoff_state": `Rev "x" | B`,

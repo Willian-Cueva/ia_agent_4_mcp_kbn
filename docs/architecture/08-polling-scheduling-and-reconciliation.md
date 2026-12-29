@@ -57,7 +57,7 @@ Each finished attempt, each dispatch-time error, and each spend window hold reco
 | Outcome | Run status |
 | --- | --- |
 | `succeeded` | `succeeded`, including a run the agent ended with `needs-human-review` or `no-change-needed` |
-| `stopped` | `needs_person`, `budget_stopped`, `usage_limited`, or a `succeeded` run the agent ended with `blocked` |
+| `stopped` | `needs_person`, `budget_stopped`, `usage_limited`, or a `succeeded` run the agent ended with `blocked` or `incomplete` |
 | `cancelled` | `cancelled` |
 | `failed` | `failed`, `ci_failed`, and any other status, including a handoff the evidence policy withholds |
 

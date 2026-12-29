@@ -26,6 +26,10 @@ const (
 	// futile and wrote "blocked" to .sortie/status.
 	StatusBlocked StatusSignal = "blocked"
 
+	// StatusIncomplete indicates the agent did part of the work and
+	// something is still missing, so nobody must take it for finished.
+	StatusIncomplete StatusSignal = "incomplete"
+
 	// StatusNeedsHumanReview indicates the agent determined that human
 	// review is required before further automated work can proceed.
 	StatusNeedsHumanReview StatusSignal = "needs-human-review"
@@ -38,7 +42,13 @@ const (
 // IsRecognized reports whether s is a recognized A2O status signal
 // that triggers a soft stop.
 func (s StatusSignal) IsRecognized() bool {
-	return s == StatusBlocked || s == StatusNeedsHumanReview || s == StatusNoChangeNeeded
+	return s.IsUnfinished() || s == StatusNeedsHumanReview || s == StatusNoChangeNeeded
+}
+
+// IsUnfinished reports whether s says that the work is not done and a
+// person has to act before it goes on.
+func (s StatusSignal) IsUnfinished() bool {
+	return s == StatusBlocked || s == StatusIncomplete
 }
 
 // StatusStatement is the text an agent wrote after the first line of the
@@ -116,6 +126,8 @@ func ReadStatusFile(workspacePath string, logger *slog.Logger) StatusFile {
 	switch token {
 	case "blocked":
 		signal = StatusBlocked
+	case "incomplete":
+		signal = StatusIncomplete
 	case "needs-human-review":
 		signal = StatusNeedsHumanReview
 	case "no-change-needed":
