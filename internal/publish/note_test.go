@@ -165,3 +165,21 @@ func TestParseConfig_DeliveryNote(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+// The workspace of several repositories is not a repository itself.
+func TestDeliveryNote_OfSeveralRepositories(t *testing.T) {
+	m := newManyScene(t, func(block map[string]any) { block["delivery_note"] = true })
+	m.write(m.tree("api"), "new.txt", "api\n")
+	m.write(m.workspace, NotePath(), testNote)
+	merge := m.push("")
+	m.publisher.Tracker = m.tracker
+	m.wantComment(m.publisher, merge, testNote)
+}
+
+func TestDeliveryNote_SecretAcrossTheCut(t *testing.T) {
+	const secret = "straddling-value-0123456789"
+	redact.Add("test", secret)
+	t.Cleanup(func() { redact.Remove(secret) })
+	s, p, merge := newNoted(t, strings.Repeat("a", maxNoteBytes-5)+secret)
+	s.wantComment(p, merge, strings.Repeat("a", maxNoteBytes-5)+noteCut)
+}

@@ -1687,8 +1687,8 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 	exitEvent := identity
 	exitEvent.AgentText = agentText
 	// With a mode, only the question pass decides what of a question the
-	// issue shows.
-	exitEvent.AgentTextPrivate = params.Questions.Mode != "" && workerResult.SoftStopReason == string(workspace.StatusBlocked)
+	// issue shows, and what unfinished work lacks is not for the expert.
+	exitEvent.AgentTextPrivate = params.Questions.Mode != "" && workspace.StatusSignal(workerResult.SoftStopReason).IsUnfinished()
 	delivery := params.Router.Route(exitEvent.notification(eventType, severity, facts))
 
 	deliverDetached(ctx, &state.TrackerOpsWg, delivery, log, func(received bool, err error) {

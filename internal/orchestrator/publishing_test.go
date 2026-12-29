@@ -569,3 +569,21 @@ func TestPublishingParkNeedsAPersonOnceAutomaticPublishIsOff(t *testing.T) {
 	s.tick()
 	s.want("with the setting off", "To Do", parkReasonPublishFailed)
 }
+
+// The record of an earlier publish must not carry unfinished work with it.
+func TestIncompleteWorkIsNotPublishedWithAnEarlierPublishPending(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	if err := s.store.RecordIssuePublish(s.Context(), storage.IssuePublish{
+		IssueID: pubFirst, ParkedAt: time.Now().UTC().Format(time.RFC3339), Merge: "earlier",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.finish(pubFirst, WorkerResult{SoftStop: true, SoftStopReason: "incomplete", SoftStopStatement: workspace.StatusStatement{Text: "still missing\n"}})
+	s.tick()
+	s.want("after a poll", "To Do", parkReasonAgentIncomplete)
+	if len(s.publisher.pushes) != 0 {
+		t.Errorf("pushed %v, want nothing", s.publisher.pushes)
+	}
+}
