@@ -372,7 +372,7 @@ func TestRenderQuestionGuide(t *testing.T) {
 		s.QuestionMode = tt.mode
 		before, without := frontMatter(t, s)
 		old := s
-		s.QuestionGuide = "Sigue docs/preguntas.md, con {{usted}}."
+		s.QuestionGuide = "Sigue docs/preguntas.md, con {{usted}} y {{ if x }}{{ .issue.title }}{{ end }}."
 		after, prompt := frontMatter(t, s)
 		if !reflect.DeepEqual(before, after) || s.NeedsRestart(old) {
 			t.Errorf("%q: the guide changed more than the prompt", tt.mode)

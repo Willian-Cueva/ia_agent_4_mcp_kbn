@@ -331,6 +331,11 @@ printf '%s\n' '{"guide":"Un solo mensaje,\ncon usted.","reason":"From commands/a
 	d.button("Suggest a question guide with AI")
 	d.shows("From commands/ask.md.", "QUESTION GUIDE", "Be brief", "Un solo mensaje, con usted.")
 	d.hides("DELIVERY GUIDE", "SHARED BRANCH", "CHECKS")
+	d.press(tea.KeyEscape)
+	if got := d.m.(model).form.value(keyQuestionGuide); got != "Be brief" {
+		t.Errorf("guide after keeping it = %q", got)
+	}
+	d.button("Suggest a question guide with AI")
 	d.press(tea.KeyEnter)
 	if stored, _ := project.Load(repo); stored.QuestionGuide != "" {
 		t.Error("accepting the suggestion saved it")
