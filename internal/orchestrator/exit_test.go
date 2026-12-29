@@ -1671,6 +1671,7 @@ func TestHandleWorkerExit_CancelledExitStoresCauseError(t *testing.T) {
 	}{
 		{name: "service shutdown", cause: errCancelShutdown, wantError: "service shutting down"},
 		{name: "parent context ended", cause: context.Canceled, wantError: "service shutting down"},
+		{name: "parent context ended by a signal", cause: errors.New("terminated signal received"), wantError: "service shutting down"},
 		{name: "terminal state", cause: terminalCancelCause("Done"), wantError: "issue reached terminal state: Done"},
 		{name: "no longer active", cause: inactiveCancelCause("Backlog"), wantError: "issue left the active states: Backlog"},
 		{name: "budget stop keeps its own error", cause: errCeilingStop, ceiling: true, wantError: "token ceiling reached: used 0 of 500 tokens"},

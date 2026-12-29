@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"context"
 	"errors"
 	"strings"
 
@@ -28,17 +27,23 @@ const (
 	InactiveCancelErrorPrefix = "issue left the active states: "
 )
 
-var (
-	errCancelStall    = errors.New(StallCancelError)
-	errCancelShutdown = errors.New(ShutdownCancelError)
+// cancelReason is the cause of every cancellation the orchestrator decides on,
+// a budget ceiling's aside.
+type cancelReason string
+
+func (r cancelReason) Error() string { return string(r) }
+
+const (
+	errCancelStall    = cancelReason(StallCancelError)
+	errCancelShutdown = cancelReason(ShutdownCancelError)
 )
 
 func terminalCancelCause(stateName string) error {
-	return errors.New(TerminalCancelErrorPrefix + stateName)
+	return cancelReason(TerminalCancelErrorPrefix + stateName)
 }
 
 func inactiveCancelCause(stateName string) error {
-	return errors.New(strings.TrimSuffix(InactiveCancelErrorPrefix+stateName, ": "))
+	return cancelReason(strings.TrimSuffix(InactiveCancelErrorPrefix+stateName, ": "))
 }
 
 // cancelRun cancels the entry's run context and records cause as the reason
@@ -55,14 +60,15 @@ func (e *RunningEntry) cancelRun(cause error) {
 
 // cancelRunError returns the error a cancelled run records for the cause its
 // worker context carried, or nil when the cause is a budget ceiling's, which
-// records its own error, or when none was carried. A plain context
-// cancellation comes from the parent context ending at shutdown.
+// records its own error, or when none was carried. Any other cause than a
+// [cancelReason] comes from the parent context, which ends at shutdown and
+// names the signal it received.
 func cancelRunError(cause error) error {
-	switch {
-	case cause == nil, errors.Is(cause, errCeilingStop):
+	if cause == nil || errors.Is(cause, errCeilingStop) {
 		return nil
-	case errors.Is(cause, context.Canceled):
-		return errCancelShutdown
 	}
-	return cause
+	if reason, ok := errors.AsType[cancelReason](cause); ok {
+		return reason
+	}
+	return errCancelShutdown
 }

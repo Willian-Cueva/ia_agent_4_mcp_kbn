@@ -93,11 +93,12 @@ func orchestratorStopText(stored string) (string, bool) {
 			return render("run_error_token_ceiling", "text", map[string]any{"Used": &used, "Budget": &budget}), true
 		}
 	}
+	if storage.IsShutdownError(stored) {
+		return render("run_error_shutdown", "text", nil), true
+	}
 	switch stored {
 	case orchestrator.StallCancelError:
 		return render("run_error_stall", "text", nil), true
-	case orchestrator.ShutdownCancelError:
-		return render("run_error_shutdown", "text", nil), true
 	case strings.TrimSuffix(orchestrator.InactiveCancelErrorPrefix, ": "):
 		return render("run_error_inactive", "text", map[string]any{"State": ""}), true
 	}

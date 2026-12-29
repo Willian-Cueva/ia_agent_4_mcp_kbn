@@ -65,6 +65,7 @@ func TestRunError(t *testing.T) {
 		{name: "token ceiling", stored: "token ceiling reached: used 1500000 of 1000000 tokens", want: "Sortie stopped the run because the issue used 1.5M tokens, reaching its limit of 1M."},
 		{name: "stall", stored: orchestrator.StallCancelError, want: "The agent sent no event within the stall timeout, so Sortie stopped the run."},
 		{name: "shutdown", stored: orchestrator.ShutdownCancelError, want: "Sortie stopped the run because the service was shutting down."},
+		{name: "shutdown by a signal", stored: "terminated signal received", want: "Sortie stopped the run because the service was shutting down."},
 		{name: "terminal state", stored: orchestrator.TerminalCancelErrorPrefix + "Done", want: "Sortie stopped the run because the issue moved to Done, a final state."},
 		{name: "inactive state", stored: orchestrator.InactiveCancelErrorPrefix + "Backlog", want: "Sortie stopped the run because the issue is no longer in an active state (now Backlog)."},
 		{name: "inactive without a state name", stored: "issue left the active states", want: "Sortie stopped the run because the issue is no longer in an active state."},

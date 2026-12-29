@@ -3017,7 +3017,8 @@ func TestSessionBudgetLeavesOutRunsAShutdownCut(t *testing.T) {
 		{"cancelled", new("stall timeout exceeded")},
 		{"failed", new(storage.ShutdownError)},
 		{"cancelled", new(storage.ShutdownError)},
-		{"cancelled", new(storage.ShutdownError)},
+		{"cancelled", new("terminated signal received")},
+		{"cancelled", new("interrupt signal received")},
 		{"usage_limited", nil},
 	} {
 		run := newTestRun(i + 1)
@@ -3036,11 +3037,11 @@ func TestSessionBudgetLeavesOutRunsAShutdownCut(t *testing.T) {
 		}
 	}
 	usage, err := s.TokenUsageByIssue(t.Context(), "ISS")
-	if err != nil || usage.Sessions != 7 || usage.CountedSessions() != want {
-		t.Errorf("TokenUsageByIssue = %d sessions, %d counted, %v, want 7 and %d", usage.Sessions, usage.CountedSessions(), err, want)
+	if err != nil || usage.Sessions != 8 || usage.CountedSessions() != want {
+		t.Errorf("TokenUsageByIssue = %d sessions, %d counted, %v, want 8 and %d", usage.Sessions, usage.CountedSessions(), err, want)
 	}
 	all, err := s.QueryTokenBudgetUsage(t.Context(), []string{"ISS"})
-	if err != nil || all["ISS"].Sessions != 7 || all["ISS"].CountedSessions() != want {
-		t.Errorf("QueryTokenBudgetUsage = %+v, %v, want 7 sessions and %d counted", all["ISS"], err, want)
+	if err != nil || all["ISS"].Sessions != 8 || all["ISS"].CountedSessions() != want {
+		t.Errorf("QueryTokenBudgetUsage = %+v, %v, want 8 sessions and %d counted", all["ISS"], err, want)
 	}
 }

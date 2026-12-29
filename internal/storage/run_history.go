@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -14,6 +15,16 @@ const HandoffAbsenceErrorPrefix = "handoff withheld: "
 // ShutdownError is the [RunHistory.Error] of a cancelled run that a shutdown of
 // the service cut short. The session budget leaves such a run out.
 const ShutdownError = "service shutting down"
+
+// IsShutdownError reports whether text is the error of a run that a shutdown of
+// the service cut short: [ShutdownError], or the name of the signal that ended
+// the service, which older rows hold.
+func IsShutdownError(text string) bool { return slices.Contains(ShutdownErrors(), text) }
+
+// ShutdownErrors returns every text [IsShutdownError] accepts.
+func ShutdownErrors() []string {
+	return []string{ShutdownError, "terminated signal received", "interrupt signal received"}
+}
 
 // The verdicts that follow [HandoffAbsenceErrorPrefix] in a [RunHistory.Error].
 // Whoever words the stored error for a person matches on them, so they are

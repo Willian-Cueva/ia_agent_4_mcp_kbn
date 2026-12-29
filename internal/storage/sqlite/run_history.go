@@ -662,7 +662,8 @@ func (s *Store) RecordRunStageResult(ctx context.Context, runID int64, targetRul
 
 // uncountedPredicate holds for the runs the session budget leaves out: those
 // that say nothing about whether the issue can be finished.
-const uncountedPredicate = `(status = 'usage_limited' OR (status = 'cancelled' AND COALESCE(error, '') = '` + storage.ShutdownError + `'))`
+var uncountedPredicate = `(status = 'usage_limited' OR (status = 'cancelled' AND COALESCE(error, '') IN ('` +
+	strings.Join(storage.ShutdownErrors(), `', '`) + `')))`
 
 // CountRunHistoryByIssue returns the number of entries for the issue that the
 // session budget counts, or (0, nil) when none exist. Runs a usage limit
@@ -900,7 +901,7 @@ const costAggregates = `COALESCE(SUM(CASE WHEN cost_status IN ('estimated', 'par
 // the usage statements. Its columns scan into TotalTokens, UncachedTokens,
 // Sessions, UnmeasuredSessions, StoppedInFlight, UnaccountedTurns, and
 // UncountedSessions in that order.
-const usageAggregates = `COALESCE(SUM(total_tokens), 0), COALESCE(SUM(MAX(total_tokens - cache_read_tokens, 0)), 0), COUNT(*), SUM(CASE WHEN tokens_measured = 0 THEN 1 ELSE 0 END),
+var usageAggregates = `COALESCE(SUM(total_tokens), 0), COALESCE(SUM(MAX(total_tokens - cache_read_tokens, 0)), 0), COUNT(*), SUM(CASE WHEN tokens_measured = 0 THEN 1 ELSE 0 END),
 		SUM(CASE WHEN status = 'budget_stopped' THEN 1 ELSE 0 END), COALESCE(SUM(unaccounted_turns), 0),
 		COALESCE(SUM(CASE WHEN ` + uncountedPredicate + ` THEN 1 ELSE 0 END), 0)`
 
