@@ -2983,6 +2983,7 @@ var contractAnchorSortieDirSites = []contractSiteEntry{
 	{importPath: "github.com/sortie-ai/sortie/internal/workspace", name: "handoffEvidencePathspecs", reason: "Git pathspec"},
 	{importPath: "github.com/sortie-ai/sortie/internal/publish", name: "job.excluded", reason: "Git pathspec"},
 	{importPath: "github.com/sortie-ai/sortie/internal/publish", name: "FailurePath", reason: "path told to the agent"},
+	{importPath: "github.com/sortie-ai/sortie/internal/publish", name: "NotePath", reason: "path told to the agent"},
 	{importPath: "github.com/sortie-ai/sortie/internal/publish", name: "tree.removeWorktree", reason: "name comparison"},
 	{importPath: "github.com/sortie-ai/sortie/internal/publish", name: "parseRepository", reason: "name comparison"},
 	{importPath: "github.com/sortie-ai/sortie/internal/project", name: "WorkspaceRoot", reason: "folder of the user"},

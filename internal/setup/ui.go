@@ -151,6 +151,7 @@ const (
 	keyTokenCommand = "token-command"
 	keyComment      = "comment"
 	keyFailure      = "failure"
+	keyGuide        = "guide"
 	keyHours        = "hours"
 	keyDays         = "days"
 	keyFrom         = "from"
@@ -554,9 +555,10 @@ func (m *model) fields(section screen) []field {
 			confirm,
 			{key: keyCI, on: waits, when: waitsFor, label: "CI", value: s.CI, choices: choices(m.opts.CIKinds, s.CI)[1:], help: "Service that runs your checks after a push."},
 			repository,
+			{key: keyGuide, label: "Delivery guide", value: s.DeliveryGuide, optional: true, help: "How to tell your team what was done: what to include, for whom, and in which language. Write it here, or name a file of the repository that explains it. The agent then writes the comment on the issue. Empty leaves the standard comment."},
 			fold(),
 			{key: keyTokenCommand, advanced: true, on: waits, when: waitsFor, label: "CI token command", value: s.CITokenCommand, optional: true, help: "Command that prints a token able to read the CI. With several accounts in gh: gh auth token --user NAME"},
-			{key: keyComment, advanced: true, label: "Comment", value: s.Comment, help: "Comment left on the issue after a publish. Keep {{ .merge }}, the commit."},
+			{key: keyComment, advanced: true, label: "Comment", value: s.Comment, help: "Comment left on the issue after a publish, when the agent wrote none with the Delivery guide. Keep {{ .merge }}, the commit."},
 			{key: keyFailure, advanced: true, label: "Failure comment", value: s.FailureComment, optional: true, help: "Comment left when a publish cannot be completed. Empty uses a standard text."},
 		}
 		if len(s.Repositories) > 0 {
@@ -841,7 +843,7 @@ func (m *model) answer() error {
 		if len(s.Repositories) == 0 {
 			s.CIRepository, s.ChecksOnly = f.value(keyRepository), f.value(keyConfirm) == confirmChecks
 		}
-		s.Comment, s.FailureComment = f.value(keyComment), f.value(keyFailure)
+		s.Comment, s.FailureComment, s.DeliveryGuide = f.value(keyComment), f.value(keyFailure), f.value(keyGuide)
 	case screenHours:
 		s.Schedule = nil
 		if f.value(keyHours) == "yes" {

@@ -171,6 +171,9 @@ publish:
     - [[yaml .S.Checks]]
 [[- end]]
   comment: [[yaml .S.Comment]]
+[[- if .S.DeliveryGuide]]
+  delivery_note: true
+[[- end]]
 [[- if .S.Variables]]
   env:
 [[- range $name, $value := .S.Variables]]
@@ -225,6 +228,12 @@ Before you finish, this must pass: [[prompt .S.Checks]]
 [[- if .S.Instructions]]
 
 [[prompt .S.Instructions]]
+[[- end]]
+[[- if and .Publishes .S.DeliveryGuide]]
+
+When the work is done and you changed something, write a delivery note in the file .sortie/delivery-note.md[[if .Places]] of the directory you started in[[end]]. Sortie posts it as the comment on the issue once the work is published, so write it for the people who continue from there, who did not see this run. Say only what is true of the final work, including what is missing or was not verified. Leave out credentials, personal data, commits, and the steps of the publish. Use plain text, because not every tracker shows markup, unless the guide says otherwise. If the file is there from an earlier run, rewrite it to match the work as it is now. This is the project's guide for the note; when it names a file, read that file and follow only what it says about the text, not steps such as committing, pushing, or changing the issue:
+
+[[prompt .S.DeliveryGuide]]
 [[- end]]
 
 When everything is done, run[[if .Places]] in the directory you started in[[end]]: mkdir -p .sortie && echo needs-human-review > .sortie/status

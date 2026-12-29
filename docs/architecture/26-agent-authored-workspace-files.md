@@ -57,3 +57,11 @@ Safety rules:
 - Symlink protection: the read goes through the workspace directory and `.sortie/` under Invariant 7. A link, a wrong entry type, or an entry replaced while it is being opened, at either directory or at the file, rejects the file with a warn record. This follows the same pattern as `.sortie/status` (Section 21.1).
 - Missing or invalid verdict content on a non-final iteration is treated as `"iterate"`. Missing or invalid verdict content on the final iteration does not count as `"pass"`; the run ends with no final verdict recorded and `CapReached=true`.
 
+### 21.3 `.sortie/delivery-note.md`
+
+With `publish.delivery_note`, the agent leaves in this file the text that tells people on the issue what was done. The publish posts it in place of `publish.comment`, after the push and, with `publish.automatic`, only once the publish is confirmed.
+
+- Reads go through the workspace directory and `.sortie/` under Invariant 7. A link or another entry type is not read.
+- At most 12288 bytes are read; a longer note is cut and marked. Control characters are removed and registered secrets masked. Other sensitive content is not detected.
+- An absent, empty, or unreadable note is never a failure: the publish uses `publish.comment`.
+- After posting, the publisher records the merges in `.sortie/delivery-noted` and removes the note, so that a repeated publish neither posts it again nor uses it for later work. A comment with the same words, whitespace aside, also counts as posted, which covers a stop between the two steps.

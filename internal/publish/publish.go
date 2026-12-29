@@ -539,6 +539,7 @@ func (r Repository) place(commit string) string {
 }
 
 // tell comments on the issue, unless an earlier run already did, and moves it.
+// The comment is the agent's delivery note, or the configured text without one.
 func (j *job) tell(ctx context.Context) error {
 	comments, err := j.Tracker.FetchIssueComments(ctx, j.issue.ID)
 	if err != nil {
@@ -547,17 +548,28 @@ func (j *job) tell(ctx context.Context) error {
 	commented := slices.ContainsFunc(comments, func(comment domain.Comment) bool {
 		return !slices.ContainsFunc(j.trees, func(t *tree) bool { return !strings.Contains(comment.Body, short(t.merge)) })
 	})
+	note := j.note()
+	if j.Config.DeliveryNote && !commented {
+		commented = j.noted(note, comments)
+	}
 	if !commented {
-		facts := j.facts()
-		facts["branch"], facts["commit"], facts["merge"] = j.places()
-		text, err := render(j.Config.comment, facts)
-		if err != nil {
-			return fmt.Errorf("publish.comment: %w", err)
+		text := note
+		if text == "" {
+			facts := j.facts()
+			facts["branch"], facts["commit"], facts["merge"] = j.places()
+			if text, err = render(j.Config.comment, facts); err != nil {
+				return fmt.Errorf("publish.comment: %w", err)
+			}
 		}
 		if _, err := j.Tracker.CommentIssue(ctx, j.issue.ID, text); err != nil {
 			return fmt.Errorf("comment: %w", err)
 		}
 		j.say("commented on %s", j.issue.Identifier)
+	}
+	if note != "" {
+		if err := j.keepNoted(); err != nil {
+			j.say("delivery note kept: %s", err)
+		}
 	}
 	if err := j.Tracker.TransitionIssue(ctx, j.issue.ID, j.Config.TargetState); err != nil {
 		return fmt.Errorf("move to %q: %w", j.Config.TargetState, err)

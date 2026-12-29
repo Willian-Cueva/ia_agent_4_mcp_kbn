@@ -14,6 +14,7 @@ import (
 
 	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/internal/publish"
 )
 
 func roles(states []StateRole) []Role {
@@ -311,5 +312,47 @@ func TestRenderQuestionModes(t *testing.T) {
 				t.Errorf("%q: workflow has %q", tt.mode, other)
 			}
 		}
+	}
+}
+
+// The guide turns the delivery note on and tells the agent how to write it.
+func TestRenderDeliveryGuide(t *testing.T) {
+	t.Parallel()
+
+	s := fullSettings()
+	got, prompt := frontMatter(t, s)
+	if _, ok := got["publish"].(map[string]any)["delivery_note"]; ok || strings.Contains(prompt, publish.NotePath()) {
+		t.Error("a project without a guide asks for a note")
+	}
+
+	s.DeliveryGuide = "Sigue docs/entrega.md, en {{español}}."
+	got, prompt = frontMatter(t, s)
+	if got["publish"].(map[string]any)["delivery_note"] != true {
+		t.Errorf("publish = %v", got["publish"])
+	}
+	var rendered strings.Builder
+	parsed, err := template.New("").Parse(prompt)
+	if err == nil {
+		err = parsed.Execute(&rendered, map[string]any{"issue": map[string]any{"identifier": "KAN-1", "title": "t", "description": "d"}, "park": nil})
+	}
+	for _, want := range []string{publish.NotePath(), s.DeliveryGuide} {
+		if err != nil || !strings.Contains(rendered.String(), want) {
+			t.Errorf("prompt lacks %q (%v):\n%s", want, err, rendered.String())
+		}
+	}
+
+	// Only the publish block needs a restart; the prompt is read again.
+	old := s
+	old.DeliveryGuide = "another"
+	if s.NeedsRestart(old) {
+		t.Error("a changed guide needs a restart")
+	}
+	if old.DeliveryGuide = ""; !s.NeedsRestart(old) {
+		t.Error("a first guide needs no restart")
+	}
+
+	s.States[4].Role = RoleNone // nothing is published
+	if _, prompt = frontMatter(t, s); strings.Contains(prompt, publish.NotePath()) {
+		t.Error("a project that publishes nothing asks for a note")
 	}
 }

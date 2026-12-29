@@ -5540,12 +5540,22 @@ publish:
 | `exclude` | list of strings | `[.atl]` | Paths never published, matched at any depth together with everything below them. A list replaces the default, so repeat `.atl` to keep it. `.sortie` is always excluded. A file the shared branch already tracks stays there; the publish only never adds or changes it. |
 | `commit_message` | template | `feat: {{ .title }} ({{ .identifier }})` | Message of the commit that holds the worktree's uncommitted work. Variables: `.identifier`, `.title`, `.url`. |
 | `comment` | template | `Published to {{ .branch }} in commit {{ .merge }}.` | Comment left on the issue. It must include `.merge`. Also offers `.branch`, `.commit`, and the variables above. |
+| `delivery_note` | boolean | `false` | The comment is the note the agent left in `.sortie/delivery-note.md`, when there is one; see [Delivery note](#delivery-note). |
 
 **Steps.** The command commits the worktree, fetches `branch`, merges in a temporary worktree, in a `sortie-publish~*` folder under [`workspace.root`](#24-workspace--workspace-root-and-retention) that needs room for the dependencies and the build, runs `commands`, and pushes the merge without force. Then it comments, moves the issue, and removes the issue's worktree and its local branch. Files the repository ignores, such as dependencies and build output, go with the worktree; the command names them.
 
 **Failures.** A conflict, a failed check, an excluded file in the task's commits, or a `branch` that moved during the checks ends the command with exit status `1`; the remote and the issue are unchanged and the work stays in its worktree. When the tracker fails after the push, the message says so, and running the command again finishes the remaining steps without a second merge or comment. A worktree that changed after its commit, or that is a clone rather than a linked worktree, is kept.
 
 The workspace must be a local Git worktree with a branch of its own, for example one a `hooks.after_create` script made with `git worktree add -b`. Workspaces on SSH hosts are not supported.
+
+#### Delivery note
+
+With `delivery_note: true`, the agent writes the comment for the people who continue from its work, such as other developers or testers. It leaves plain text in `.sortie/delivery-note.md`, in the directory it started in, and the publish posts it in place of `comment`. The prompt has to ask for the note and say what your team needs in it. **Delivery guide** in [`sortie ui`](#47-sortie-ui--set-up-and-switch-on-projects) sets both.
+
+- The note is posted only after the push, and with `automatic` only once the publish is confirmed. When work goes back to the agent, the note it leaves last is the one posted.
+- It is posted once, also when Sortie stops between the comment and the move of the issue. It need not name the commit: Sortie remembers which merges it told about in `.sortie/delivery-noted`.
+- Registered secrets are masked, control characters are removed, and a note over 12 KiB is cut and ends in `[...]`. Sortie does not otherwise check what the agent wrote.
+- Without a note, or with an empty or unreadable one, `comment` is used. An issue that ended without changes gets no comment.
 
 #### Several repositories
 
@@ -5657,7 +5667,7 @@ Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them 
 | Agent | Orchestrator and model, from the ones OpenCode reports, issues at once, and instructions for every agent. |
 | Repositories | Which repositories an issue can change. For a single repository, press Continue. |
 | Work | Who answers the agents' questions, only your issues or everyone's, label to skip (`manual` at first), extra filter, shared branch, install command, checks, and project variables. With several repositories, the branch and the commands are asked for each in Repositories. |
-| Publish | `publish.automatic` and what confirms it, CI or only the checks, or `sortie publish` by hand. |
+| Publish | `publish.automatic` and what confirms it, CI or only the checks, or `sortie publish` by hand. **Delivery guide** says how to tell your team what was done, in any language, or names a file of the repository that explains it; the agent then writes the comment on each issue, as a [delivery note](#delivery-note). |
 | Hours | The [`schedule`](#214-schedule--working-hours) block. |
 
 | Use of a state | What the workflow does with it |

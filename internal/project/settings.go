@@ -128,6 +128,11 @@ type Settings struct {
 	Comment        string `json:"comment"`
 	FailureComment string `json:"failure_comment,omitempty"`
 
+	// DeliveryGuide says how to describe finished work to the people who
+	// continue from it, or names the file of the repository that does. With one,
+	// the agent writes the comment, and Comment is for when it wrote none.
+	DeliveryGuide string `json:"delivery_guide,omitempty"`
+
 	// Repositories is empty when the project is one repository, which Branch,
 	// Install, Checks, CIRepository, and ChecksOnly are for. Otherwise each has its own.
 	Repositories []Repository `json:"repositories,omitempty"`
@@ -260,6 +265,9 @@ func (s Settings) TokenReference() string {
 func (s Settings) NeedsRestart(old Settings) bool {
 	old.Orchestrator, old.Model, old.Instructions = s.Orchestrator, s.Model, s.Instructions
 	old.AtOnce, old.Schedule = s.AtOnce, s.Schedule
+	if (s.DeliveryGuide == "") == (old.DeliveryGuide == "") {
+		old.DeliveryGuide = s.DeliveryGuide // only the prompt has its text
+	}
 	return !reflect.DeepEqual(s, old)
 }
 

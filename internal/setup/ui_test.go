@@ -747,3 +747,17 @@ func TestPublishWithoutCI(t *testing.T) {
 	d.key("s")
 	d.shows("KAN-1")
 }
+
+func TestDeliveryGuide(t *testing.T) {
+	repo := savedProject(t)
+	opts := testOptions(t, repo, &fakeServices{})
+	opts.CheckCI = func(context.Context, project.Settings) error { return ErrNoCI }
+	d := start(t, opts)
+	d.key("s") // opens the Publish section, for the CI
+	d.shows("Delivery guide")
+	d.fill(keyGuide, "Follow docs/delivery.md")
+	d.button("Save")
+	if got, err := project.Load(repo); err != nil || got.DeliveryGuide != "Follow docs/delivery.md" {
+		t.Errorf("settings = %+v, %v", got, err)
+	}
+}

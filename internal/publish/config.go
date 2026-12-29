@@ -37,6 +37,10 @@ type Config struct {
 	Env          map[string]string // variables for Git, with the repositories' hooks, and for the checks
 	Exclude      []string          // paths never committed besides Sortie's own, matched at any depth
 
+	// DeliveryNote makes the agent's note, when it left one, the comment on the
+	// issue. See [NotePath].
+	DeliveryNote bool
+
 	// Automatic is nil when a person publishes with the command.
 	Automatic *Automatic
 
@@ -101,6 +105,8 @@ func ParseConfig(raw any, states domain.TrackerStates) (Config, error) {
 			commitMessage, err = stringValue(value)
 		case "comment":
 			comment, err = stringValue(value)
+		case "delivery_note":
+			cfg.DeliveryNote, err = boolValue(value)
 		case "commands":
 			only.Commands, err = stringList(value)
 		case "env":
