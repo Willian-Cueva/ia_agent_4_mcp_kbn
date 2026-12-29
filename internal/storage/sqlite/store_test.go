@@ -3001,3 +3001,46 @@ func TestAppendRunHistory_RuleNameRoundTrip(t *testing.T) {
 		t.Errorf("ID = %d, want %d", got.ID, inserted.ID)
 	}
 }
+
+// A run that a shutdown of Sortie cut short is not a try the issue used up.
+func TestSessionBudgetLeavesOutRunsAShutdownCut(t *testing.T) {
+	t.Parallel()
+
+	s := openTestStore(t)
+	migrateOrFatal(t, s)
+	for i, row := range []struct {
+		status string
+		err    *string
+	}{
+		{"succeeded", nil},
+		{"cancelled", nil},
+		{"cancelled", new("stall timeout exceeded")},
+		{"failed", new(storage.ShutdownError)},
+		{"cancelled", new(storage.ShutdownError)},
+		{"cancelled", new(storage.ShutdownError)},
+		{"usage_limited", nil},
+	} {
+		run := newTestRun(i + 1)
+		run.IssueID, run.Status, run.Error = "ISS", row.status, row.err
+		appendOrFatal(t, s, run)
+	}
+
+	const want = 4
+	if count, err := s.CountRunHistoryByIssue(t.Context(), "ISS"); err != nil || count != want {
+		t.Errorf("CountRunHistoryByIssue = %d, %v, want %d", count, err, want)
+	}
+	for limit, held := range map[int]bool{want: true, want + 1: false} {
+		got, err := s.QueryBudgetExhaustedIssues(t.Context(), []string{"ISS"}, limit)
+		if _, ok := got["ISS"]; err != nil || ok != held || held && got["ISS"] != want {
+			t.Errorf("QueryBudgetExhaustedIssues with a limit of %d = %v, %v, want held = %v", limit, got, err, held)
+		}
+	}
+	usage, err := s.TokenUsageByIssue(t.Context(), "ISS")
+	if err != nil || usage.Sessions != 7 || usage.CountedSessions() != want {
+		t.Errorf("TokenUsageByIssue = %d sessions, %d counted, %v, want 7 and %d", usage.Sessions, usage.CountedSessions(), err, want)
+	}
+	all, err := s.QueryTokenBudgetUsage(t.Context(), []string{"ISS"})
+	if err != nil || all["ISS"].Sessions != 7 || all["ISS"].CountedSessions() != want {
+		t.Errorf("QueryTokenBudgetUsage = %+v, %v, want 7 sessions and %d counted", all["ISS"], err, want)
+	}
+}

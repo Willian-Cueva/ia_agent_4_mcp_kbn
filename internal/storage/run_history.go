@@ -11,6 +11,10 @@ import (
 // verdict field.
 const HandoffAbsenceErrorPrefix = "handoff withheld: "
 
+// ShutdownError is the [RunHistory.Error] of a cancelled run that a shutdown of
+// the service cut short. The session budget leaves such a run out.
+const ShutdownError = "service shutting down"
+
 // The verdicts that follow [HandoffAbsenceErrorPrefix] in a [RunHistory.Error].
 // Whoever words the stored error for a person matches on them, so they are
 // shared rather than repeated.
@@ -328,6 +332,11 @@ type IssueTokenUsage struct {
 	Sessions           int
 	UnmeasuredSessions int
 
+	// UncountedSessions counts the rows the session budget leaves out: runs a
+	// usage limit refused before any output, and runs a shutdown of the service
+	// cut short. Their tokens and cost are part of the other figures.
+	UncountedSessions int
+
 	// StoppedInFlight counts rows recording a session a budget ceiling
 	// stopped while running.
 	StoppedInFlight int
@@ -352,6 +361,9 @@ type IssueTokenUsage struct {
 	PartialSessions  int
 	UnpricedSessions int
 }
+
+// CountedSessions is the figure the session budget is compared with.
+func (u IssueTokenUsage) CountedSessions() int { return u.Sessions - u.UncountedSessions }
 
 // SpendIncomplete reports whether UncachedTokens is a lower bound rather than
 // the whole of the issue's spend. Either count that leaves spend out of the

@@ -286,7 +286,7 @@ func buildBudgetQuery(store budgetSource) budget.BudgetQueryFunc {
 
 		usage := budget.BudgetUsage{
 			CompletedUncachedTokens: completed.UncachedTokens,
-			CompletedSessions:       completed.Sessions,
+			CompletedSessions:       completed.CountedSessions(),
 			UnmeasuredSessions:      completed.UnmeasuredSessions,
 			UnaccountedTurns:        completed.UnaccountedTurns,
 		}

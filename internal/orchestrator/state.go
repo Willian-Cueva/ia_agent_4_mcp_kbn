@@ -2141,7 +2141,7 @@ func SnapshotIssueUsageOf(usage *storage.IssueTokenUsage) *SnapshotIssueUsage {
 		return nil
 	}
 	return &SnapshotIssueUsage{
-		Sessions:           usage.Sessions,
+		Sessions:           usage.CountedSessions(),
 		TotalTokens:        usage.TotalTokens,
 		UncachedTokens:     usage.UncachedTokens,
 		UnmeasuredSessions: usage.UnmeasuredSessions,

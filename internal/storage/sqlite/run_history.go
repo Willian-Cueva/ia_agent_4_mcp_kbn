@@ -660,12 +660,17 @@ func (s *Store) RecordRunStageResult(ctx context.Context, runID int64, targetRul
 	return nil
 }
 
-// CountRunHistoryByIssue returns the number of entries for the issue, or
-// (0, nil) when none exist. Rows with status "usage_limited" are not counted.
+// uncountedPredicate holds for the runs the session budget leaves out: those
+// that say nothing about whether the issue can be finished.
+const uncountedPredicate = `(status = 'usage_limited' OR (status = 'cancelled' AND COALESCE(error, '') = '` + storage.ShutdownError + `'))`
+
+// CountRunHistoryByIssue returns the number of entries for the issue that the
+// session budget counts, or (0, nil) when none exist. Runs a usage limit
+// refused and runs a shutdown cut short are not counted.
 func (s *Store) CountRunHistoryByIssue(ctx context.Context, issueID string) (int, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM run_history WHERE issue_id = ? AND status <> 'usage_limited'`, issueID,
+		`SELECT COUNT(*) FROM run_history WHERE issue_id = ? AND NOT `+uncountedPredicate, issueID,
 	).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count run history by issue %q: %w", issueID, err)
@@ -776,9 +781,9 @@ func (s *Store) ResetHandoffAbsenceSequence(ctx context.Context, issueID string)
 }
 
 // QueryBudgetExhaustedIssues returns, for each candidate whose entry count
-// meets or exceeds maxSessions, that count keyed by issue ID. Rows with
-// status "usage_limited" are not counted. Returns an empty non-nil map when
-// none qualify or candidateIDs is empty.
+// meets or exceeds maxSessions, that count keyed by issue ID. It leaves out the
+// runs that [Store.CountRunHistoryByIssue] leaves out. Returns an empty
+// non-nil map when none qualify or candidateIDs is empty.
 func (s *Store) QueryBudgetExhaustedIssues(ctx context.Context, candidateIDs []string, maxSessions int) (map[string]int, error) {
 	if len(candidateIDs) == 0 {
 		return map[string]int{}, nil
@@ -794,8 +799,8 @@ func (s *Store) QueryBudgetExhaustedIssues(ctx context.Context, candidateIDs []s
 	args = append(args, maxSessions)
 
 	query := fmt.Sprintf( //nolint:gosec // placeholders is "?,?,..." built from len(candidateIDs); no user data in format string
-		`SELECT issue_id, COUNT(*) FROM run_history WHERE issue_id IN (%s) AND status <> 'usage_limited' GROUP BY issue_id HAVING COUNT(*) >= ?`,
-		placeholders,
+		`SELECT issue_id, COUNT(*) FROM run_history WHERE issue_id IN (%s) AND NOT %s GROUP BY issue_id HAVING COUNT(*) >= ?`,
+		placeholders, uncountedPredicate,
 	)
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -893,10 +898,11 @@ const costAggregates = `COALESCE(SUM(CASE WHEN cost_status IN ('estimated', 'par
 
 // usageAggregates is the select-list fragment that precedes costAggregates in
 // the usage statements. Its columns scan into TotalTokens, UncachedTokens,
-// Sessions, UnmeasuredSessions, StoppedInFlight, and UnaccountedTurns in that
-// order.
+// Sessions, UnmeasuredSessions, StoppedInFlight, UnaccountedTurns, and
+// UncountedSessions in that order.
 const usageAggregates = `COALESCE(SUM(total_tokens), 0), COALESCE(SUM(MAX(total_tokens - cache_read_tokens, 0)), 0), COUNT(*), SUM(CASE WHEN tokens_measured = 0 THEN 1 ELSE 0 END),
-		SUM(CASE WHEN status = 'budget_stopped' THEN 1 ELSE 0 END), COALESCE(SUM(unaccounted_turns), 0)`
+		SUM(CASE WHEN status = 'budget_stopped' THEN 1 ELSE 0 END), COALESCE(SUM(unaccounted_turns), 0),
+		COALESCE(SUM(CASE WHEN ` + uncountedPredicate + ` THEN 1 ELSE 0 END), 0)`
 
 // TokenUsageByIssue returns the summed total_tokens and uncached tokens, row
 // count, unmeasured row count, and in-flight-stopped count across all rows
@@ -914,13 +920,14 @@ func (s *Store) TokenUsageByIssue(ctx context.Context, issueID string) (storage.
 			SUM(CASE WHEN tokens_measured = 0 THEN 1 ELSE 0 END),
 			SUM(CASE WHEN status = 'budget_stopped' THEN 1 ELSE 0 END),
 			COALESCE(SUM(unaccounted_turns), 0),
+			COALESCE(SUM(CASE WHEN `+uncountedPredicate+` THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN tokens_measured = 1 THEN cache_read_tokens ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN tokens_measured = 1 THEN cache_write_tokens ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN tokens_measured = 1 THEN output_tokens ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN tokens_measured = 1 THEN input_tokens ELSE 0 END), 0),
 			`+costAggregates+`
 		FROM run_history WHERE issue_id = ?`, issueID,
-	).Scan(&usage.TotalTokens, &usage.UncachedTokens, &usage.Sessions, &unmeasured, &stoppedInFlight, &unaccounted,
+	).Scan(&usage.TotalTokens, &usage.UncachedTokens, &usage.Sessions, &unmeasured, &stoppedInFlight, &unaccounted, &usage.UncountedSessions,
 		&usage.CacheReadTokens, &usage.CacheWriteTokens, &usage.OutputTokens, &usage.InputTokens,
 		&usage.RecordedCostUSD, &usage.PricedSessions, &usage.PartialSessions, &usage.UnpricedSessions)
 	if err != nil {
@@ -1024,7 +1031,7 @@ func (s *Store) QueryTokenBudgetUsage(ctx context.Context, candidateIDs []string
 		var issueID string
 		var issueUsage storage.IssueTokenUsage
 		var unmeasured, stoppedInFlight, unaccounted sql.NullInt64
-		if err := rows.Scan(&issueID, &issueUsage.TotalTokens, &issueUsage.UncachedTokens, &issueUsage.Sessions, &unmeasured, &stoppedInFlight, &unaccounted,
+		if err := rows.Scan(&issueID, &issueUsage.TotalTokens, &issueUsage.UncachedTokens, &issueUsage.Sessions, &unmeasured, &stoppedInFlight, &unaccounted, &issueUsage.UncountedSessions,
 			&issueUsage.RecordedCostUSD, &issueUsage.PricedSessions, &issueUsage.PartialSessions, &issueUsage.UnpricedSessions); err != nil {
 			return nil, fmt.Errorf("scan token budget usage: %w", err)
 		}
@@ -1050,7 +1057,7 @@ func (s *Store) UsageCompletedBetween(ctx context.Context, since, until time.Tim
 		`+costAggregates+`
 		FROM run_history WHERE completed_at >= ? AND completed_at < ?`,
 		since.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339),
-	).Scan(&usage.TotalTokens, &usage.UncachedTokens, &usage.Sessions, &unmeasured, &stoppedInFlight, &unaccounted,
+	).Scan(&usage.TotalTokens, &usage.UncachedTokens, &usage.Sessions, &unmeasured, &stoppedInFlight, &unaccounted, &usage.UncountedSessions,
 		&usage.RecordedCostUSD, &usage.PricedSessions, &usage.PartialSessions, &usage.UnpricedSessions)
 	if err != nil {
 		return storage.IssueTokenUsage{}, fmt.Errorf("usage completed between %s and %s: %w",

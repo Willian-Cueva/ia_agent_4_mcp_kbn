@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+
+	"github.com/sortie-ai/sortie/internal/storage"
 )
 
 // The texts a cancelled run records as its error, one per reason the
@@ -14,7 +16,7 @@ const (
 	StallCancelError = "stall timeout exceeded"
 
 	// ShutdownCancelError is recorded when the service shut down under the run.
-	ShutdownCancelError = "service shutting down"
+	ShutdownCancelError = storage.ShutdownError
 
 	// TerminalCancelErrorPrefix leads the error of a run cancelled because its
 	// issue reached a terminal tracker state; the state name follows.

@@ -488,10 +488,10 @@ func HandleRetryTimer(state *State, issueID string, params HandleRetryTimerParam
 						slog.String("reason", budgetReasonToken),
 						slog.Int64("used_tokens", usage.UncachedTokens),
 						slog.Int("budget_tokens", params.MaxTokens),
-						slog.Int("used_sessions", usage.Sessions),
+						slog.Int("used_sessions", usage.CountedSessions()),
 						slog.Int("budget_sessions", params.MaxSessions),
 					)
-					blockBudget(budgetReasonToken, usage.Sessions, &usage)
+					blockBudget(budgetReasonToken, usage.CountedSessions(), &usage)
 				} else {
 					if blocked {
 						// Session gate already blocked; enrich the entry with the
@@ -510,10 +510,10 @@ func HandleRetryTimer(state *State, issueID string, params HandleRetryTimerParam
 						slog.String("reason", budgetReasonMoney),
 						slog.Float64("used_usd", used),
 						slog.Float64("budget_usd", params.MaxCostUSD),
-						slog.Int("used_sessions", usage.Sessions),
+						slog.Int("used_sessions", usage.CountedSessions()),
 						slog.Int("budget_sessions", params.MaxSessions),
 					)
-					blockBudget(budgetReasonMoney, usage.Sessions, &usage)
+					blockBudget(budgetReasonMoney, usage.CountedSessions(), &usage)
 					state.BudgetExhausted[issueID].setMoneyUsage(usage)
 				} else {
 					if blocked {
