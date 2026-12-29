@@ -60,8 +60,9 @@ func Repository(ctx context.Context, dir string) (string, error) {
 	return top, nil
 }
 
-// folderDepth is how deep below a general folder its repositories are looked for.
-const folderDepth = 3
+// folderDepth is how deep below a folder its repositories are looked for. Some
+// projects keep them several folders down; the limit only bounds the search.
+const folderDepth = 8
 
 // Folder returns the folder of the project dir belongs to: the repository dir
 // is in, or dir itself when it is a general folder with repositories in it.

@@ -5700,8 +5700,8 @@ A project set up by an earlier version, which kept these variables in another fi
 
 **Repositories.** An issue can change several repositories in one run. There are two ways to set that up:
 
-- Run `sortie` in the general folder that contains them. It does not have to be a repository. Sortie finds the repositories up to three folders deep and proposes `staging` as the branch when the repository has it, or else its main branch.
-- Run it in the main repository and choose **Add another folder** for one that is anywhere else on this computer.
+- Run `sortie` in the general folder that contains them. It does not have to be a repository. Sortie finds the repositories up to eight folders deep and proposes `staging` as the branch when the repository has it, or else its main branch.
+- Run it in the main repository. Sortie also lists the repositories inside it, as not used until you choose otherwise. Choose **Add another folder** for one that is anywhere else on this computer.
 
 Enter opens a repository to set its use, shared branch, install command, checks, and what confirms its automatic publish: its CI, or only the checks. `u` and `d` change the order in which they are published. `x` takes an added folder off the list.
 

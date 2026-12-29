@@ -32,11 +32,12 @@ func TestFolderAndDetect(t *testing.T) {
 	placeRepository(t, filepath.Join(eco, "node_modules", "dep"))
 	placeRepository(t, filepath.Join(eco, ".cache", "x"))
 	placeRepository(t, filepath.Join(api, "nested"))
-	placeRepository(t, filepath.Join(eco, "a", "b", "c", "deep"))
+	deep := placeRepository(t, filepath.Join(eco, "a", "b", "c", "deep"))
+	placeRepository(t, filepath.Join(eco, "1", "2", "3", "4", "5", "6", "7", "8", "too-deep"))
 	if out, err := exec.Command("git", "-C", api, "worktree", "add", "-q", "--detach", filepath.Join(eco, "linked")).CombinedOutput(); err != nil { //nolint:gosec // fixed test arguments
 		t.Fatalf("worktree: %v %s", err, out)
 	}
-	if got := detect(eco); !slices.Equal(got, []string{api, web}) {
+	if got := detect(eco); !slices.Equal(got, []string{deep, api, web}) {
 		t.Errorf("detect = %q", got)
 	}
 	for dir, want := range map[string]string{eco: eco, api: api, filepath.Join(eco, "group"): filepath.Join(eco, "group")} {
@@ -54,6 +55,23 @@ func TestFolderAndDetect(t *testing.T) {
 	t.Setenv("HOME", eco)
 	if got := detect(eco); got != nil {
 		t.Errorf("the home folder was searched: %q", got)
+	}
+}
+
+// The repositories nobody uses can be many, and take one line each.
+func TestUnusedRepositoriesAreCompact(t *testing.T) {
+	m := model{repo: "/p", list: []project.Repository{
+		{Source: "/p", Use: project.UseEdit, Branch: "main", Checks: "make"},
+		{Source: "/p/a", Use: project.UseNone}, {Source: "/p/b", Use: project.UseNone},
+		{Source: "/p/c", Use: project.UseRead, Branch: "main"},
+	}}
+	var got []string
+	for _, line := range m.repositoriesPage(60).lines {
+		got = append(got, strings.Join(strings.Fields(sequence.ReplaceAllString(line, "")), " "))
+	}
+	want := []string{"> 1. /p editable", "main, checks: make", "", "- a not used", "- b not used", "", "- c read-only", "main", "", "[ Add another folder ]"}
+	if !slices.Equal(got, want) {
+		t.Errorf("lines = %q, want %q", got, want)
 	}
 }
 

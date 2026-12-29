@@ -875,7 +875,9 @@ func (m model) repositoriesPage(width int) page {
 			}
 			p.text(where, 5, dimStyle, width)
 		}
-		p.lines = append(p.lines, "")
+		if r.Use != project.UseNone || i+1 == len(m.list) || m.list[i+1].Use != project.UseNone {
+			p.lines = append(p.lines, "") // unused ones can be many, and stay together
+		}
 	}
 	selected := m.at == len(m.list) && m.navigation == 0
 	if selected {
