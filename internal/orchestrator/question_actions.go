@@ -62,8 +62,8 @@ func (o *Orchestrator) QuestionsFunc() func(ctx context.Context) ([]WaitingQuest
 
 // ResolveQuestionFunc returns a function that applies an action to the
 // question the issue was left with at askedAt. The function is safe for
-// concurrent use. An answer reaches the agent when the issue is back in its
-// state, which a later poll does if this request cannot.
+// concurrent use. An answer reaches the agent when a poll dispatches the issue
+// again, which first has to be back in its state if it was moved.
 func (o *Orchestrator) ResolveQuestionFunc() func(ctx context.Context, identifier string, askedAt time.Time, action QuestionAction, text string) QuestionStatus {
 	return func(ctx context.Context, identifier string, askedAt time.Time, action QuestionAction, text string) QuestionStatus {
 		return o.questionOnLoop(ctx, func(loopCtx context.Context) QuestionStatus {

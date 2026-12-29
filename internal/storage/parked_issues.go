@@ -45,7 +45,7 @@ type ParkedIssue struct {
 	LastPromptAt string
 
 	// ReleasedAt (RFC 3339 UTC, whole seconds) and ReleaseGesture
-	// ("label_removed" or "state_changed") record a person's release; both
+	// ("label_removed", "state_changed", "answered", or "publish_failed") record a person's release; both
 	// are empty while the park holds.
 	ReleasedAt     string
 	ReleaseGesture string

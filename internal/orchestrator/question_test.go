@@ -377,11 +377,11 @@ func TestQuestionStartsWhereItsKindAndTheModeSay(t *testing.T) {
 			s.restart()
 			s.tick()
 			s.waiting(tt.stage, tt.text)
-			want := 0
+			want, state := 0, "To Do"
 			if tt.comment != "" {
-				want = 1
+				want, state = 1, "Blocked"
 			}
-			s.board.want(t, "with the question open", "Blocked", want)
+			s.board.want(t, "with the question open", state, want)
 			if want == 1 && s.board.comments[0].Body != tt.comment {
 				t.Errorf("comment = %q, want %q", s.board.comments[0].Body, tt.comment)
 			}
@@ -416,7 +416,7 @@ func TestApprovedQuestionReachesExpert(t *testing.T) {
 			s.exitBlocked("business\nIs VAT included?")
 			s.tick()
 			held := s.waiting(storage.QuestionForApproval, "Is VAT included?")
-			s.board.want(t, "before the approval", "Blocked", 0)
+			s.board.want(t, "before the approval", "To Do", 0)
 
 			s.resolve(held, QuestionApprove, tt.edited, QuestionDone)
 			s.board.want(t, "after the approval", "Blocked", 1)
@@ -484,7 +484,7 @@ func TestTechnicalQuestionCannotBeSentToTheExpert(t *testing.T) {
 	s.resolve(question, "shrug", "x", QuestionInvalid)
 	question.AskedAt = question.AskedAt.Add(-time.Hour)
 	s.resolve(question, QuestionAnswer, "for an older question", QuestionNotFound)
-	s.board.want(t, "after the refusals", "Blocked", 0)
+	s.board.want(t, "after the refusals", "To Do", 0)
 }
 
 func TestAnyPersonAnswersWhenNobodyIsNamed(t *testing.T) {
@@ -527,4 +527,191 @@ func TestQuestionOpenBeforeAModeWasChosenIsKept(t *testing.T) {
 	s.board.say("expert-id", "Yes")
 	s.tick()
 	s.board.want(t, "after the answer", "To Do", 2)
+}
+
+// A held question keeps the issue where it was, without starting its agent,
+// however many polls and restarts go by.
+func TestHeldQuestionKeepsTheIssueInItsState(t *testing.T) {
+	t.Parallel()
+
+	for _, statement := range []string{"business\nIs VAT included?", "technical\nIs VAT included?"} {
+		s := newQuestionScene(t, reviewFirst)
+		s.board.moveErr = errors.New("nothing may move")
+		s.exitBlocked(statement)
+		for range 2 {
+			s.tick()
+			s.restart()
+			s.tick()
+		}
+		s.board.want(t, "while it is held", "To Do", 0)
+		if len(s.orch.state.Running) != 0 || s.orch.state.Parked[boardIssueID] == nil {
+			t.Errorf("%q: running = %d, parked = %v, want a parked issue", statement, len(s.orch.state.Running), s.orch.state.Parked[boardIssueID])
+		}
+	}
+}
+
+func TestApprovedQuestionIsPostedBeforeTheIssueMoves(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, reviewFirst)
+	s.exitBlocked("business\nIs VAT included?")
+	s.board.asked = func() { s.board.want(t, "when the question is posted", "To Do", 1) }
+	s.board.moveErr = errors.New("tracker is down")
+	s.resolve(s.waiting(storage.QuestionForApproval, "Is VAT included?"), QuestionApprove, "", QuestionDone)
+	s.board.want(t, "with the move failing", "To Do", 1)
+	s.waiting(storage.QuestionForExpert, "Is VAT included?")
+
+	s.board.moveErr = nil
+	s.restart()
+	s.tick()
+	s.board.want(t, "on the next poll", "Blocked", 1)
+}
+
+func TestApprovedQuestionOfAnIssueMovedByHandIsNotPosted(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, reviewFirst)
+	s.exitBlocked("business\nIs VAT included?")
+	s.board.state = "Canceled" // and no poll has seen it
+	s.resolve(s.waiting(storage.QuestionForApproval, "Is VAT included?"), QuestionApprove, "", QuestionDone)
+	s.tick()
+	s.board.want(t, "after the approval", "Canceled", 0)
+}
+
+// The answer is stored first, so a stop before the release does not lose it.
+func TestAnswerStoredBeforeAStopReleasesTheIssue(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, reviewFirst)
+	s.exitBlocked("technical\nWhich index?")
+	s.orch.questionPass.Lock() // a pass still runs, so the release waits
+	s.resolve(s.waiting(storage.QuestionForOwner, "Which index?"), QuestionAnswer, "Use a partial one", QuestionDone)
+	if s.orch.state.Parked[boardIssueID] == nil {
+		t.Fatal("the issue was released during a pass")
+	}
+	s.restart()
+	s.wantResumed("Use a partial one")
+}
+
+// leaveAsBefore puts the issue where versions that moved it with its question
+// still held left it.
+func (s *questionScene) leaveAsBefore() {
+	s.Helper()
+	unparkIssue(s.Context(), s.orch.state, boardIssueID, unparkTriggerStateChanged, s.store, discardLogger())
+	s.board.state = "Blocked"
+	s.restart()
+}
+
+func TestHeldQuestionInTheWaitingStateGoesBack(t *testing.T) {
+	t.Parallel()
+
+	t.Run("left there by an earlier version", func(t *testing.T) {
+		t.Parallel()
+		s := newQuestionScene(t, reviewFirst)
+		s.exitBlocked("business\nIs VAT included?")
+		s.leaveAsBefore()
+		for range 4 {
+			s.tick()
+		}
+		s.board.want(t, "after some polls", "To Do", 0)
+		if len(s.orch.state.Running) != 0 {
+			t.Fatal("the agent started without an answer")
+		}
+		s.resolve(s.waiting(storage.QuestionForApproval, "Is VAT included?"), QuestionAnswer, "Yes, it is", QuestionDone)
+		s.wantResumed("Yes, it is")
+	})
+	t.Run("the tracker refuses", func(t *testing.T) {
+		t.Parallel()
+		s := newQuestionScene(t, reviewFirst)
+		s.exitBlocked("business\nIs VAT included?")
+		s.leaveAsBefore()
+		s.board.moveErr = errors.New("tracker is down")
+		for range 4 {
+			s.tick()
+		}
+		s.restart()
+		s.tick()
+		question := s.waiting(storage.QuestionForApproval, "Is VAT included?")
+		s.board.moveErr = nil
+		s.resolve(question, QuestionApprove, "", QuestionDone)
+		s.tick()
+		s.board.want(t, "after the approval", "Blocked", 1)
+		s.board.say("expert-id", "Yes, it is")
+		s.tick()
+		s.board.want(t, "after the expert's answer", "To Do", 2)
+		s.wantResumed("Yes, it is")
+	})
+	t.Run("answered before a poll", func(t *testing.T) {
+		t.Parallel()
+		s := newQuestionScene(t, reviewFirst)
+		s.exitBlocked("technical\nWhich index?")
+		s.leaveAsBefore()
+		s.resolve(s.waiting(storage.QuestionForOwner, "Which index?"), QuestionAnswer, "Use a partial one", QuestionDone)
+		s.board.want(t, "after the answer", "To Do", 0)
+		s.wantResumed("Use a partial one")
+	})
+}
+
+func TestApprovalBeforeAPollOfAnIssueLeftInTheWaitingState(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, reviewFirst)
+	s.exitBlocked("business\nIs VAT included?")
+	s.leaveAsBefore()
+	s.resolve(s.waiting(storage.QuestionForApproval, "Is VAT included?"), QuestionApprove, "", QuestionDone)
+	s.tick()
+	s.board.want(t, "after the approval", "Blocked", 1)
+	s.board.say("expert-id", "Yes, it is")
+	s.tick()
+	s.board.want(t, "after the expert's answer", "To Do", 2)
+	s.wantResumed("Yes, it is")
+}
+
+func TestHeldIssueGoesBackOnceTheTrackerRecovers(t *testing.T) {
+	t.Parallel()
+
+	s := newQuestionScene(t, reviewFirst)
+	s.exitBlocked("business\nIs VAT included?")
+	s.leaveAsBefore()
+	s.board.moveErr = errors.New("tracker is down")
+	for range 3 {
+		s.tick()
+	}
+	s.board.want(t, "while the tracker refuses", "Blocked", 0)
+	s.board.moveErr = nil
+	for range 2 {
+		s.tick()
+	}
+	s.board.want(t, "after it recovers", "To Do", 0)
+	if len(s.orch.state.Running) != 0 || s.orch.state.Parked[boardIssueID] == nil {
+		t.Errorf("running = %d, parked = %v, want a parked issue", len(s.orch.state.Running), s.orch.state.Parked[boardIssueID])
+	}
+}
+
+func TestHeldIssueMovedByHand(t *testing.T) {
+	t.Parallel()
+
+	t.Run("to a finished state", func(t *testing.T) {
+		t.Parallel()
+		s := newQuestionScene(t, reviewFirst)
+		s.exitBlocked("business\nIs VAT included?")
+		s.board.state = "Canceled"
+		for range 2 {
+			s.tick()
+		}
+		s.board.want(t, "after some polls", "Canceled", 0)
+		if len(s.orch.state.Running) != 0 {
+			t.Error("the agent started for a finished issue")
+		}
+	})
+	t.Run("into the waiting state and back", func(t *testing.T) {
+		t.Parallel()
+		s := newQuestionScene(t, reviewFirst)
+		s.exitBlocked("technical\nWhich index?")
+		s.board.state = "Blocked"
+		s.tick()
+		s.board.want(t, "after a poll", "To Do", 0)
+		s.resolve(s.waiting(storage.QuestionForOwner, "Which index?"), QuestionAnswer, "Use a partial one", QuestionDone)
+		s.wantResumed("Use a partial one")
+	})
 }

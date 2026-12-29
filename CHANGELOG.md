@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tracker.env_file` names the `.env` file that `tracker.api_key` is read from, so each project can use its own credential without exporting it to the agents.
 
 ### Fixed
+- A question that waits for you no longer moves its issue. With **Review first**, the issue stays where it was until you approve the question; then the expert gets it in a comment, and only after that the issue moves to the waiting state. Technical questions never move it. Before, the issue moved at once, with nothing on it that said why. Issues left that way go back by themselves, and their questions keep waiting for you.
 - The interface finds the repositories of a project up to eight folders deep instead of three, so it no longer misses the ones kept further down. The ones not in use take one line each. It also proposes the branch of a repository that has only one, whatever its name.
 - Finished work that interrupted runs left behind is published. When a restart cut a run short and the next one rightly found nothing more to change, Sortie took it for an absence of work and stopped the issue with `needs-human`. Now it accepts the work once the agent reports it as finished.
 - Runs that a shutdown or restart of Sortie cut short no longer count toward `agent.max_sessions`, so restarts do not use up the sessions of an issue. This also holds for runs already recorded, and the interface, the dashboard, and the `sortie_status` figures agree with it.

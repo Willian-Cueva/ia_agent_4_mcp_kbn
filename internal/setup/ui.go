@@ -610,7 +610,7 @@ func questionModeName(mode string) string {
 func questionFields(s project.Settings) []field {
 	mode := field{
 		key: keyQuestions, group: "Questions", label: "Questions", value: questionModeName(s.QuestionMode), none: "(not chosen: the expert gets every question)",
-		help: "I answer everything: for a project where you are also the expert; questions are in the issue and here. Review first: the expert gets a business question only after you approve it here. Send directly: business questions go to the expert at once. In the last two, technical questions come only to you, here.",
+		help: "I answer everything: for a project where you are also the expert; questions are in the issue and here. Review first: the expert gets a business question only after you approve it here, and the issue stays where it is until then. Send directly: business questions go to the expert at once. In the last two, technical questions come only to you, here.",
 	}
 	if s.QuestionMode == "" {
 		mode.choices, mode.optional = []string{""}, true

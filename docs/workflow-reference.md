@@ -2091,7 +2091,7 @@ A reload applies to runs that start after it. A run reads the block once, when i
 
 ### 2.13 `questions` (questions to an expert)
 
-An agent that needs a decision only a person can make stops and leaves its question. With this block, Sortie moves the issue to a waiting state, takes the question to the person who can answer it, and continues the same session with the answer. Without it, such a run waits under the parking label.
+An agent that needs a decision only a person can make stops and leaves its question. With this block, Sortie takes the question to the person who can answer it and continues the same session with the answer. While the question is in a comment on the issue, the issue is in a waiting state. Without it, such a run waits under the parking label.
 
 ```yaml
 questions:
@@ -2104,7 +2104,7 @@ questions:
 | --- | --- | --- | --- |
 | `mode` | string | _(absent)_ | Who gets which question: `review`, `direct`, or `owner`, below. Absent, the expert gets every question. |
 | `expert` | string | _(required, except with `owner`)_ | Person to mention: the display name, ignoring letter case, or the email address. Exactly one person who can be assigned issues of the project must match. |
-| `state` | string | _(required)_ | State the issue waits in. It cannot be an active, terminal, handoff, or no-change state of the `tracker` block. |
+| `state` | string | _(required)_ | State the issue waits in once its question is in a comment. It cannot be an active, terminal, handoff, or no-change state of the `tracker` block. |
 
 | `mode` | A business question | A technical question |
 | --- | --- | --- |
@@ -2112,7 +2112,7 @@ questions:
 | `direct` | Goes to the expert in a comment at once. | Only you see it. |
 | `owner` | A comment on the issue, for one person who answers everything. It mentions `expert` when there is one; otherwise any person can answer. | The same. |
 
-You see, approve, and answer questions in [`sortie ui`](#47-sortie-ui--set-up-and-switch-on-projects), or through [the API](#get-apiv1questions). A question that waits for you is in no comment on the issue, not even in the one that reports the end of a session: the board only shows the issue in the waiting state. The same holds for what an agent says is missing from `incomplete` work: that comment leaves it out, and the interface and the dashboard show it. The other [notification destinations](#211-notifications-operator-notification-backends) do receive it, so point them at people who may read it.
+You see, approve, and answer questions in [`sortie ui`](#47-sortie-ui--set-up-and-switch-on-projects), or through [the API](#get-apiv1questions). A question that waits for you is in no comment on the issue, not even in the one that reports the end of a session, and the issue stays in the state it was asked from: the board shows nothing until you approve the question, and never shows one that you answer or reject. The issue is not dispatched meanwhile. The same holds for what an agent says is missing from `incomplete` work: that comment leaves it out, and the interface and the dashboard show it. The other [notification destinations](#211-notifications-operator-notification-backends) do receive it, so point them at people who may read it.
 
 The agent asks by writing `blocked` on the first line of `.sortie/status`. With `review` or `direct`, the second line is `business` or `technical`, and the question follows; 1024 bytes in total. A question with any other second line is technical, so one that nobody classified never reaches the expert. Tell the agent so in the prompt template:
 
@@ -2125,6 +2125,7 @@ second, and your question on the next lines, then stop. When in doubt, it is
 
 The agent does the classification, so a wrong one is possible. Only `review` guarantees that the expert gets nothing you have not read. An agent that can comment on the tracker with tools of its own could go around all of this: `sortie ui` denies OpenCode the tools named after the tracker once a mode is chosen; in a workflow you write yourself, do the same.
 
+- **Order.** The question is posted first and the issue moves after it, so Sortie never puts an issue in the waiting state without a comment that says why. An issue that an earlier version left there with a question you still hold goes back to the state it was asked from, and its question keeps waiting for you. Do not move it back by hand: that releases it, and its agent starts without your answer.
 - **Answer.** An answer you give in `sortie ui` reaches the agent and is not posted on the issue. A comment by the expert after the question moves the issue back to the state it was asked from. Comments by anyone else do not. Any person can also move the issue by hand.
 - **Continuing.** The next poll dispatches the issue again in the session that asked, when the agent kind and template are unchanged. The answer reaches the agent through [`comment_feed`](#212-comment_feed-issue-comment-feed), or through `.park.comments` when the feed is off.
 - **Failures.** A step the tracker refuses is logged as a warning and tried again on the next poll. The issue is not dispatched meanwhile, and a question already posted is not posted again.
@@ -3443,7 +3444,7 @@ Items are ordered by `severity` (`critical` before `warning`), then by `since` (
 
 | `kind` | `reason_text` |
 | ------ | ------------- |
-| `parked` | `Parked: the agent needs a person` for `agent_blocked`; `Parked: the work is incomplete` for `agent_incomplete`; `Parked: no evidence of work` for `handoff_absence`; `Parked: not published` for `publish_failed`; `Parked: the workspace needs a person` for `setup_blocked`. An issue parked as `publishing` needs nobody and has no row here. |
+| `parked` | `Parked: the agent needs a person` for `agent_blocked`, or `Waiting for an answer` when it left a question for [`questions`](#213-questions-questions-to-an-expert); `Parked: the work is incomplete` for `agent_incomplete`; `Parked: no evidence of work` for `handoff_absence`; `Parked: not published` for `publish_failed`; `Parked: the workspace needs a person` for `setup_blocked`. An issue parked as `publishing` needs nobody and has no row here. |
 | `budget_held` | `Money budget reached` for `money_budget`; `Token budget reached` for `token_budget`; `Session budget reached` for `session_budget`. |
 | `spend_ceiling_reached` | `Daily spend ceiling reached` for the daily window; `Weekly spend ceiling reached` for the weekly window; `Monthly spend ceiling reached` for the monthly window. |
 | `reaction_escalated` | `CI escalated on #<number>`, `Review comments escalated on #<number>`, `Bot review escalated on #<number>`, `Merge conflict escalated on #<number>`, `Auto-merge escalated on #<number>`, or `Merge completion escalated on #<number>`, by reaction kind. |
@@ -5676,7 +5677,7 @@ Board reads `JIRA_SITE` and `JIRA_PROJECT` for a new Jira setup and writes them 
 | --- | --- |
 | Start work | `tracker.active_states`. At least one state. |
 | In progress | `tracker.in_progress_state`, and also active. |
-| Waiting for an answer | `questions.state`. The Work section then asks who answers. |
+| Waiting for an answer | `questions.state`, for issues whose question is in a comment. The Work section then asks who answers. |
 | Hand off for review | `tracker.handoff_state`. Exactly one state. With an automatic publish, also `publish.target_state`. |
 | Published | `publish.target_state` and `tracker.unblock_states`, when you publish with the command. |
 | Closed | `tracker.terminal_states`. At least one state. |
@@ -5689,7 +5690,7 @@ The interface only reads the tracker. A model you choose applies to the orchestr
 | Questions | What happens |
 | --- | --- |
 | I answer everything | For a project where you are also the expert. Questions are in a comment on the issue and in the interface; answer in either. New projects start with it. |
-| Review first | A business question waits until you approve it, and then goes to the expert. Technical ones come only to you, in the interface. |
+| Review first | A business question waits until you approve it, and only then goes to the expert and moves the issue. Technical ones come only to you, in the interface. |
 | Send directly | Business questions go to the expert at once. Technical ones come only to you, in the interface. |
 
 A project from an earlier version keeps sending every question to its expert until you choose one. With **Small technical doubts** set to `the agent decides`, the agent settles the ones that are easy to undo by itself and notes what it decided at the end of its run, which the history of the issue shows.
@@ -5839,7 +5840,7 @@ Present as a key on every render, so `{{ .park }}` and `{{ if .park }}` render u
 | `.park.statement`    | string | The stop statement of the run the park follows: the reason after `blocked` for `agent_blocked`, what is missing for `agent_incomplete`, and for `handoff_absence` the statement of the declaration whose handoff Sortie withheld. For `publishing`, why the publish failed and which file holds the full output. Empty for `setup_blocked`, when that run declared none, or when the park recorded no run. |
 | `.park.parked_at`    | string | Park time, RFC 3339 in UTC, whole seconds. Empty when the stored park time cannot be read.                                                                                                                                   |
 | `.park.released_at`  | string | Release time in the same form.                                                                                                                                                                                               |
-| `.park.gesture`      | string | `label_removed`, `state_changed`, or `publish_failed`.                                                                                                                                                                                          |
+| `.park.gesture`      | string | `label_removed`, `state_changed`, `answered`, or `publish_failed`.                                                                                                                                                                                          |
 | `.park.comments`     | list   | With `comment_feed` off: the comments created since the parked run sent its last prompt, less every comment Sortie posted, in tracker order, oldest first. With `comment_feed` on: the comments the agent has not seen yet, from the authors the feed delivers, oldest first (see below). Never `nil`; empty when no such comment exists. Each element has the shape of an `.issue.comments` element: `id`, `author`, `body`, `created_at`. |
 
 With `comment_feed` off, a comment is in `.park.comments` when its creation time is at or after the second in which the parked run sent its last prompt, that second included. That window keeps a comment written while the parked run's last turn was running, which is often the answer the park waits for. A park that records no last prompt starts the window at the park time, truncated to the whole second. A comment whose creation time cannot be read is included, and when no start time exists every comment is. Every comment Sortie posted is left out whatever its time, so the stop comment Sortie posts to the tracker is not in the list and the statement reaches the run once, through `.park.statement`. Comments the agent posted with its own tracker tools are included. `.issue.comments` carries every comment of the issue, Sortie's own included, on every turn of that run.

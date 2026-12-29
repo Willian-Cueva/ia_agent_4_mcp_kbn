@@ -98,18 +98,20 @@ func (o *Orchestrator) openQuestions(questions config.QuestionsConfig) []openQue
 }
 
 // advanceQuestions starts one detached pass over the questions agents left
-// open. A pass moves an issue its question is new for to the waiting state,
-// comments when the question is for the expert, and moves an issue whose
-// question was answered back to the state it was asked from, where the
-// released park resumes its session. The park itself keeps the issue from
-// being dispatched until it leaves that state. A pass still running makes the
-// call a no-op, since the next tick starts another. Must run on the event loop.
+// open. A pass comments a question that is for the expert and then moves its
+// issue to the waiting state, and moves an issue whose question was answered
+// back to the state it was asked from, where the released park resumes its
+// session. A question the owner still holds leaves the issue in that state,
+// where its park keeps it from being dispatched. A pass still running makes
+// the call a no-op, since the next tick starts another. Must run on the event
+// loop.
 func (o *Orchestrator) advanceQuestions(ctx context.Context) {
 	questions := o.workflowManager.Config().Questions
-	open := o.openQuestions(questions)
-	if len(open) == 0 || !o.questionPass.TryLock() {
+	if len(o.openQuestions(questions)) == 0 || !o.questionPass.TryLock() {
 		return
 	}
+	o.settleQuestions(ctx, questions)
+	open := o.openQuestions(questions)
 	o.state.TrackerOpsWg.Go(func() {
 		defer o.questionPass.Unlock()
 		passCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), questionPassTimeout)
@@ -126,9 +128,64 @@ func (o *Orchestrator) advanceQuestions(ctx context.Context) {
 	})
 }
 
+// ownerHolds reports whether a question at stage waits for the project's
+// owner, so the tracker shows nothing of it.
+func ownerHolds(stage string) bool {
+	return stage == storage.QuestionForApproval || stage == storage.QuestionForOwner
+}
+
+// settleQuestions releases the park of each question its owner answered, and
+// parks an issue again whose question is held although it is in the waiting
+// state, where versions that moved every question left it. Must run on the
+// event loop while no pass does: a pass could still move an issue whose park
+// was released.
+func (o *Orchestrator) settleQuestions(ctx context.Context, questions config.QuestionsConfig) {
+	for _, question := range o.openQuestions(questions) {
+		log := logging.WithIssue(o.logger, question.issueID, question.identifier)
+		record, found, err := o.store.IssueQuestion(ctx, question.issueID)
+		if err != nil {
+			log.Warn("question not read, retrying on the next poll", slog.Any("error", err))
+			continue
+		}
+		if !found || record.ParkedAt != question.parkedAt {
+			continue
+		}
+		switch {
+		case !question.left && record.Stage == storage.QuestionAnswered:
+			unparkIssue(ctx, o.state, question.issueID, unparkTriggerAnswered, o.store, log)
+		case question.left && ownerHolds(record.Stage) && o.questionsMisplaced.has(question.issueID, question.parkedAt):
+			o.questionsMisplaced.set(question.issueID, question.parkedAt, false)
+			entry := o.state.ParkReleases[question.issueID]
+			entry.ReleasedAt, entry.ReleaseGesture = time.Time{}, ""
+			delete(o.state.ParkReleases, question.issueID)
+			o.state.Parked[question.issueID] = entry
+			if err := o.store.UpsertParkedIssue(ctx, parkedIssueRow(question.issueID, entry)); err != nil {
+				log.Error("failed to persist the park of a held question", slog.Any("error", err))
+			}
+		}
+	}
+}
+
+// heldInWaitingState reports whether a parked issue was observed in the
+// waiting state with a question its owner still holds. That is no release: a
+// pass moves the issue back. Must run on the event loop.
+func (o *Orchestrator) heldInWaitingState(ctx context.Context, issueID string, entry *ParkedEntry, observed string) bool {
+	waiting := o.workflowManager.Config().Questions.State
+	if waiting == "" || entry.Reason != parkReasonAgentBlocked || !strings.EqualFold(observed, waiting) {
+		return false
+	}
+	record, found, err := o.store.IssueQuestion(ctx, issueID)
+	if err != nil {
+		logging.WithIssue(o.logger, issueID, entry.Identifier).Warn("question not read, keeping the park", slog.Any("error", err))
+		return true
+	}
+	return found && record.ParkedAt == entry.ParkedAt.UTC().Format(time.RFC3339) && ownerHolds(record.Stage)
+}
+
 // leaveQuestion records the question unless this park already did, posts one
-// that is for the expert, and moves the issue to the waiting state. An issue a
-// person moved meanwhile is left alone.
+// that is for the expert, and then moves the issue to the waiting state. The
+// issue of a question its owner holds stays in the state it was asked from, or
+// goes back to it. An issue a person moved elsewhere is left alone.
 func (o *Orchestrator) leaveQuestion(ctx context.Context, questions config.QuestionsConfig, question openQuestion) error {
 	record, found, err := o.store.IssueQuestion(ctx, question.issueID)
 	if err != nil {
@@ -141,16 +198,32 @@ func (o *Orchestrator) leaveQuestion(ctx context.Context, questions config.Quest
 			return err
 		}
 	}
-	if record.Stage == storage.QuestionForExpert && record.CommentID == "" {
+	state, err := o.issueState(ctx, question.issueID)
+	if err != nil {
+		return err
+	}
+	if record.Stage != storage.QuestionForExpert {
+		if !strings.EqualFold(state, questions.State) {
+			return nil
+		}
+		if err := o.trackerAdapter.TransitionIssue(ctx, question.issueID, question.fromState); err != nil {
+			return fmt.Errorf("move back to %q: %w", question.fromState, err)
+		}
+		logging.WithIssue(o.logger, question.issueID, question.identifier).Info("issue of a held question returned", slog.String("state", question.fromState))
+		return nil
+	}
+	if record.CommentID == "" {
+		if !strings.EqualFold(state, question.fromState) && !strings.EqualFold(state, questions.State) {
+			return nil
+		}
 		if err := o.postQuestion(ctx, questions, question, record); err != nil {
 			return err
 		}
+		if state, err = o.issueState(ctx, question.issueID); err != nil {
+			return err
+		}
 	}
-	states, err := o.trackerAdapter.FetchIssueStatesByIDs(ctx, []string{question.issueID})
-	if err != nil {
-		return fmt.Errorf("read the state: %w", err)
-	}
-	if !strings.EqualFold(states[question.issueID], question.fromState) {
+	if !strings.EqualFold(state, question.fromState) {
 		return nil
 	}
 	if err := o.trackerAdapter.TransitionIssue(ctx, question.issueID, questions.State); err != nil {
@@ -158,6 +231,14 @@ func (o *Orchestrator) leaveQuestion(ctx context.Context, questions config.Quest
 	}
 	logging.WithIssue(o.logger, question.issueID, question.identifier).Info("question left", slog.String("waits_for", record.Stage), slog.String("state", questions.State))
 	return nil
+}
+
+func (o *Orchestrator) issueState(ctx context.Context, issueID string) (string, error) {
+	states, err := o.trackerAdapter.FetchIssueStatesByIDs(ctx, []string{issueID})
+	if err != nil {
+		return "", fmt.Errorf("read the state: %w", err)
+	}
+	return states[issueID], nil
 }
 
 // postQuestion comments the question. It records whom it asks before it
@@ -216,11 +297,11 @@ func (o *Orchestrator) followQuestion(ctx context.Context, questions config.Ques
 	if !found || record.ParkedAt != question.parkedAt {
 		return nil
 	}
-	states, err := o.trackerAdapter.FetchIssueStatesByIDs(ctx, []string{question.issueID})
+	state, err := o.issueState(ctx, question.issueID)
 	if err != nil {
-		return fmt.Errorf("read the state: %w", err)
+		return err
 	}
-	waits := strings.EqualFold(states[question.issueID], questions.State)
+	waits := strings.EqualFold(state, questions.State)
 	o.questionsAway.set(question.issueID, question.parkedAt, !waits)
 	if !waits {
 		return nil
@@ -228,6 +309,9 @@ func (o *Orchestrator) followQuestion(ctx context.Context, questions config.Ques
 	switch {
 	case record.Stage == storage.QuestionAnswered:
 	case record.Stage != storage.QuestionForExpert:
+		// The issue has to be parked again before it goes back, or its agent
+		// would start without an answer.
+		o.questionsMisplaced.set(question.issueID, question.parkedAt, true)
 		return nil
 	case record.CommentID == "":
 		return o.postQuestion(ctx, questions, question, record)
@@ -266,29 +350,28 @@ func (o *Orchestrator) expertAnswered(ctx context.Context, record storage.IssueQ
 	}), nil
 }
 
-// awayQuestions holds the questions whose issue was last seen outside the
-// waiting state, by issue ID with the park each belongs to. It is safe for
-// concurrent use.
-type awayQuestions struct {
+// questionSet holds questions by issue ID with the park each belongs to. It is
+// safe for concurrent use.
+type questionSet struct {
 	mu    sync.Mutex
 	parks map[string]string
 }
 
-func (a *awayQuestions) set(issueID, parkedAt string, away bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !away {
-		delete(a.parks, issueID)
+func (q *questionSet) set(issueID, parkedAt string, in bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !in {
+		delete(q.parks, issueID)
 		return
 	}
-	if a.parks == nil {
-		a.parks = map[string]string{}
+	if q.parks == nil {
+		q.parks = map[string]string{}
 	}
-	a.parks[issueID] = parkedAt
+	q.parks[issueID] = parkedAt
 }
 
-func (a *awayQuestions) has(issueID, parkedAt string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.parks[issueID] == parkedAt
+func (q *questionSet) has(issueID, parkedAt string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.parks[issueID] == parkedAt
 }

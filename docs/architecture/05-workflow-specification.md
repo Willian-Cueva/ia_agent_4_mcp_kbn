@@ -921,7 +921,7 @@ Template input variables:
   - `reason` (string): `agent_blocked`, `agent_incomplete`, `handoff_absence`, `publishing`, `publish_failed`, or `setup_blocked`.
   - `statement` (string): the stop statement of the run the park follows; empty when that run declared none.
   - `parked_at` and `released_at` (strings): RFC 3339 times in UTC, whole seconds.
-  - `gesture` (string): `label_removed`, `state_changed`, or `publish_failed`.
+  - `gesture` (string): `label_removed`, `state_changed`, `answered`, or `publish_failed`.
   - `comments` (list, never null): each with `id`, `author`, `body`, and `created_at`, oldest first.
     - Feed off: the comments created since the parked run's last prompt, less every comment Sortie posted. The window includes the second of that prompt and starts at the park time when the park records no last prompt (Section 17).
     - Feed on: the release run's pending comments, those of `comment_feed.earlier` followed by those of `comment_feed.new`.

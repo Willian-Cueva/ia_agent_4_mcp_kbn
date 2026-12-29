@@ -28,6 +28,7 @@ const (
 	unparkTriggerPublished        = "published"
 	unparkTriggerPublishFailed    = "publish_failed"
 	unparkTriggerLeftPublishing   = "left_publishing"
+	unparkTriggerAnswered         = "answered"
 )
 
 // ParkStore is the persistence contract [parkIssue] and [unparkIssue] need.
@@ -289,10 +290,11 @@ func rewriteUnconfirmedParkLabel(ctx context.Context, state *State, tracker doma
 }
 
 // isReleaseGesture reports whether trigger hands the park over to the issue's
-// next run: a person's release, or a failed publish that returns the work to
-// its agent.
+// next run: a person's release, the answer of the project's owner, or a failed
+// publish that returns the work to its agent.
 func isReleaseGesture(trigger string) bool {
-	return trigger == unparkTriggerLabelRemoved || trigger == unparkTriggerStateChanged || trigger == unparkTriggerPublishFailed
+	return trigger == unparkTriggerLabelRemoved || trigger == unparkTriggerStateChanged ||
+		trigger == unparkTriggerAnswered || trigger == unparkTriggerPublishFailed
 }
 
 // unparkIssue lifts the park, resets the absence sequence and the issue's

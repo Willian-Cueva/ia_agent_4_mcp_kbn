@@ -187,6 +187,10 @@ var table = map[string]parts{
 		short: "Parked: the agent needs a person",
 		long:  "Parked: the agent stopped because it cannot go on without a person. " + parkingLabel,
 	},
+	"parked_question": {
+		short: "Waiting for an answer",
+		long:  "Waiting for an answer: the agent left a question. Read and answer it under Questions in `sortie ui`.",
+	},
 	"parked_agent_incomplete": {
 		short: "Parked: the work is incomplete",
 		long:  "Parked: the agent says that its work is incomplete, so Sortie did not publish it or hand it off{{if .Missing}}: {{.Missing}}{{end}}. " + parkingLabel,
@@ -278,6 +282,11 @@ var table = map[string]parts{
 		reason: "Parked: the agent needs a person",
 		why:    "The agent stopped because it cannot go on without a person, so Sortie parked the issue under the label `{{.Label}}`" + parkedSeen + ".",
 		clears: parkedClears,
+	},
+	"attn_parked_question": {
+		reason: "Waiting for an answer",
+		why:    "The agent left a question and stopped until it is answered.",
+		clears: "Clears when the question is answered or sent to the expert under Questions in `sortie ui`{{if .State}}, or the issue moved out of {{.State}}{{end}}.",
 	},
 	"attn_parked_agent_incomplete": {
 		reason: "Parked: the work is incomplete",

@@ -1128,7 +1128,7 @@ type ParkedEntry struct {
 	// ReleasedAt and ReleaseGesture record a person's release; both are
 	// zero while the park holds.
 	ReleasedAt     time.Time
-	ReleaseGesture string // "label_removed" or "state_changed"
+	ReleaseGesture string // "label_removed", "state_changed", "answered", or "publish_failed"
 
 	// labelWriteStartedAt is when this process last started a write of
 	// Label; zero when it started none, as for a park loaded at startup.

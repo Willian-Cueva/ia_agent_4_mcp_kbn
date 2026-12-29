@@ -488,6 +488,9 @@ func selectParked(e *orchestrator.SnapshotParkedEntry) (string, map[string]any) 
 	case parkReasonSetupBlocked:
 		return "parked_setup_blocked", data
 	}
+	if data["Label"] == "" {
+		return "parked_question", data
+	}
 	return "parked_agent_blocked", data
 }
 

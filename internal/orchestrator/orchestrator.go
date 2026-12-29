@@ -287,8 +287,9 @@ type Orchestrator struct {
 	agentAdapterByKind func(kind string) (domain.AgentAdapter, error)
 	workflowManager    WorkflowManager
 	store              OrchestratorStore
-	questionPass       sync.Mutex // held by the detached pass of advanceQuestions
-	questionsAway      awayQuestions
+	questionPass       sync.Mutex  // held by the detached pass of advanceQuestions
+	questionsAway      questionSet // whose issue was last seen outside the waiting state
+	questionsMisplaced questionSet // held ones whose issue was seen in the waiting state
 	publishing         publishing
 	runEventRetry      *RunEventRetry
 	metrics            domain.Metrics
@@ -1938,6 +1939,9 @@ func (o *Orchestrator) refreshParkedIssues(ctx context.Context, candidates []dom
 			o.observePublishing(ctx, issue.ID, entry, issue.State, terminalStates)
 			continue
 		}
+		if o.heldInWaitingState(ctx, issue.ID, entry, issue.State) {
+			continue
+		}
 		if !observeParkedState(ctx, o.state, o.store, o.logger, entry, issue.ID, issue.State) {
 			o.recordParkReleaseOutcome(ctx, issue.ID, entry.Identifier, issue.State, terminalStates)
 			continue
@@ -1977,6 +1981,9 @@ func (o *Orchestrator) refreshParkedIssues(ctx context.Context, candidates []dom
 		}
 		if entry.Reason == parkReasonPublishing {
 			o.observePublishing(ctx, id, entry, read.State, terminalStates)
+			continue
+		}
+		if o.heldInWaitingState(ctx, id, entry, read.State) {
 			continue
 		}
 		if !observeParkedState(ctx, o.state, o.store, o.logger, entry, id, read.State) {

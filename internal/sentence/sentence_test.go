@@ -152,6 +152,12 @@ func TestFor(t *testing.T) {
 		{"session budget", held(orchestrator.SnapshotBudgetEntry{Reason: "session_budget"}), "Held: session budget reached", ""},
 
 		{"parked by the agent", parked("agent_blocked"), "Parked: the agent needs a person", ""},
+		{
+			"parked with a question",
+			Entry{Parked: &orchestrator.SnapshotParkedEntry{Identifier: key, Reason: "agent_blocked"}},
+			"Waiting for an answer",
+			"Waiting for an answer: the agent left a question. Read and answer it under Questions in `sortie ui`.",
+		},
 		{"parked without evidence of work", parked("handoff_absence"), "Parked: no evidence of work", ""},
 
 		{

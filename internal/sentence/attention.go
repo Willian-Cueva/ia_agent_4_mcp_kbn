@@ -77,6 +77,7 @@ const (
 )
 
 const (
+	parkReasonAgentBlocked    = "agent_blocked"
 	parkReasonAgentIncomplete = "agent_incomplete"
 	parkReasonHandoffAbsence  = "handoff_absence"
 	parkReasonPublishing      = "publishing"
@@ -142,6 +143,10 @@ func parkedItem(cause orchestrator.AttentionCause) AttentionItem {
 	e := cause.Parked
 	template := "attn_parked_agent_blocked"
 	switch e.Reason {
+	case parkReasonAgentBlocked:
+		if strings.TrimSpace(e.Label) == "" {
+			template = "attn_parked_question"
+		}
 	case parkReasonAgentIncomplete:
 		template = "attn_parked_agent_incomplete"
 	case parkReasonHandoffAbsence:
