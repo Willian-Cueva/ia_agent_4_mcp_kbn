@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- An issue can work in a repository and in others that lie inside it at the same time, such as a main project and its modules. Each is published by itself, and the outer one never takes the files of an inner one. Before, one of the two had to be left out.
 - An agent that leaves work unfinished says so by writing `incomplete` to `.sortie/status`, with what is missing on the next lines. Sortie does not publish that work or move the issue: it stops it under the parking label and shows what is missing in the interface and the dashboard, never to the expert. Before, the only words an agent had were "blocked" and "ready for review", and work it called unfinished could be published.
 - The comment on a published issue can tell your team what was done. With **Delivery guide** in the Publish section, you say what it includes, for whom, and in which language, or name a file of the repository that explains it. The agent writes the note, and Sortie posts it once the publish is confirmed. Without a guide the comment stays as it was. In a workflow, set `publish.delivery_note`.
 - Each project chooses who answers the questions of its agents. **Review first** holds a business question until you approve, edit, answer, or reject it in the interface, **Send directly** sends it to the expert at once, and both keep technical questions for you alone; **I answer everything** is for a project without a separate expert. In a workflow, the new `questions.mode` takes `review`, `direct`, or `owner`. Existing projects keep sending every question to their expert until you choose.
@@ -35,7 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tracker.env_file` names the `.env` file that `tracker.api_key` is read from, so each project can use its own credential without exporting it to the agents.
 
 ### Fixed
-- The interface finds the repositories of a project up to eight folders deep instead of three, so it no longer misses the ones kept further down. The ones not in use take one line each.
+- The interface finds the repositories of a project up to eight folders deep instead of three, so it no longer misses the ones kept further down. The ones not in use take one line each. It also proposes the branch of a repository that has only one, whatever its name.
 - Finished work that interrupted runs left behind is published. When a restart cut a run short and the next one rightly found nothing more to change, Sortie took it for an absence of work and stopped the issue with `needs-human`. Now it accepts the work once the agent reports it as finished.
 - Runs that a shutdown or restart of Sortie cut short no longer count toward `agent.max_sessions`, so restarts do not use up the sessions of an issue. This also holds for runs already recorded, and the interface, the dashboard, and the `sortie_status` figures agree with it.
 - Finished work whose publish failed for a reason that is not its own, such as a full disk, is published again when the agent rightly changes nothing. Before, the issue stopped with `needs-human` as if there were no work.

@@ -272,3 +272,49 @@ func TestHandoffEvidenceCoversEveryRepositoryInTheWorkspace(t *testing.T) {
 		t.Errorf("change = %+v, want only CommitMoved", change)
 	}
 }
+
+// The worktree inside another one is ignored by it or not, and counts for
+// itself in both cases.
+func TestHandoffEvidenceCoversWorktreesInsideAnother(t *testing.T) {
+	for _, ignored := range []bool{true, false} {
+		root, lib := t.TempDir(), newHandoffEvidenceGitWorkspace(t)
+		app := filepath.Join(root, "app")
+		if err := os.Rename(newHandoffEvidenceGitWorkspace(t), app); err != nil {
+			t.Fatal(err)
+		}
+		if ignored {
+			if err := os.WriteFile(filepath.Join(app, ".git", "info", "exclude"), []byte("/src/\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Such as the data of a container, which belongs to another user.
+		if err := errors.Join(os.Mkdir(filepath.Join(app, "data"), 0o750), os.Mkdir(filepath.Join(app, "data", "closed"), 0)); err != nil {
+			t.Fatal(err)
+		}
+		inner := filepath.Join(app, "src", "lib")
+		handoffEvidenceGit(t, lib, "worktree", "add", "-q", "-b", "task", inner)
+		baseline, err := CaptureHandoffEvidenceBaseline(t.Context(), root)
+		if err != nil {
+			t.Fatalf("ignored=%v: CaptureHandoffEvidenceBaseline: %v", ignored, err)
+		}
+		for _, step := range []struct {
+			dir  string
+			want HandoffEvidenceChange
+		}{{"", HandoffEvidenceChange{}}, {inner, HandoffEvidenceChange{WorktreeChanged: true}}, {app, HandoffEvidenceChange{WorktreeChanged: true}}} {
+			if step.dir != "" {
+				if err := os.WriteFile(filepath.Join(step.dir, "new.txt"), []byte("work\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			change, err := CompareHandoffEvidenceBaseline(t.Context(), root, baseline)
+			if err != nil || change != step.want {
+				t.Errorf("ignored=%v: after a file in %q: change = %+v, %v, want %+v", ignored, step.dir, change, err, step.want)
+			}
+			if step.dir != "" {
+				if err := os.Remove(filepath.Join(step.dir, "new.txt")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}

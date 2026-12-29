@@ -43,7 +43,7 @@ type HandoffEvidenceChange struct {
 // CaptureHandoffEvidenceBaseline inspects a Git workspace without modifying
 // its index or working tree.
 func CaptureHandoffEvidenceBaseline(ctx context.Context, workspacePath string) (HandoffEvidenceBaseline, error) {
-	commit, fingerprint, err := inspectHandoffEvidenceState(ctx, workspacePath)
+	commit, fingerprint, err := inspectHandoffEvidenceState(ctx, workspacePath, nil)
 	if err != nil {
 		return HandoffEvidenceBaseline{}, err
 	}
@@ -56,7 +56,7 @@ func CaptureHandoffEvidenceBaseline(ctx context.Context, workspacePath string) (
 // CompareHandoffEvidenceBaseline compares the current Git state with the
 // run's frozen baseline.
 func CompareHandoffEvidenceBaseline(ctx context.Context, workspacePath string, baseline HandoffEvidenceBaseline) (HandoffEvidenceChange, error) {
-	commit, fingerprint, err := inspectHandoffEvidenceState(ctx, workspacePath)
+	commit, fingerprint, err := inspectHandoffEvidenceState(ctx, workspacePath, nil)
 	if err != nil {
 		return HandoffEvidenceChange{}, err
 	}
@@ -66,7 +66,9 @@ func CompareHandoffEvidenceBaseline(ctx context.Context, workspacePath string, b
 	}, nil
 }
 
-func inspectHandoffEvidenceState(ctx context.Context, workspacePath string) (string, [sha256.Size]byte, error) {
+// inspectHandoffEvidenceState leaves out the worktrees at inner, which are
+// relative to workspacePath and counted on their own.
+func inspectHandoffEvidenceState(ctx context.Context, workspacePath string, inner []string) (string, [sha256.Size]byte, error) {
 	var zero [sha256.Size]byte
 	if workspacePath == "" {
 		return "", zero, fmt.Errorf("workspace path is empty")
@@ -110,6 +112,9 @@ func inspectHandoffEvidenceState(ctx context.Context, workspacePath string) (str
 	}
 
 	pathspecs := handoffEvidencePathspecs(relWorkspace)
+	for _, rel := range inner {
+		pathspecs = append(pathspecs, ":(top,exclude,literal)"+filepath.ToSlash(filepath.Join(relWorkspace, rel)))
+	}
 	hasher := sha256.New()
 	for _, command := range [][]string{
 		{"status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=no", "--"},
@@ -146,13 +151,19 @@ func inspectHandoffEvidenceState(ctx context.Context, workspacePath string) (str
 }
 
 // inspectNestedRepositories combines the state of the repositories that lie in
-// absPath, which is not in a Git work tree itself.
+// absPath, which is not in a Git work tree itself. A linked worktree inside
+// one of them is a repository of the workspace too. Any other repository in
+// there is part of what the outer one holds, such as a submodule.
 func inspectNestedRepositories(ctx context.Context, absPath string) (string, [sha256.Size]byte, error) {
 	var zero [sha256.Size]byte
 	var found []string
+	outer := "" // the repository the walk is in
 	err := filepath.WalkDir(absPath, func(path string, entry fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if err != nil && outer != "" && strings.HasPrefix(path, outer+string(filepath.Separator)) {
+			return fs.SkipDir // Git reports on the repository, whose folders need not all be readable
 		}
 		if err != nil {
 			return err
@@ -160,11 +171,18 @@ func inspectNestedRepositories(ctx context.Context, absPath string) (string, [sh
 		if !entry.IsDir() {
 			return nil
 		}
-		if entry.Name() == workspacekit.SortieDir {
-			return fs.SkipDir
+		if name := entry.Name(); name == workspacekit.SortieDir || name == ".git" || name == "node_modules" {
+			return fs.SkipDir // the last one is large, and never holds a repository of the project
 		}
 		if _, err := os.Lstat(filepath.Join(path, ".git")); err != nil {
 			return nil //nolint:nilerr // a folder without .git is only passed through
+		}
+		if outer != "" && strings.HasPrefix(path, outer+string(filepath.Separator)) {
+			if !isLinkedWorktree(path) {
+				return fs.SkipDir
+			}
+		} else {
+			outer = path
 		}
 		if path == absPath {
 			return ErrNotGitWorkspace // Git does not accept its .git
@@ -174,7 +192,7 @@ func inspectNestedRepositories(ctx context.Context, absPath string) (string, [sh
 			return err
 		}
 		found = append(found, rel)
-		return fs.SkipDir
+		return nil
 	})
 	if err != nil {
 		return "", zero, fmt.Errorf("look for repositories in the workspace: %w", err)
@@ -185,7 +203,13 @@ func inspectNestedRepositories(ctx context.Context, absPath string) (string, [sh
 	var commits strings.Builder
 	hasher := sha256.New()
 	for _, rel := range found {
-		commit, fingerprint, err := inspectHandoffEvidenceState(ctx, filepath.Join(absPath, rel))
+		var inner []string
+		for _, other := range found {
+			if below, ok := strings.CutPrefix(other, rel+string(filepath.Separator)); ok {
+				inner = append(inner, below)
+			}
+		}
+		commit, fingerprint, err := inspectHandoffEvidenceState(ctx, filepath.Join(absPath, rel), inner)
 		if err != nil {
 			return "", zero, fmt.Errorf("%s: %w", rel, err)
 		}
@@ -196,6 +220,20 @@ func inspectNestedRepositories(ctx context.Context, absPath string) (string, [sh
 	var fingerprint [sha256.Size]byte
 	copy(fingerprint[:], hasher.Sum(nil))
 	return commits.String(), fingerprint, nil
+}
+
+// isLinkedWorktree reports whether dir was made by git worktree add. The .git
+// of a submodule is a file as well, and names another place.
+func isLinkedWorktree(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, ".git"))
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<16 {
+		return false
+	}
+	text, err := os.ReadFile(filepath.Join(dir, ".git")) //nolint:gosec // a small regular file of the workspace
+	if err != nil {
+		return false
+	}
+	return filepath.Base(filepath.Dir(strings.TrimSpace(string(text)))) == "worktrees"
 }
 
 func handoffEvidencePathspecs(relWorkspace string) []string {

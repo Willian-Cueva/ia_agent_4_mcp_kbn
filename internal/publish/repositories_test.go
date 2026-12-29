@@ -20,13 +20,20 @@ type manyScene struct {
 	workspace string
 	publisher AutomaticPublisher
 	ci        map[string]domain.CIStatus // by CI repository
+	places    map[string]string          // in the workspace, by name
 }
 
 func newManyScene(t *testing.T, change func(block map[string]any)) *manyScene {
 	t.Helper()
+	return newPlacedScene(t, map[string]string{"api": "group/api", "web": "group/web", "docs": "group/docs"}, change)
+}
+
+// newPlacedScene is newManyScene with the repositories in other places.
+func newPlacedScene(t *testing.T, places map[string]string, change func(block map[string]any)) *manyScene {
+	t.Helper()
 	single := newScene(t)
 	root := t.TempDir()
-	m := &manyScene{scene: single, workspace: filepath.Join(root, "work", "PROJ-1"), ci: map[string]domain.CIStatus{}}
+	m := &manyScene{scene: single, workspace: filepath.Join(root, "work", "PROJ-1"), ci: map[string]domain.CIStatus{}, places: places}
 	for _, name := range []string{"api", "web", "docs"} {
 		m.git(root, "init", "--quiet", "--bare", "-b", "staging", m.remoteOf(name))
 		m.git(root, "init", "--quiet", "-b", "staging", m.source(name))
@@ -45,9 +52,9 @@ func newManyScene(t *testing.T, change func(block map[string]any)) *manyScene {
 	block := map[string]any{
 		"automatic": map[string]any{"ci": "github"},
 		"repositories": []any{
-			map[string]any{"path": "group/api", "branch": "staging", "commands": []any{"test -f ../web/base.txt"}, "repository": "acme/api"},
-			map[string]any{"path": "group/web", "branch": "staging", "commands": []any{"test -f ../docs/base.txt"}, "repository": "acme/web"},
-			map[string]any{"path": "group/docs", "branch": "staging", "read_only": true},
+			map[string]any{"path": places["api"], "branch": "staging", "commands": []any{"test -f ../web/base.txt"}, "repository": "acme/api"},
+			map[string]any{"path": places["web"], "branch": "staging", "commands": []any{"test -f ../docs/base.txt"}, "repository": "acme/web"},
+			map[string]any{"path": places["docs"], "branch": "staging", "read_only": true},
 		},
 	}
 	if change != nil {
@@ -82,7 +89,7 @@ func (m *manyScene) source(name string) string {
 	return filepath.Join(filepath.Dir(filepath.Dir(m.workspace)), name)
 }
 
-func (m *manyScene) tree(name string) string { return filepath.Join(m.workspace, "group", name) }
+func (m *manyScene) tree(name string) string { return filepath.Join(m.workspace, m.places[name]) }
 
 // published says which repositories hold more than their first commit.
 func (m *manyScene) published() string {
@@ -425,8 +432,7 @@ func TestParseConfig_Repositories(t *testing.T) {
 		{"outside", "path", []any{entry("../api", nil)}, nil},
 		{"the workspace itself", "path", []any{entry(".", nil)}, nil},
 		{"Sortie's directory", "path", []any{entry(".sortie/api", nil)}, nil},
-		{"twice", "contain", []any{entry("api", nil), entry("./api", nil)}, nil},
-		{"nested", "contain", []any{entry("api/web", nil), entry("api", nil)}, nil},
+		{"twice", "twice", []any{entry("api", nil), entry("./api", nil)}, nil},
 		{"no branch", "branch", []any{entry("api", map[string]any{"branch": nil})}, nil},
 		{"no checks", "commands", []any{entry("api", map[string]any{"commands": nil})}, nil},
 		{"no CI repository", "repository", []any{entry("api", map[string]any{"repository": nil})}, nil},
@@ -579,5 +585,81 @@ func TestParseConfig_ChecksOnlyNeedsNoCIRepository(t *testing.T) {
 	api, web := cfg.Repositories[0], cfg.Repositories[1]
 	if !api.ChecksOnly || api.Repo != "" || web.ChecksOnly || web.Repo != "web" || !cfg.WaitsForCI() {
 		t.Errorf("repositories = %+v, waits for CI = %v", cfg.Repositories, cfg.WaitsForCI())
+	}
+}
+
+// newNestedScene has web and the read-only docs inside api, which does not
+// ignore them.
+func newNestedScene(t *testing.T) *manyScene {
+	t.Helper()
+	return newPlacedScene(t, map[string]string{"api": "app", "web": "app/src/[w]eb", "docs": "app/src/docs"}, func(block map[string]any) {
+		list := block["repositories"].([]any)
+		list[0].(map[string]any)["commands"] = []any{"test -f 'src/[w]eb/new.txt' && test -f src/docs/base.txt"}
+		list[1].(map[string]any)["commands"] = []any{"test -f ../../new.txt"}
+		block["repositories"] = []any{list[1], list[2], list[0]} // the inner one is published first
+	})
+}
+
+func TestNestedRepositories_EachIsPublishedOnItsOwn(t *testing.T) {
+	m := newNestedScene(t)
+	m.write(m.tree("api"), "new.txt", "api\n")
+	m.write(m.tree("api"), "src/w/own.txt", "of api, though the name of web as a pattern matches it\n")
+	m.write(m.tree("web"), "new.txt", "web\n")
+	m.ci["api"], m.ci["web"] = domain.CIStatusPassing, domain.CIStatusPassing
+
+	first := m.push("")
+	m.wantPublished("after Push", "web")
+	both := m.next(first)
+	m.wantPublished("after Next", "api web")
+	for name, want := range map[string]string{"api": "base.txt\nnew.txt\nsrc/w/own.txt", "web": "base.txt\nnew.txt"} {
+		if got := m.git(m.remoteOf(name), "ls-tree", "-r", "--name-only", "staging"); got != want {
+			t.Errorf("%s holds %q, want %q", name, got, want)
+		}
+	}
+	if err := m.publisher.Finish(t.Context(), m.tracker.issue, both); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	if _, err := os.Stat(m.workspace); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("workspace still there: %v", err)
+	}
+	for _, name := range []string{"api", "web", "docs"} {
+		if trees := m.git(m.source(name), "worktree", "list"); strings.Contains(trees, "\n") {
+			t.Errorf("%s keeps worktrees:\n%s", name, trees)
+		}
+	}
+}
+
+func TestNestedRepositories_WorkInTheInnerOneIsNotOfTheOuter(t *testing.T) {
+	m := newNestedScene(t)
+	m.write(m.tree("docs"), "new.txt", "docs\n")
+	_, err := m.publisher.Push(t.Context(), m.tracker.issue, "")
+	wantRejection(t, err, "app/src/docs: this repository is read-only", "")
+
+	m = newNestedScene(t)
+	if left, err := m.publisher.Unpublished(t.Context(), m.tracker.issue); left || err != nil {
+		t.Errorf("Unpublished = %v, %v, want none", left, err)
+	}
+	m.git(m.tree("api"), "add", "src/docs")
+	m.git(m.tree("api"), "commit", "--quiet", "-m", "agent")
+	_, err = m.publisher.Push(t.Context(), m.tracker.issue, "")
+	wantRejection(t, err, "app: commits on task/PROJ-1 hold files that must not be published: src/docs", "")
+}
+
+// Git deletes everything below a worktree with it, so the outer one has to
+// stay for as long as one inside it does.
+func TestNestedRepositories_TheOuterStaysWithAnInnerThatIsKept(t *testing.T) {
+	m := newNestedScene(t)
+	m.write(m.tree("api"), "new.txt", "api\n")
+	m.write(m.tree("web"), "new.txt", "web\n")
+	merge := m.next(m.push(""))
+	m.tracker.onWrite = func() { m.write(m.tree("web"), "late.txt", "late\n") }
+	if err := m.publisher.Finish(t.Context(), m.tracker.issue, merge); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	if text, err := os.ReadFile(filepath.Join(m.tree("web"), "late.txt")); err != nil || string(text) != "late\n" {
+		t.Errorf("late work = %q, %v", text, err)
+	}
+	if _, err := os.Stat(filepath.Join(m.tree("api"), "new.txt")); err != nil {
+		t.Errorf("the outer worktree is gone: %v", err)
 	}
 }

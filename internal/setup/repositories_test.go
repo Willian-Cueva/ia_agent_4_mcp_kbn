@@ -58,6 +58,25 @@ func TestFolderAndDetect(t *testing.T) {
 	}
 }
 
+func TestProposedBranchWhenOriginHasOne(t *testing.T) {
+	repo := testRepository(t)
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // fixed test arguments
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	run("update-ref", "refs/remotes/origin/release/18.0", "HEAD")
+	run("update-ref", "-d", "refs/remotes/origin/staging")
+	if got := proposed(t.Context(), repo, project.UseEdit).Branch; got != "release/18.0" {
+		t.Errorf("branch = %q, want the only one", got)
+	}
+	run("update-ref", "refs/remotes/origin/other", "HEAD")
+	if got := proposed(t.Context(), repo, project.UseEdit).Branch; got != "" {
+		t.Errorf("branch = %q, want none among several", got)
+	}
+}
+
 // The repositories nobody uses can be many, and take one line each.
 func TestUnusedRepositoriesAreCompact(t *testing.T) {
 	m := model{repo: "/p", list: []project.Repository{

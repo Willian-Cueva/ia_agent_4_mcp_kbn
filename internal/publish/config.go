@@ -50,7 +50,7 @@ type Config struct {
 
 // Repository is one repository of the workspace.
 type Repository struct {
-	Path     string // slash-separated and relative to the workspace; "" when the workspace is the repository
+	Path     string // slash-separated and relative to the workspace, maybe inside another one's; "" when the workspace is the repository
 	Branch   string // the shared branch
 	Commands []string
 	ReadOnly bool // the agent may read it, and nothing of it is published
@@ -224,8 +224,8 @@ func parseRepositories(value any) ([]Repository, error) {
 			return nil, err
 		}
 		for _, other := range list {
-			if r.Path == other.Path || strings.HasPrefix(r.Path, other.Path+"/") || strings.HasPrefix(other.Path, r.Path+"/") {
-				return nil, fmt.Errorf("%s and %s: one cannot contain the other", other.Path, r.Path)
+			if r.Path == other.Path {
+				return nil, fmt.Errorf("%s is there twice", r.Path)
 			}
 		}
 		list = append(list, r)

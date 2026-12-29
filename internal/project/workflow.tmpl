@@ -66,7 +66,7 @@ hooks:
       git -C "$1" branch -q -D "$branch"
     }
 [[- if .Places]]
-[[- range .Places]]
+[[- range .Outermost]]
     git -C [[sh .Source]] fetch -q origin [[sh .Branch]]
 [[- if .ReadOnly]]
     git -C [[sh .Source]] worktree prune
@@ -210,6 +210,10 @@ Your earlier run on this issue ended with: {{ .park.statement }}
 Work only in the current directory. It is not a repository: it holds these, each in its own folder, placed to each other as in the project:
 [[range .Places]]
 - [[prompt .Path]][[if .ReadOnly]] (read-only: use it to understand the others, and change nothing in it)[[end]]
+[[- end]]
+[[- if .Nested]]
+
+Some of them lie inside another one. Each is still a repository of its own: a change belongs to the innermost one it is in, and Git shows it only there.
 [[- end]]
 
 Decide which of them the issue concerns, and change every one it needs and no other. Read the instructions in AGENTS.md here, when there is one, and those of each repository you work in. Make the smallest change that completes the issue, keep the repositories consistent with each other, and run their tests. Nobody can answer you during the run. Do not commit or push: Sortie does it.

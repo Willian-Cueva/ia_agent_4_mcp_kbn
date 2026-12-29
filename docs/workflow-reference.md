@@ -5582,7 +5582,7 @@ publish:
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `path` | string | _(required)_ | Folder of the worktree in the workspace. No repository can contain another. |
+| `path` | string | _(required)_ | Folder of the worktree in the workspace. It can lie inside the folder of another repository of the list; see below. |
 | `branch` | string | _(required)_ | As above, for this repository. |
 | `commands` | list of strings | _(required)_ | Checks, run in this repository. The others are next to it in the same places as in the workspace, with the work of the issue merged, so a path such as `../api/schema.json` works. Not allowed with `read_only`. |
 | `repository` | string | _(required with `automatic`, unless `checks_only`)_ | `owner/name` at the CI provider. |
@@ -5592,6 +5592,8 @@ publish:
 Only the repositories the issue changed are published. All of them are merged and checked before the first push. Then they are pushed in the order of the list, and with `automatic` each one waits for the CI of the one before, unless that one is `checks_only`. The issue moves when all have passed. After a failure or a restart, what is already on its branch is not pushed again.
 
 A push to several repositories cannot be undone as one. If the CI of the second fails, the first stays on its shared branch until the corrected work is published, so put first the repository that the others need, and make its change work without theirs.
+
+A repository can lie inside another one, as in a main project that keeps its modules in folders of their own. Each is still published by itself: a commit of the outer one never holds the files of the inner one, whether or not `.gitignore` names them. `after_create` has to make the outer worktree first. The outer worktree is removed last, and stays when one inside it has to stay.
 
 In `comment`, `.branch` lists the shared branches of the published repositories, and `.commit` and `.merge` list one commit per repository together with its path, separated by commas.
 
@@ -5700,7 +5702,7 @@ A project set up by an earlier version, which kept these variables in another fi
 
 **Repositories.** An issue can change several repositories in one run. There are two ways to set that up:
 
-- Run `sortie` in the general folder that contains them. It does not have to be a repository. Sortie finds the repositories up to eight folders deep and proposes `staging` as the branch when the repository has it, or else its main branch.
+- Run `sortie` in the general folder that contains them. It does not have to be a repository. Sortie finds the repositories up to eight folders deep and proposes `staging` as the branch when the repository has it, or else its main branch, or the only one it has.
 - Run it in the main repository. Sortie also lists the repositories inside it, as not used until you choose otherwise. Choose **Add another folder** for one that is anywhere else on this computer.
 
 Enter opens a repository to set its use, shared branch, install command, checks, and what confirms its automatic publish: its CI, or only the checks. `u` and `d` change the order in which they are published. `x` takes an added folder off the list.
@@ -5711,7 +5713,7 @@ Enter opens a repository to set its use, shared branch, install command, checks,
 | read-only | Agents can read it. A change in it fails the publish. |
 | not used | Agents do not get it. |
 
-Each issue gets a folder with a worktree of every repository in use, placed to each other as on your computer, so a script that reads `../backend/schema.prisma` still finds it. An `AGENTS.md` in a general folder is copied there too. Publishing works as in [Several repositories](#several-repositories).
+Each issue gets a folder with a worktree of every repository in use, placed to each other as on your computer, so a script that reads `../backend/schema.prisma` still finds it. This includes repositories that lie inside another one: use both when the agents need the main project together with its modules. Every repository in use is copied for each issue, so leave the ones no issue needs as not used. An `AGENTS.md` in a general folder is copied there too. Publishing works as in [Several repositories](#several-repositories).
 
 **A repository without CI.** An automatic publish that waits for a CI that never runs does not end, so Start daemon looks for one first. When it finds none on the shared branch, it opens the section with the question and marks every repository that has the problem. For each, set **Confirm with** to `only the Checks` (`checks_only`, less safe; see [Without CI](#automatic-publish)), or add a CI to the repository.
 

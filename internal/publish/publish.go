@@ -389,7 +389,7 @@ func (j *job) mergeAndCheck(ctx context.Context, pending []*tree) error {
 	at := func(t *tree) string { return filepath.Join(parent, "tree", filepath.FromSlash(t.Path)) }
 	defer func() {
 		done := context.WithoutCancel(ctx)
-		for _, t := range j.trees {
+		for _, t := range slices.Backward(j.outermost()) {
 			t.git(done, t.dir, "worktree", "remove", "--force", at(t)) //nolint:errcheck,gosec // the directory goes next, and prune drops the record
 		}
 		os.RemoveAll(parent) //nolint:errcheck,gosec // a leftover temporary directory is harmless
@@ -397,7 +397,7 @@ func (j *job) mergeAndCheck(ctx context.Context, pending []*tree) error {
 			t.git(done, t.dir, "worktree", "prune") //nolint:errcheck,gosec // best effort
 		}
 	}()
-	for _, t := range j.trees {
+	for _, t := range j.outermost() {
 		if _, err := t.git(ctx, t.dir, "worktree", "add", "--quiet", "--detach", at(t), t.base); err != nil {
 			return t.named(err)
 		}
@@ -581,14 +581,21 @@ func (j *job) tell(ctx context.Context) error {
 // removeWorktrees deletes the issue's worktrees, and the workspace that held
 // several of them once none is left.
 func (j *job) removeWorktrees(ctx context.Context) {
-	kept := false
-	for _, t := range j.trees {
-		if err := t.removeWorktree(ctx); err != nil {
+	var kept []*tree
+	for _, t := range slices.Backward(j.outermost()) {
+		var err error
+		// Git deletes what lies in a worktree together with it.
+		if at := slices.IndexFunc(kept, t.contains); at >= 0 {
+			err = fmt.Errorf("it contains %s, which is kept", kept[at].Path)
+		} else {
+			err = t.removeWorktree(ctx)
+		}
+		if err != nil {
 			t.say("worktree kept: %s", err)
-			kept = true
+			kept = append(kept, t)
 		}
 	}
-	if kept || j.trees[0].Path == "" {
+	if len(kept) != 0 || j.trees[0].Path == "" {
 		return
 	}
 	if err := os.RemoveAll(j.root); err != nil {
@@ -683,6 +690,28 @@ func (j *job) excluded(magic string) []string {
 		specs = append(specs, spec, spec+"/**")
 	}
 	return specs
+}
+
+// excluded adds the repositories inside t, which are published on their own.
+func (t *tree) excluded(magic string) []string {
+	specs := t.job.excluded(magic)
+	for _, other := range t.trees {
+		if t.contains(other) {
+			specs = append(specs, ":("+magic+",literal)"+strings.TrimPrefix(other.Path, t.Path+"/"))
+		}
+	}
+	return specs
+}
+
+// contains reports whether other lies inside t in the workspace.
+func (t *tree) contains(other *tree) bool {
+	return t.Path != "" && strings.HasPrefix(other.Path, t.Path+"/")
+}
+
+// outermost returns the trees with each one after those that contain it, which
+// is the order to make them in.
+func (j *job) outermost() []*tree {
+	return slices.SortedFunc(slices.Values(j.trees), func(a, b *tree) int { return strings.Compare(a.Path, b.Path) })
 }
 
 func short(commit string) string { return commit[:min(len(commit), 12)] }

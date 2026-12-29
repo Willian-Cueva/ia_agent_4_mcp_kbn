@@ -289,6 +289,11 @@ func (s Settings) Render(repo string) (string, error) {
 		review = s.Delivered()
 	}
 	atOnce, places := max(s.AtOnce, 1), s.Places(repo)
+	// A repository inside another one is made after it.
+	outermost := slices.SortedFunc(slices.Values(places), func(a, b Place) int { return strings.Compare(a.Path, b.Path) })
+	nested := slices.ContainsFunc(places, func(a Place) bool {
+		return slices.ContainsFunc(places, func(b Place) bool { return inside(a.Source, b.Source) })
+	})
 	var b strings.Builder
 	err = workflowTemplate.Execute(&b, map[string]any{
 		"S":          s,
@@ -296,6 +301,8 @@ func (s Settings) Render(repo string) (string, error) {
 		"Repository": repo,
 		"Name":       ID(repo),
 		"Places":     places,
+		"Outermost":  outermost,
+		"Nested":     nested,
 		// The instructions of a repository are for its own folder.
 		"General":     !slices.ContainsFunc(places, func(p Place) bool { return p.Source == repo }),
 		"HookTimeout": 600000 * max(len(places), 1),

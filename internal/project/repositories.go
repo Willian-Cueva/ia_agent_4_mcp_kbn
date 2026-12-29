@@ -118,8 +118,8 @@ func RepositoriesProblem(repositories []Repository) string {
 		}
 		editable = editable || r.Use == UseEdit
 		for _, other := range repositories[:i] {
-			if other.Use != UseNone && (other.Source == r.Source || inside(other.Source, r.Source) || inside(r.Source, other.Source)) {
-				return fmt.Sprintf("%s and %s: one cannot contain the other; choose %s for one of them", other.Source, r.Source, UseNone)
+			if other.Use != UseNone && other.Source == r.Source {
+				return fmt.Sprintf("%s is on the list twice; choose %s for one of them", r.Source, UseNone)
 			}
 		}
 	}

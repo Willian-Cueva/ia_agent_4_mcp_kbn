@@ -153,8 +153,20 @@ func proposed(ctx context.Context, source, use string) project.Repository {
 				break
 			}
 		}
+		if r.Branch == "" {
+			r.Branch = onlyBranch(ctx, source)
+		}
 	}
 	return r
+}
+
+// onlyBranch returns the branch of origin when there is just one.
+func onlyBranch(ctx context.Context, repo string) string {
+	refs, err := git(ctx, repo, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin")
+	if names := strings.Fields(refs); err == nil && len(names) == 1 && names[0] != "HEAD" {
+		return names[0]
+	}
+	return ""
 }
 
 // firstSettings returns the settings the interface proposes for a repository

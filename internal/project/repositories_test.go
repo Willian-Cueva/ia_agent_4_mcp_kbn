@@ -25,6 +25,7 @@ func TestPlacesKeepTheDistanceBetweenRepositories(t *testing.T) {
 		{"one child", "/w/eco", "/w/eco/api", "api"},
 		{"a main project and one elsewhere", "/w/app", "/w/app /x/y/lib", "w/app x/y/lib"},
 		{"a main project and its sibling", "/w/app", "/w/app /w/lib", "app lib"},
+		{"a main project and those inside it", "/w/app", "/w/app/src/lib /w/app", "app/src/lib app"},
 		{"children and one elsewhere", "/w/eco", "/w/eco/api /w/lib", "eco/api lib"},
 	} {
 		s := Settings{Repositories: []Repository{{Source: "/unused/elsewhere", Use: UseNone}}}
@@ -54,8 +55,8 @@ func TestRepositoriesProblem(t *testing.T) {
 		{"nothing to change", "at least one", []Repository{{Source: "/w/docs", Use: UseRead, Branch: "main"}}},
 		{"no branch", "api: fill in Shared branch", []Repository{with(func(r *Repository) { r.Branch = "" })}},
 		{"no checks", "api: fill in Checks", []Repository{with(func(r *Repository) { r.Checks = "" })}},
-		{"one inside another", "contain", []Repository{good, with(func(r *Repository) { r.Source = "/w/api/web" })}},
-		{"one inside another that is not used", "", []Repository{with(func(r *Repository) { r.Use = UseNone }), with(func(r *Repository) { r.Source = "/w/api/web" })}},
+		{"one inside another", "", []Repository{good, with(func(r *Repository) { r.Source = "/w/api/web" })}},
+		{"twice", "twice", []Repository{good, good}},
 	} {
 		if got := RepositoriesProblem(tt.repositories); (tt.want == "") != (got == "") || !strings.Contains(got, tt.want) {
 			t.Errorf("%s: problem = %q, want %q", tt.name, got, tt.want)
@@ -215,6 +216,41 @@ func TestHookMakesAWorktreePerRepository(t *testing.T) {
 	}
 	if text, err := os.ReadFile(filepath.Join(workspace, "AGENTS.md")); err != nil || string(text) != "general\n" {
 		t.Errorf("AGENTS.md = %q, %v", text, err)
+	}
+}
+
+// The outer repository has to be there first, whatever the order they are
+// published in.
+func TestHookNestsRepositories(t *testing.T) {
+	t.Parallel()
+
+	s := hookScene{T: t, root: t.TempDir()}
+	app := s.repository("app")
+	settings := manySettings(
+		Repository{Source: s.repository("app/src/lib"), Use: UseEdit, Branch: "staging", Install: "test -e ../../.git", Checks: "true"},
+		Repository{Source: s.repository("app/src/docs"), Use: UseRead, Branch: "staging"},
+		Repository{Source: app, Use: UseEdit, Branch: "staging", Install: "test -e src/lib/.git", Checks: "true"},
+	)
+	workspace, err := s.run(settings, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for place, branch := range map[string]string{"app": "task/KAN-1", "app/src/lib": "task/KAN-1", "app/src/docs": ""} {
+		dir := filepath.Join(workspace, place)
+		if got := s.git(dir, "branch", "--show-current"); got != branch {
+			t.Errorf("%s is on %q, want %q", place, got, branch)
+		}
+		if top := s.git(dir, "rev-parse", "--show-prefix"); top != "" {
+			t.Errorf("%s is no worktree of its own, but %q of another", place, top)
+		}
+	}
+	const separate = "Some of them lie inside another one"
+	if text, err := settings.Render(app); err != nil || !strings.Contains(text, separate) {
+		t.Errorf("the prompt does not say that they are separate: %v", err)
+	}
+	settings.Repositories[2].Use = UseNone
+	if text, err := settings.Render(app); err != nil || strings.Contains(text, separate) {
+		t.Errorf("the prompt speaks of nested repositories without any: %v", err)
 	}
 }
 
