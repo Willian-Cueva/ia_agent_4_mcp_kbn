@@ -345,6 +345,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 	var terminal bool
 	var evidenceResult handoffEvidenceResult
 	var evidenceWithheld bool
+	var publishEarlierWork bool
 	var evidenceWorkObserved bool
 	var evidenceErr error
 	if workerResult.ExitKind == WorkerExitNormal {
@@ -376,6 +377,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 					Reason:  "work of an earlier run waits to be published",
 				}
 				evidenceWithheld = false
+				publishEarlierWork = true
 				log.Info("run changed nothing, publishing the earlier work again")
 			}
 
@@ -953,7 +955,7 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 				}
 
 				var hop stageHopDecision
-				if !verifiedTerminal {
+				if !verifiedTerminal && !publishEarlierWork {
 					hop = advanceStage(ctx, state, entry, workerResult, params, noChangeDeclared, log)
 					if hop.Result != "" {
 						reportStageHop(ctx, state, params, runID, identity, hop, log)

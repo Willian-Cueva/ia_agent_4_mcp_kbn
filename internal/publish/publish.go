@@ -359,12 +359,20 @@ func (j *job) makeCheckDir() (string, error) {
 			if !entry.IsDir() || !strings.HasPrefix(entry.Name(), checkDirPrefix) {
 				continue
 			}
-			if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > checkDirMaxAge {
-				os.RemoveAll(filepath.Join(root, entry.Name())) //nolint:errcheck,gosec // tried again by the next publish
+			dir := filepath.Join(root, entry.Name())
+			if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > checkDirMaxAge && isCheckDir(dir) {
+				os.RemoveAll(dir) //nolint:errcheck,gosec // tried again by the next publish
 			}
 		}
 	}
 	return os.MkdirTemp(root, checkDirPrefix)
+}
+
+// isCheckDir reports whether dir holds nothing but what a publish puts there,
+// so that a directory of someone else with such a name is left alone.
+func isCheckDir(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return err == nil && !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() != "tree" || !e.IsDir() })
 }
 
 // mergeAndCheck merges the work of the pending repositories in temporary

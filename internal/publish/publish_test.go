@@ -196,15 +196,15 @@ func TestPublish_ChecksRunNextToTheWorkspaces(t *testing.T) {
 	where := filepath.Join(t.TempDir(), "where")
 	s := newScene(t, "pwd -P > '"+where+"'")
 	root := s.publisher.WorkspaceRoot
-	abandoned, current := filepath.Join(root, "sortie-publish~old"), filepath.Join(root, "sortie-publish~new")
-	for _, dir := range []string{abandoned, current} {
-		if err := os.Mkdir(dir, 0o700); err != nil {
+	abandoned, current, foreign := filepath.Join(root, "sortie-publish~old"), filepath.Join(root, "sortie-publish~new"), filepath.Join(root, "sortie-publish~other")
+	s.write(abandoned, "tree/app.txt", "left behind\n")
+	s.write(current, "tree/app.txt", "in use\n")
+	s.git(s.repo, "worktree", "add", "--quiet", "--detach", foreign)
+	past := time.Now().Add(-25 * time.Hour)
+	for _, dir := range []string{abandoned, foreign} {
+		if err := os.Chtimes(dir, past, past); err != nil {
 			t.Fatal(err)
 		}
-	}
-	past := time.Now().Add(-25 * time.Hour)
-	if err := os.Chtimes(abandoned, past, past); err != nil {
-		t.Fatal(err)
 	}
 
 	if err := s.publisher.Publish(t.Context(), "PROJ-1"); err != nil {
@@ -226,8 +226,8 @@ func TestPublish_ChecksRunNextToTheWorkspaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != filepath.Base(current) {
-		t.Errorf("left in the workspace root: %v, want only the publish that may still run", entries)
+	if len(entries) != 2 || entries[0].Name() != filepath.Base(current) || entries[1].Name() != filepath.Base(foreign) {
+		t.Errorf("left in the workspace root: %v, want the publish that may still run and the worktree that is not a publish", entries)
 	}
 }
 

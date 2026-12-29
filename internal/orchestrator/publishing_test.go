@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sortie-ai/sortie/internal/config"
 	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/notify/route"
 	"github.com/sortie-ai/sortie/internal/publish"
@@ -433,6 +434,27 @@ func TestRunWithoutChangesAndWithoutAFailedPublishIsAnAbsence(t *testing.T) {
 		t.Errorf("pushes = %q, retry = %v, want none and a retry", s.publisher.pushes, s.orch.state.RetryAttempts[pubFirst])
 	}
 	CancelRetry(s.orch.state, pubFirst)
+}
+
+func TestRunWithoutChangesPublishesEarlierWorkBeforeTheNextStage(t *testing.T) {
+	t.Parallel()
+
+	dir, baseline := handoffEvidenceGitWorkspace(t)
+	state := exitStateWithIssue(t, pubFirst, "In Progress")
+	state.Running[pubFirst].RuleName = "dev"
+	params := handoffEvidenceExitParams(t, &mockExitStore{}, &mockTrackerAdapter{}, &spyMetrics{})
+	params.PublishFirst = true
+	params.WorkUnpublished = func(context.Context, string) bool { return true }
+	params.Dispatch = config.DispatchConfig{Rules: []config.DispatchRule{
+		{Name: "dev", Next: "review"}, {Name: "review", Stage: "In Review"},
+	}}
+	HandleWorkerExit(state, WorkerResult{
+		IssueID: pubFirst, Identifier: pubFirst, ExitKind: WorkerExitNormal, AgentAdapter: "mock",
+		WorkspacePath: dir, HandoffEvidenceBaseline: baseline, HandoffEvidencePolicy: config.HandoffEvidenceObserved,
+	}, params)
+	if entry := state.Parked[pubFirst]; entry == nil || entry.Reason != parkReasonPublishing {
+		t.Errorf("parked = %+v, want it publishing", entry)
+	}
 }
 
 func TestPublishStopsWhenCIGivesNoResult(t *testing.T) {
