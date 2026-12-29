@@ -584,7 +584,10 @@ func TestListWorkspaceKeys(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 
-		// Create two directories and one regular file.
+		// Create two directories, one no issue can have, and one regular file.
+		if err := os.Mkdir(filepath.Join(root, "sortie-publish~1"), 0o750); err != nil {
+			t.Fatal(err)
+		}
 		for _, dir := range []string{"PROJ-1", "PROJ-2"} {
 			if err := os.Mkdir(filepath.Join(root, dir), 0o750); err != nil {
 				t.Fatalf("setup mkdir %s: %v", dir, err)

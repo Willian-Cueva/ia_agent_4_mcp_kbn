@@ -1127,6 +1127,12 @@ on_worker_exit(issue_id, reason, worker_result, state):
       undeterminable = evidence.verdict == "evidence not determinable"
       evidence_withheld = absence or (undeterminable and policy == "strict")
 
+      # Work of an earlier run whose automatic publish failed, or that CI has
+      # not passed, still waits: the run may rightly have changed nothing.
+      if evidence_withheld and work_unpublished(issue_id):
+        evidence.verdict = "work observed"
+        evidence_withheld = false
+
       # Before recording an absence failure, re-read the issue's state
       # once, gated the same way the permit path's own pre-write read is
       # gated below. A terminal result routes this exit to disposition 2

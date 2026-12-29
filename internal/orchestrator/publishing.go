@@ -347,7 +347,7 @@ func (o *Orchestrator) settlePublishes(ctx context.Context) {
 		case end.record.Stopped:
 			o.parkUnpublished(ctx, issueID, entry, end.record.Reason)
 		default:
-			entry.Statement = fmt.Sprintf("%s. The full output is in %s. Correct the work; Sortie publishes it again.",
+			entry.Statement = fmt.Sprintf("%s. The full output is in %s. Correct the work, or change nothing when the work is not the cause; Sortie publishes it again.",
 				strings.TrimSuffix(end.record.Reason, "."), publish.FailurePath())
 			log.Warn("publish failed, returning the issue to its agent", slog.String("reason", end.record.Reason), slog.Int("failures", end.record.Failures))
 			unparkIssue(ctx, o.state, issueID, unparkTriggerPublishFailed, o.store, log)
@@ -432,6 +432,21 @@ func (o *Orchestrator) observePublishing(ctx context.Context, issueID string, en
 		log.Error("failed to delete the publish record", slog.Any("error", err))
 	}
 	o.recordParkReleaseOutcome(ctx, issueID, entry.Identifier, observed, terminalStates)
+}
+
+// workUnpublished reports whether the issue has a publish that failed or that
+// CI has not passed. The attempt limit of the publish bounds how often a run
+// without changes can start it again.
+func (o *Orchestrator) workUnpublished(ctx context.Context, issueID string) bool {
+	if !o.publishing.enabled() {
+		return false
+	}
+	publishes, err := o.store.ListIssuePublishes(ctx)
+	if err != nil {
+		o.logger.Warn("failed to read the publish records", slog.String("issue_id", issueID), slog.Any("error", err))
+		return false
+	}
+	return slices.ContainsFunc(publishes, func(r storage.IssuePublish) bool { return r.IssueID == issueID })
 }
 
 func firstLine(text string) string {

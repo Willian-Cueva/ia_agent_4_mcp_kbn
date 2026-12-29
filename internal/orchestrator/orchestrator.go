@@ -747,6 +747,7 @@ func (o *Orchestrator) handleWorkerExit(ctx context.Context, workerExit WorkerRe
 			HandoffParkingLabel:               o.handoffParkingLabel,
 			Questions:                         cfg.Questions,
 			PublishFirst:                      o.publishing.enabled(),
+			WorkUnpublished:                   o.workUnpublished,
 			OnRetryFire:                       o.onRetryFire,
 			Ctx:                               ctx,
 			Logger:                            o.logger,
@@ -2612,6 +2613,7 @@ func (o *Orchestrator) drainRunningWorkers() {
 				ReleaseHeld:                       o.once != nil,
 				MaxConsecutiveAbsences:            cfg.Agent.MaxConsecutiveAbsences,
 				PublishFirst:                      o.publishing.enabled(),
+				WorkUnpublished:                   o.workUnpublished,
 				OnRetryFire:                       func(string) {}, // no-op: prevent retry fire events from reaching the event loop during drain
 				Ctx:                               drainCtx,
 				Logger:                            o.logger,

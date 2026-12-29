@@ -75,7 +75,7 @@ Distinct terminal reasons are important because retry logic and logs differ.
     3. A handoff state is configured, the issue is still in an active state, the exit is not a blocked soft stop, and the dispatch drives issue state. Only where all four conditions hold, apply the run's frozen `tracker.handoff_evidence` policy as a fifth condition:
        - Under `off`, compute no verdict and preserve the previous handoff behavior.
        - `Work observed` permits the handoff. It also resets the issue's consecutive-absence count to zero immediately, even if the later tracker write fails.
-       - `Absence of work observed` withholds the handoff.
+       - `Absence of work observed` withholds the handoff, unless `publish.automatic` still holds earlier work of the issue unpublished, which counts as `work observed` (Section 14.2).
        - `Evidence not determinable` permits the handoff under `observed` and withholds it under `strict`, where it is treated as an absence for the failure disposition and consecutive count. The verdict is recorded in either policy.
        - A run that declared the requested outcome already held, and whose declaration stood through the self-review phase where that phase ran, is tested ahead of the four branches above and always yields `work observed`, under every policy value including `off`: it runs no workspace inspection and cannot be withheld or classified as undeterminable. Under `off`, where no verdict is otherwise computed, the declaration still selects the transition target. The transition target for a declared run is `tracker.no_change_state` where that field is configured, and `tracker.handoff_state` otherwise; an undeclared run always targets `tracker.handoff_state`.
 

@@ -220,13 +220,12 @@ func Ensure(root, identifier string) (EnsureResult, error) {
 }
 
 // ListWorkspaceKeys returns the names of direct child directories
-// under root. Non-directory entries and symlinks are skipped. Returns
-// an empty slice (not nil) if root does not exist or contains no
-// directories.
+// under root. Non-directory entries, symlinks, and names that
+// [SanitizeKey] never returns are skipped. Returns an empty slice (not
+// nil) if root does not exist or contains no such directories.
 //
-// This function does not validate or reverse-map keys to identifiers;
-// callers are responsible for matching keys against known issue
-// identifiers.
+// This function does not reverse-map keys to identifiers; callers are
+// responsible for matching keys against known issue identifiers.
 func ListWorkspaceKeys(root string) ([]string, error) {
 	if root == "" {
 		return nil, &PathError{
@@ -258,6 +257,9 @@ func ListWorkspaceKeys(root string) ([]string, error) {
 
 	keys := make([]string, 0, len(entries))
 	for _, entry := range entries {
+		if key, err := SanitizeKey(entry.Name()); err != nil || key != entry.Name() {
+			continue
+		}
 		fi, statErr := os.Lstat(filepath.Join(absRoot, entry.Name()))
 		if statErr != nil {
 			if errors.Is(statErr, fs.ErrNotExist) {

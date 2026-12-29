@@ -204,7 +204,7 @@ func TestRepositories_NothingIsPushedWhenAnyCheckOrMergeFails(t *testing.T) {
 				t.Error("api was pushed")
 			}
 			for _, name := range []string{"api", "web", "docs"} {
-				if trees := m.git(m.source(name), "worktree", "list"); strings.Contains(trees, "sortie-publish-") {
+				if trees := m.git(m.source(name), "worktree", "list"); strings.Contains(trees, "sortie-publish") {
 					t.Errorf("%s keeps the temporary worktree:\n%s", name, trees)
 				}
 			}

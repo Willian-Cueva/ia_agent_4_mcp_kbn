@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/workspace"
@@ -339,6 +340,33 @@ func (t *tree) publishedMerge(ctx context.Context) (string, error) {
 	return "", nil
 }
 
+// checkDirPrefix starts the name of the directory a publish runs its checks
+// in. No workspace key holds a "~", so it is never taken for a workspace.
+const checkDirPrefix = "sortie-publish~"
+
+// checkDirMaxAge is how old a directory must be to belong to a publish that was
+// interrupted, rather than to one of another process.
+const checkDirMaxAge = 24 * time.Hour
+
+// makeCheckDir makes the directory for the checks beside the workspaces. The
+// system's temporary directory is often a small one held in memory, which the
+// dependencies and the build of a project can fill. It also removes what
+// interrupted publishes left behind.
+func (j *job) makeCheckDir() (string, error) {
+	root := filepath.Dir(j.root)
+	if entries, err := os.ReadDir(root); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() || !strings.HasPrefix(entry.Name(), checkDirPrefix) {
+				continue
+			}
+			if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > checkDirMaxAge {
+				os.RemoveAll(filepath.Join(root, entry.Name())) //nolint:errcheck,gosec // tried again by the next publish
+			}
+		}
+	}
+	return os.MkdirTemp(root, checkDirPrefix)
+}
+
 // mergeAndCheck merges the work of the pending repositories in temporary
 // worktrees and runs their checks on the result. The worktrees lie to each
 // other as the repositories do in the workspace, and the repositories without
@@ -346,7 +374,7 @@ func (t *tree) publishedMerge(ctx context.Context) (string, error) {
 // reads another repository sees what will be published. Nothing leaves this
 // computer.
 func (j *job) mergeAndCheck(ctx context.Context, pending []*tree) error {
-	parent, err := os.MkdirTemp("", "sortie-publish-")
+	parent, err := j.makeCheckDir()
 	if err != nil {
 		return err
 	}

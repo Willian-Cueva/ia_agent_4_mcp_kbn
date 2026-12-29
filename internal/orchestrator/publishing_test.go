@@ -211,13 +211,31 @@ func (s *publishScene) restart() {
 	s.start(state)
 }
 
+// restartRunning applies changed settings while an agent works on issueID.
+func (s *publishScene) restartRunning(issueID string) {
+	state := NewState(1000, 2, 0, nil, AgentTotals{})
+	state.Running = exitStateWithIssue(s.T, issueID, "To Do").Running
+	state.Claimed[issueID] = struct{}{}
+	s.start(state)
+}
+
 func (s *publishScene) finishWork(issueID string) {
+	s.finish(issueID, WorkerResult{})
+}
+
+// finishUnchanged ends a run that left its workspace as it found it.
+func (s *publishScene) finishUnchanged(issueID string) {
+	dir, baseline := handoffEvidenceGitWorkspace(s.T)
+	s.finish(issueID, WorkerResult{WorkspacePath: dir, HandoffEvidenceBaseline: baseline})
+}
+
+func (s *publishScene) finish(issueID string, result WorkerResult) {
 	entry := s.orch.state.Running[issueID]
 	entry.SessionID = "sess-1"
 	entry.AgentKind = s.wm.config.Agent.Kind
-	s.orch.handleWorkerExit(s.Context(), WorkerResult{
-		IssueID: issueID, Identifier: issueID, ExitKind: WorkerExitNormal, AgentAdapter: "mock", SessionID: "sess-1",
-	})
+	result.IssueID, result.Identifier = issueID, issueID
+	result.ExitKind, result.AgentAdapter, result.SessionID = WorkerExitNormal, "mock", "sess-1"
+	s.orch.handleWorkerExit(s.Context(), result)
 	s.orch.state.TrackerOpsWg.Wait()
 }
 
@@ -373,6 +391,48 @@ func TestFailedCIReturnsToTheSameSessionThenStops(t *testing.T) {
 	if len(s.resumes) != 0 {
 		t.Error("the agent ran again without a new failure")
 	}
+}
+
+// A failure the agent cannot correct, such as a full disk, leaves its next run
+// with nothing to change while the work still waits to be published.
+func TestRunWithoutChangesAfterAFailedPublishPublishesAgain(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.settings.MaxAttempts = 3
+	s.restartRunning(pubFirst)
+	s.publisher.pushErr = &publish.Rejection{Summary: "check failed: disk quota exceeded"}
+	s.finishWork(pubFirst)
+	s.tick()
+	waittest.Receive(t, s.prompts, "prompt")
+	s.want("while the agent looks at the failure", "To Do", "")
+
+	s.finishUnchanged(pubFirst)
+	s.want("after a run without changes", "To Do", parkReasonPublishing)
+	if len(s.publisher.pushes) != 2 {
+		t.Errorf("pushes = %q, want a second one", s.publisher.pushes)
+	}
+	s.tick()
+	waittest.Receive(t, s.prompts, "prompt")
+
+	s.finishUnchanged(pubFirst)
+	s.tick()
+	s.want("after the last attempt", "To Do", parkReasonPublishFailed)
+	if len(s.publisher.pushes) != 3 || len(s.publisher.stops) != 1 {
+		t.Errorf("pushes = %q and stops = %q, want 3 and 1", s.publisher.pushes, s.publisher.stops)
+	}
+}
+
+func TestRunWithoutChangesAndWithoutAFailedPublishIsAnAbsence(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst)
+	s.finishUnchanged(pubFirst)
+	s.want("after a run without changes", "To Do", "")
+	if len(s.publisher.pushes) != 0 || s.orch.state.RetryAttempts[pubFirst] == nil {
+		t.Errorf("pushes = %q, retry = %v, want none and a retry", s.publisher.pushes, s.orch.state.RetryAttempts[pubFirst])
+	}
+	CancelRetry(s.orch.state, pubFirst)
 }
 
 func TestPublishStopsWhenCIGivesNoResult(t *testing.T) {

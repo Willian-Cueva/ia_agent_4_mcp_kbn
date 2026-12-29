@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sortie-ai/sortie/internal/domain"
 )
@@ -147,7 +148,7 @@ func (s *scene) wantUntouched(err error, wantErr string) {
 	if content, err := os.ReadFile(filepath.Join(s.worktree, "new.txt")); err != nil || string(content) != "new\n" {
 		s.t.Errorf("work in the worktree = %q, %v, want it kept", content, err)
 	}
-	if trees := s.git(s.repo, "worktree", "list"); strings.Contains(trees, "sortie-publish-") {
+	if trees := s.git(s.repo, "worktree", "list"); strings.Contains(trees, "sortie-publish") {
 		s.t.Errorf("temporary worktree left behind:\n%s", trees)
 	}
 }
@@ -187,6 +188,46 @@ func TestPublish_FailedCheck(t *testing.T) {
 	s.wantUntouched(err, "broken test")
 	if s.tracker.issue.State != "Approval" {
 		t.Errorf("state = %q", s.tracker.issue.State)
+	}
+}
+
+// The checks install dependencies and build, which can fill a small /tmp.
+func TestPublish_ChecksRunNextToTheWorkspaces(t *testing.T) {
+	where := filepath.Join(t.TempDir(), "where")
+	s := newScene(t, "pwd -P > '"+where+"'")
+	root := s.publisher.WorkspaceRoot
+	abandoned, current := filepath.Join(root, "sortie-publish~old"), filepath.Join(root, "sortie-publish~new")
+	for _, dir := range []string{abandoned, current} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(abandoned, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.publisher.Publish(t.Context(), "PROJ-1"); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	got, err := os.ReadFile(where)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(got), filepath.Join(resolved, "sortie-publish~")) {
+		t.Errorf("checks ran in %q, want a directory of %s", got, resolved)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(current) {
+		t.Errorf("left in the workspace root: %v, want only the publish that may still run", entries)
 	}
 }
 

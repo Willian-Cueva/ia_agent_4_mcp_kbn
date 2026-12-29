@@ -82,6 +82,10 @@ type HandleWorkerExitParams struct {
 	// of moving it to HandoffState.
 	PublishFirst bool
 
+	// WorkUnpublished reports whether work of an earlier run of the issue still
+	// waits to be published. Nil means it never does.
+	WorkUnpublished func(ctx context.Context, issueID string) bool
+
 	// OnRetryFire routes an expired retry timer back into the event loop.
 	OnRetryFire func(issueID string)
 
@@ -363,6 +367,17 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 				)
 			}
 			evidenceWithheld = handoffEvidenceWithholds(policy, evidenceResult)
+
+			// A publish can fail for a reason the agent has nothing to change
+			// for, and the baseline of this run does not know the earlier work.
+			if evidenceWithheld && params.WorkUnpublished != nil && params.WorkUnpublished(ctx, workerResult.IssueID) {
+				evidenceResult = handoffEvidenceResult{
+					Verdict: handoffWorkObserved,
+					Reason:  "work of an earlier run waits to be published",
+				}
+				evidenceWithheld = false
+				log.Info("run changed nothing, publishing the earlier work again")
+			}
 
 			// Before recording an absence failure, re-read the tracker state
 			// once: the resolved observation may be stale by the time
