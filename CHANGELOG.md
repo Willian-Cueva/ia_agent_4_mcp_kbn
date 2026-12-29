@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tracker.env_file` names the `.env` file that `tracker.api_key` is read from, so each project can use its own credential without exporting it to the agents.
 
 ### Fixed
+- Finished work that interrupted runs left behind is published. When a restart cut a run short and the next one rightly found nothing more to change, Sortie took it for an absence of work and stopped the issue with `needs-human`. Now it accepts the work once the agent reports it as finished.
 - Runs that a shutdown or restart of Sortie cut short no longer count toward `agent.max_sessions`, so restarts do not use up the sessions of an issue. This also holds for runs already recorded, and the interface, the dashboard, and the `sortie_status` figures agree with it.
 - Finished work whose publish failed for a reason that is not its own, such as a full disk, is published again when the agent rightly changes nothing. Before, the issue stopped with `needs-human` as if there were no work.
 - Publishing merges and checks the work beside the workspaces instead of in `/tmp`, which is often small and could fill up during an install or a build.

@@ -86,6 +86,10 @@ type HandleWorkerExitParams struct {
 	// waits to be published. Nil means it never does.
 	WorkUnpublished func(ctx context.Context, issueID string) bool
 
+	// WorkLeftBehind reports whether earlier runs of the issue left work in its
+	// workspace that nobody published. Nil means they never do.
+	WorkLeftBehind func(ctx context.Context, issue domain.Issue) bool
+
 	// OnRetryFire routes an expired retry timer back into the event loop.
 	OnRetryFire func(issueID string)
 
@@ -379,6 +383,18 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 				evidenceWithheld = false
 				publishEarlierWork = true
 				log.Info("run changed nothing, publishing the earlier work again")
+			}
+
+			// Nor does it know the work of runs that were cut short. Only the
+			// agent can tell whether that work is finished.
+			if evidenceWithheld && workerResult.SoftStop && workerResult.SoftStopReason == string(workspace.StatusNeedsHumanReview) &&
+				params.WorkLeftBehind != nil && params.WorkLeftBehind(ctx, entry.Issue) {
+				evidenceResult = handoffEvidenceResult{
+					Verdict: handoffWorkObserved,
+					Reason:  "earlier runs left work that the agent declared finished",
+				}
+				evidenceWithheld = false
+				log.Info("run changed nothing, accepting the work earlier runs left")
 			}
 
 			// Before recording an absence failure, re-read the tracker state

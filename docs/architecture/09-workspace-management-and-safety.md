@@ -101,6 +101,7 @@ The baseline records the workspace's committed position and enough working-tree 
 
 - A moved committed position or a working-tree state that differs from the baseline is work observed.
 - Workspace SCM metadata naming a pushed commit or pull request for the issue is also work observed, even when an earlier run wrote that metadata. Per-issue workspaces are reused, so this positive signal prevents a later no-op run from stranding work that was already pushed.
+- With automatic publishing, work that waits to be published after a failed publish is also work observed, although this run did not change it. So is unpublished work in the workspace when the run declares `needs-human-review` and an earlier run of the issue ended for another reason than an observed absence, for example because a restart cut it short. Without such an earlier run, what the workspace held before the agent started comes from its preparation and proves nothing.
 - When no positive signal holds, a successful inspection against a baseline is absence of work observed. A missing baseline, a non-version-controlled workspace, a failed inspection, or no recorded workspace yields evidence not determinable instead.
 
 No particular source-control command or baseline representation is prescribed. The contract must distinguish pre-existing uncommitted state from changes made by this run and must recognize a commit created by `after_run` even when that hook leaves the tree clean.

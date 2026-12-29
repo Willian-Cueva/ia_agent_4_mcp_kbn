@@ -93,6 +93,7 @@ type fakePublisher struct {
 	passed  bool
 	noWork  bool
 	second  bool // the work spans a second repository
+	left    bool // the workspace holds work nobody published
 
 	pushes []string // issue and the merge it was given as the last one
 	nexts  []string // merges given to Next
@@ -110,6 +111,8 @@ func (p *fakePublisher) Push(_ context.Context, issue domain.Issue, last string)
 	}
 	return "merge-of-" + issue.ID, nil
 }
+
+func (p *fakePublisher) Unpublished(context.Context, domain.Issue) (bool, error) { return p.left, nil }
 
 func (p *fakePublisher) Next(_ context.Context, _ domain.Issue, merge string) (string, error) {
 	p.nexts = append(p.nexts, merge)
@@ -173,6 +176,7 @@ func newPublishScene(t *testing.T, issueIDs ...string) *publishScene {
 	for _, id := range issueIDs {
 		board.states[id] = "To Do"
 		for issueID, entry := range exitStateWithIssue(t, id, "To Do").Running {
+			entry.Issue.ID = id
 			state.Running[issueID], state.Claimed[issueID] = entry, struct{}{}
 		}
 	}
@@ -585,5 +589,76 @@ func TestIncompleteWorkIsNotPublishedWithAnEarlierPublishPending(t *testing.T) {
 	s.want("after a poll", "To Do", parkReasonAgentIncomplete)
 	if len(s.publisher.pushes) != 0 {
 		t.Errorf("pushed %v, want nothing", s.publisher.pushes)
+	}
+}
+
+// Runs that were cut short leave work behind, and the run that finds nothing
+// more to do says that it is finished.
+func TestRunWithoutChangesPublishesWorkOfInterruptedRuns(t *testing.T) {
+	t.Parallel()
+
+	const finished = "needs-human-review"
+	absence := storage.HandoffAbsenceErrorPrefix + "no work"
+	for _, tt := range []struct {
+		name    string
+		earlier []*string // errors of the runs before this one
+		left    bool
+		status  string
+		want    string
+	}{
+		{"interrupted", []*string{new(storage.ShutdownError)}, true, finished, parkReasonPublishing},
+		{"judged an absence since", []*string{new(storage.ShutdownError), &absence}, true, finished, parkReasonPublishing},
+		{"not said to be finished", []*string{new(storage.ShutdownError)}, true, "", ""},
+		{"nothing left", []*string{new(storage.ShutdownError)}, false, finished, ""},
+		{"left by the preparation, first run", nil, true, finished, ""},
+		{"left by the preparation, later run", []*string{&absence}, true, finished, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := newPublishScene(t, pubFirst)
+			s.publisher.left = tt.left
+			for i, runErr := range tt.earlier {
+				if _, err := s.store.AppendRunHistory(s.Context(), storage.RunHistory{
+					IssueID: pubFirst, Identifier: pubFirst, Attempt: i + 1, AgentAdapter: "mock", Status: "cancelled", Error: runErr,
+					StartedAt: "2026-01-01T00:00:00Z", CompletedAt: "2026-01-01T00:01:00Z",
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir, baseline := handoffEvidenceGitWorkspace(t)
+			s.finish(pubFirst, WorkerResult{WorkspacePath: dir, HandoffEvidenceBaseline: baseline, SoftStop: tt.status != "", SoftStopReason: tt.status})
+			s.want("after a run without changes", "To Do", tt.want)
+			if tt.want != "" {
+				s.tick()
+				if len(s.publisher.pushes) != 1 {
+					t.Errorf("pushes = %q, want one", s.publisher.pushes)
+				}
+			}
+			CancelRetry(s.orch.state, pubFirst)
+		})
+	}
+}
+
+// Work a stage left behind goes to the next stage like any other.
+func TestWorkOfInterruptedRunsGoesThroughTheNextStage(t *testing.T) {
+	t.Parallel()
+
+	dir, baseline := handoffEvidenceGitWorkspace(t)
+	state := exitStateWithIssue(t, pubFirst, "In Progress")
+	state.Running[pubFirst].RuleName = "dev"
+	params := handoffEvidenceExitParams(t, &mockExitStore{}, &mockTrackerAdapter{}, &spyMetrics{})
+	params.PublishFirst = true
+	params.WorkLeftBehind = func(context.Context, domain.Issue) bool { return true }
+	params.Dispatch = config.DispatchConfig{Rules: []config.DispatchRule{
+		{Name: "dev", Next: "review"}, {Name: "review", Stage: "In Review"},
+	}}
+	HandleWorkerExit(state, WorkerResult{
+		IssueID: pubFirst, Identifier: pubFirst, ExitKind: WorkerExitNormal, AgentAdapter: "mock",
+		SoftStop: true, SoftStopReason: "needs-human-review",
+		WorkspacePath: dir, HandoffEvidenceBaseline: baseline, HandoffEvidencePolicy: config.HandoffEvidenceObserved,
+	}, params)
+	if entry := state.Parked[pubFirst]; entry != nil {
+		t.Errorf("parked = %+v, want the next stage", entry)
 	}
 }

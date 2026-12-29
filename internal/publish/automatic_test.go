@@ -275,3 +275,34 @@ func TestParseConfig_Automatic(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomatic_Unpublished(t *testing.T) {
+	want := func(s *scene, p AutomaticPublisher, when string, want bool) {
+		t.Helper()
+		if got, err := p.Unpublished(t.Context(), s.tracker.issue); err != nil || got != want {
+			t.Errorf("Unpublished %s = %v, %v, want %v", when, got, err, want)
+		}
+	}
+	s, p := newAutomatic(t, "true")
+	want(s, p, "with changes", true)
+	s.git(s.worktree, "add", "app.txt", "new.txt")
+	s.git(s.worktree, "commit", "--quiet", "-m", "work")
+	want(s, p, "with a commit", true)
+	if _, err := p.Push(t.Context(), s.tracker.issue, ""); err != nil {
+		t.Fatal(err)
+	}
+	want(s, p, "after the push, with only excluded files", false)
+}
+
+func TestAutomatic_UnpublishedInSeveralRepositories(t *testing.T) {
+	m := newManyScene(t, nil)
+	want := func(when string, want bool) {
+		t.Helper()
+		if got, err := m.publisher.Unpublished(t.Context(), m.tracker.issue); err != nil || got != want {
+			t.Errorf("Unpublished %s = %v, %v, want %v", when, got, err, want)
+		}
+	}
+	want("without work", false)
+	m.write(m.tree("web"), "new.txt", "web\n")
+	want("with work in one", true)
+}

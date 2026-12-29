@@ -1133,6 +1133,12 @@ on_worker_exit(issue_id, reason, worker_result, state):
         evidence.verdict = "work observed"
         evidence_withheld = false
 
+      # So does unpublished work that earlier runs left when they were cut
+      # short, once the agent declares it finished.
+      if evidence_withheld and worker_result.soft_stop_reason == "needs-human-review" and work_left_behind(issue_id):
+        evidence.verdict = "work observed"
+        evidence_withheld = false
+
       # Before recording an absence failure, re-read the issue's state
       # once, gated the same way the permit path's own pre-write read is
       # gated below. A terminal result routes this exit to disposition 2

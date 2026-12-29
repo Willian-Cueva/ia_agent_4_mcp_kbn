@@ -134,6 +134,25 @@ func (j *job) pushFirst(ctx context.Context, pending []*tree, passed merges) (st
 	return published.text(), nil
 }
 
+// Unpublished reports whether the issue's worktrees hold work that the shared
+// branches lack, as far as this computer knows: it asks no remote and changes
+// nothing.
+func (p AutomaticPublisher) Unpublished(ctx context.Context, issue domain.Issue) (bool, error) {
+	j := p.newJob(issue, issue.State)
+	if err := j.locate(ctx); err != nil {
+		return false, err
+	}
+	for _, t := range j.trees {
+		if t.ReadOnly {
+			continue
+		}
+		if changes, err := t.changes(ctx); err != nil || changes != "" {
+			return err == nil, t.named(err)
+		}
+	}
+	return false, nil
+}
+
 // CheckCI returns whether CI passed for every merge in merge that has to wait
 // for it. The others passed their checks before they were pushed. A failed CI
 // is a [*Rejection].

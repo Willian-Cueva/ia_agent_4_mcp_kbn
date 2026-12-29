@@ -28,6 +28,7 @@ const publishCallTimeout = 2 * time.Minute
 type IssuePublisher interface {
 	Push(ctx context.Context, issue domain.Issue, last string) (merge string, err error)
 	Next(ctx context.Context, issue domain.Issue, merge string) (all string, err error)
+	Unpublished(ctx context.Context, issue domain.Issue) (bool, error)
 	CheckCI(ctx context.Context, merge string) (passed bool, err error)
 	Finish(ctx context.Context, issue domain.Issue, merge string) error
 	Stop(ctx context.Context, issue domain.Issue, merge, reason string) (commentID string, err error)
@@ -447,6 +448,35 @@ func (o *Orchestrator) workUnpublished(ctx context.Context, issueID string) bool
 		return false
 	}
 	return slices.ContainsFunc(publishes, func(r storage.IssuePublish) bool { return r.IssueID == issueID })
+}
+
+// workLeftBehind reports whether an earlier run of the issue can have left work
+// and its workspace holds some that is not published. Without such a run, what
+// the workspace holds comes from its preparation.
+func (o *Orchestrator) workLeftBehind(ctx context.Context, issue domain.Issue) bool {
+	if !o.publishing.enabled() {
+		return false
+	}
+	log := logging.WithIssue(o.logger, issue.ID, issue.Identifier)
+	runs, err := o.store.QueryRunHistoryByIssue(ctx, issue.ID)
+	if err != nil {
+		log.Warn("failed to read the earlier runs", slog.Any("error", err))
+		return false
+	}
+	if !slices.ContainsFunc(runs, func(run storage.RunHistory) bool {
+		return run.Status != "usage_limited" && run.Status != "ci_failed" &&
+			(run.Error == nil || !strings.HasPrefix(*run.Error, storage.HandoffAbsenceErrorPrefix))
+	}) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, handoffEvidenceTimeout)
+	defer cancel()
+	left, err := o.publishing.Publisher.Unpublished(ctx, issue)
+	if err != nil {
+		log.Warn("failed to look for work of earlier runs", slog.Any("error", err))
+		return false
+	}
+	return left
 }
 
 func firstLine(text string) string {
