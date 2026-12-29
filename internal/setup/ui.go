@@ -556,6 +556,7 @@ func (m *model) fields(section screen) []field {
 			{key: keyCI, on: waits, when: waitsFor, label: "CI", value: s.CI, choices: choices(m.opts.CIKinds, s.CI)[1:], help: "Service that runs your checks after a push."},
 			repository,
 			{key: keyGuide, label: "Delivery guide", value: s.DeliveryGuide, optional: true, help: "How to tell your team what was done: what to include, for whom, and in which language. Write it here, or name a file of the repository that explains it. The agent then writes the comment on the issue. Empty leaves the standard comment."},
+			{key: keySuggest, label: "Suggest a guide with AI", button: true, optional: true, help: "An agent reads the documents of the project, such as its commands, templates, and rules, and suggests a guide. What you wrote above counts too. It can take some minutes. You compare it with yours, and nothing changes until you accept."},
 			fold(),
 			{key: keyTokenCommand, advanced: true, on: waits, when: waitsFor, label: "CI token command", value: s.CITokenCommand, optional: true, help: "Command that prints a token able to read the CI. With several accounts in gh: gh auth token --user NAME"},
 			{key: keyComment, advanced: true, label: "Comment", value: s.Comment, help: "Comment left on the issue after a publish, when the agent wrote none with the Delivery guide. Keep {{ .merge }}, the commit."},
@@ -1441,15 +1442,23 @@ func (m *model) switchOn() tea.Cmd {
 	})
 }
 
-// askAdvice asks an agent for the commands of the open repository. Nothing
+// askAdvice asks an agent for the commands of the open repository, or in
+// Publish for the delivery guide. Nothing
 // changes until the person accepts them, and Esc stops the wait.
 func (m *model) askAdvice() tea.Cmd {
 	repo, branch, provider, chosen := m.adviceRepo(), m.form.value(keyBranch), m.draft.CI, m.draft.Model
+	guide, repos, current := m.screen == screenPublish, m.guideRepos(), m.form.value(keyGuide)
 	m.advised = m.screen
 	ctx, cancel := context.WithCancel(m.ctx)
 	ask := m.do("Waiting for the suggestion...", func() (func(*model) tea.Cmd, error) {
 		defer cancel()
-		advice, err := advise(ctx, repo, branch, provider, chosen)
+		var advice Advice
+		var err error
+		if guide {
+			advice, err = adviseGuide(ctx, repos, current, chosen)
+		} else {
+			advice, err = advise(ctx, repo, branch, provider, chosen)
+		}
 		if err != nil {
 			err = fmt.Errorf("no suggestion: %w. Try again, or fill in the fields yourself", err)
 		}
@@ -1476,6 +1485,21 @@ func (m *model) adviceRepo() string {
 		return m.list[m.which].Source
 	}
 	return m.repo
+}
+
+// guideRepos are the repositories whose documents say how to tell the team
+// what was done.
+func (m *model) guideRepos() []string {
+	var repos []string
+	for _, r := range m.draft.Repositories {
+		if r.Use != project.UseNone {
+			repos = append(repos, r.Source)
+		}
+	}
+	if len(repos) == 0 {
+		return []string{m.repo}
+	}
+	return repos
 }
 
 func (m *model) scrollBy(step int) {
@@ -1533,7 +1557,7 @@ func (m *model) adviceKey(key string) tea.Cmd {
 		m.notice = "Your answers were kept."
 		return nil
 	}
-	for key, value := range map[string]string{keyBranch: m.advice.Branch, keyInstall: m.advice.Install, keyChecks: m.advice.Checks} {
+	for key, value := range map[string]string{keyBranch: m.advice.Branch, keyInstall: m.advice.Install, keyChecks: m.advice.Checks, keyGuide: m.advice.Guide} {
 		if value != "" {
 			m.form.set(key, value)
 		}

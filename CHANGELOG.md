@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Suggest a guide with AI**, beside **Delivery guide** in Publish, reads the documents of the project and proposes how to tell your team what was done. You compare it with yours, and nothing changes until you accept.
 - An issue can work in a repository and in others that lie inside it at the same time, such as a main project and its modules. Each is published by itself, and the outer one never takes the files of an inner one. Before, one of the two had to be left out.
 - An agent that leaves work unfinished says so by writing `incomplete` to `.sortie/status`, with what is missing on the next lines. Sortie does not publish that work or move the issue: it stops it under the parking label and shows what is missing in the interface and the dashboard, never to the expert. Before, the only words an agent had were "blocked" and "ready for review", and work it called unfinished could be published.
 - The comment on a published issue can tell your team what was done. With **Delivery guide** in the Publish section, you say what it includes, for whom, and in which language, or name a file of the repository that explains it. The agent writes the note, and Sortie posts it once the publish is confirmed. Without a guide the comment stays as it was. In a workflow, set `publish.delivery_note`.

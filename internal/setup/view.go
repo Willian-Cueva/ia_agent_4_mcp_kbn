@@ -461,14 +461,23 @@ func helpPage(width int) page {
 // waitPage shows a wait that can be stopped.
 func (m model) waitPage(width int) page {
 	p := page{title: "Suggest with AI", keys: "Esc cancel"}
-	p.text("An agent is reading how the repository is built. You can cancel at any time: nothing changes until you accept.", 0, plainStyle, width)
+	reading, repository := "how the repository is built", filepath.Base(m.adviceRepo())
+	if m.advised == screenPublish {
+		reading = "the documents of the project"
+		var names []string
+		for _, repo := range m.guideRepos() {
+			names = append(names, filepath.Base(repo))
+		}
+		repository = strings.Join(names, ", ")
+	}
+	p.text("An agent is reading "+reading+". You can cancel at any time: nothing changes until you accept.", 0, plainStyle, width)
 	p.lines = append(p.lines, "")
 	chosen := m.draft.Model
 	if chosen == "" {
 		chosen = "the one of OpenCode"
 	}
 	waited := time.Since(m.since)
-	p.add(false, "Repository", filepath.Base(m.adviceRepo()), plainStyle, width)
+	p.add(false, "Repository", repository, plainStyle, width)
 	p.add(false, "Model", chosen, plainStyle, width)
 	p.add(false, "Time", fmt.Sprintf("%s of at most %s", clock(waited), clock(adviceTimeout)), selectedStyle, width)
 	return p
@@ -782,9 +791,12 @@ func (m model) advicePage(width int) page {
 	if m.advice.Reason != "" {
 		p.text(m.advice.Reason, 0, dimStyle, width)
 	}
-	for _, q := range []struct{ key, label, value string }{
-		{keyBranch, "Shared branch", m.advice.Branch}, {keyInstall, "Install", m.advice.Install}, {keyChecks, "Checks", m.advice.Checks},
-	} {
+	type answer struct{ key, label, value string }
+	answers := []answer{{keyBranch, "Shared branch", m.advice.Branch}, {keyInstall, "Install", m.advice.Install}, {keyChecks, "Checks", m.advice.Checks}}
+	if m.advised == screenPublish {
+		answers = []answer{{keyGuide, "Delivery guide", m.advice.Guide}}
+	}
+	for _, q := range answers {
 		p.heading(q.label)
 		now := m.form.value(q.key)
 		suggested, style := q.value, goodStyle

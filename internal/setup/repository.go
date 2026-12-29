@@ -307,6 +307,7 @@ type Advice struct {
 	Reason  string `json:"reason"`
 	Confirm string `json:"confirm"` // adviceCI, adviceChecks, or empty for no opinion
 	CI      string `json:"ci"`      // a GitHub Actions workflow, for a branch without a CI
+	Guide   string `json:"guide"`   // how to tell the team what was done; adviseGuide alone gives it
 }
 
 const (
@@ -361,16 +362,11 @@ func advise(ctx context.Context, repo, branch, provider, model string) (Advice, 
 	if err != nil {
 		return Advice{}, err
 	}
-	args := []string{"run", "--standalone", "--agent", "build", "--title", "Sortie configuration"}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
 	known := ""
 	if branch != "" {
 		known = "Shared branch chosen so far: " + branch + "\n"
 	}
-	args = append(args, "--", advicePrompt+known+digest)
-	text, err := output(ctx, adviceTimeout, []string{`OPENCODE_CONFIG_CONTENT={"share":"disabled","permission":{"*":"deny"},"agent":{"build":{"permission":{"*":"deny"}}}}`}, "opencode", args...)
+	text, err := askAgent(ctx, model, advicePrompt+known+digest)
 	if err != nil {
 		return Advice{}, err
 	}
@@ -381,11 +377,29 @@ func advise(ctx context.Context, repo, branch, provider, model string) (Advice, 
 	return advice, err
 }
 
+// askAgent returns what an agent without tools answers.
+func askAgent(ctx context.Context, model, prompt string) (string, error) {
+	args := []string{"run", "--standalone", "--agent", "build", "--title", "Sortie configuration"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	args = append(args, "--", prompt)
+	return output(ctx, adviceTimeout, []string{`OPENCODE_CONFIG_CONTENT={"share":"disabled","permission":{"*":"deny"},"agent":{"build":{"permission":{"*":"deny"}}}}`}, "opencode", args...)
+}
+
+// parseAnswer reads the JSON object in the answer of an agent into out.
+func parseAnswer(text string, out any) error {
+	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
+	if start < 0 || end < start || json.Unmarshal([]byte(text[start:end+1]), out) != nil {
+		return errors.New("the agent did not answer in the agreed form; try again, or fill in the fields yourself")
+	}
+	return nil
+}
+
 func parseAdvice(text string) (Advice, error) {
 	var advice Advice
-	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
-	if start < 0 || end < start || json.Unmarshal([]byte(text[start:end+1]), &advice) != nil {
-		return Advice{}, errors.New("the agent did not answer in the agreed form; try again, or fill in the fields yourself")
+	if err := parseAnswer(text, &advice); err != nil {
+		return Advice{}, err
 	}
 	if advice.Confirm != adviceCI && advice.Confirm != adviceChecks {
 		advice.Confirm = ""
@@ -413,19 +427,26 @@ func adviceDigest(ctx context.Context, repo string) (string, error) {
 		if !slices.ContainsFunc(adviceFiles, func(pattern string) bool { ok, _ := filepath.Match(pattern, file); return ok }) {
 			continue
 		}
-		path := filepath.Join(repo, file)
-		// A link could lead to a file that is not tracked.
-		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-			continue
+		if text, ok := trackedText(repo, file, adviceFileLimit); ok {
+			fmt.Fprintf(&b, "\n--- %s\n%s\n", file, text)
 		}
-		data, err := os.ReadFile(path) //nolint:gosec // a tracked file of the operator's own repository
-		if err != nil {
-			continue
-		}
-		fmt.Fprintf(&b, "\n--- %s\n%s\n", file, data[:min(len(data), adviceFileLimit)])
 	}
 	text := b.String()
 	return strings.ToValidUTF8(text[:min(len(text), adviceLimit)], ""), nil
+}
+
+// trackedText returns the start of a tracked file.
+func trackedText(repo, file string, limit int) (string, bool) {
+	path := filepath.Join(repo, file)
+	// A link could lead to a file that is not tracked.
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // a tracked file of the operator's own repository
+	if err != nil {
+		return "", false
+	}
+	return string(data[:min(len(data), limit)]), true
 }
 
 // writeCI creates the proposed CI workflow and returns its place in the

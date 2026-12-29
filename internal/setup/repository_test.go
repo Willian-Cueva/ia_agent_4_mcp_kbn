@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,5 +146,72 @@ printf '%s\n' 'Here it is: {"branch":"staging","install":"npm ci","checks":"npm 
 	}
 	if text, _ := os.ReadFile(filepath.Join(repo, ciFile)); string(text) != "on: push\n" {
 		t.Errorf("ci = %q", text)
+	}
+}
+
+func commitFiles(t *testing.T, repo string, files map[string]string) {
+	t.Helper()
+	for name, text := range files {
+		path := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := git(t.Context(), repo, "add", "--", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// With more documents than fit, the agent first says which ones it needs.
+func TestAdviseGuideChoosesAmongManyDocuments(t *testing.T) {
+	api, web := testRepository(t), testRepository(t)
+	files := map[string]string{"equipo/cómo entregar.md": "write for the shop owner"}
+	for i := range 20 {
+		files[fmt.Sprintf("docs/%d.md", i)] = "filler " + strings.Repeat("x", guideFileLimit)
+	}
+	commitFiles(t, api, files)
+	commitFiles(t, web, map[string]string{"NOTES.md": "of the other repository"})
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("top-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(web, "link.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(t.Context(), web, "add", "link.md"); err != nil {
+		t.Fatal(err)
+	}
+
+	seen := t.TempDir()
+	t.Setenv("SEEN", seen)
+	first, second := filepath.Base(api)+"/equipo/cómo entregar.md", filepath.Base(web)+"/NOTES.md"
+	t.Setenv("ANSWER", `{"files":["`+first+`","`+second+`","../../etc/passwd"]}`)
+	fakeOpenCode(t, `n=$(ls "$SEEN" | wc -l); printf '%s\n' "$@" > "$SEEN/$n"
+if [ "$n" -eq 0 ]; then printf '%s\n' "$ANSWER"; else echo '{"guide":"For the owner."}'; fi`)
+
+	got, err := adviseGuide(t.Context(), []string{api, web}, "", "")
+	if err != nil || got.Guide != "For the owner." {
+		t.Fatalf("advice = %+v, %v", got, err)
+	}
+	names, _ := os.ReadFile(filepath.Join(seen, "0"))
+	if !strings.Contains(string(names), first) || !strings.Contains(string(names), second) || strings.Contains(string(names), "filler") {
+		t.Errorf("the first question = %.600s", names)
+	}
+	texts, _ := os.ReadFile(filepath.Join(seen, "1"))
+	if !strings.Contains(string(texts), "write for the shop owner") || !strings.Contains(string(texts), "of the other repository") {
+		t.Errorf("the second question = %.600s", texts)
+	}
+	for _, unwanted := range []string{"filler", "root:", "top-secret"} {
+		if strings.Contains(string(names)+string(texts), unwanted) {
+			t.Errorf("the agent got %q", unwanted)
+		}
+	}
+
+	fakeOpenCode(t, `echo '{"guide":" "}'`)
+	if _, err := adviseGuide(t.Context(), []string{web}, "", ""); err == nil {
+		t.Error("an empty guide was taken as a suggestion")
 	}
 }

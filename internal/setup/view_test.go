@@ -319,3 +319,53 @@ func TestAddAProjectFromTheButton(t *testing.T) {
 		t.Error("Back did not go back")
 	}
 }
+
+func TestSuggestTheDeliveryGuide(t *testing.T) {
+	repo := savedProject(t)
+	commitFiles(t, repo, map[string]string{"team/entrega.md": "Tell QA in Spanish.", "main.go": "source code"})
+	if err := os.WriteFile(filepath.Join(repo, "private.md"), []byte("not in Git"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen := filepath.Join(t.TempDir(), "seen")
+	t.Setenv("SEEN", seen)
+	fakeOpenCode(t, `printf '%s\n' "$@" "$OPENCODE_CONFIG_CONTENT" > "$SEEN"
+printf '%s\n' '{"guide":"En español,\npara QA.","reason":"From team/entrega.md."}'`)
+	opts := testOptions(t, repo, &fakeServices{})
+	opts.CheckCI = func(context.Context, project.Settings) error { return ErrNoCI }
+	d := start(t, opts)
+	d.key("s")
+	d.fill(keyGuide, "Be brief")
+
+	d.button("Suggest a guide with AI")
+	d.shows("What the agent suggests", "From team/entrega.md.", "DELIVERY GUIDE", "Be brief", "En español, para QA.")
+	d.hides("SHARED BRANCH", "INSTALL", "CHECKS")
+	d.press(tea.KeyEsc)
+	if got := d.m.(model).form.value(keyGuide); got != "Be brief" {
+		t.Errorf("after keeping mine: guide = %q", got)
+	}
+	d.button("Suggest a guide with AI")
+	d.press(tea.KeyEnter)
+	d.shows("The suggestion is filled in")
+	if got, _ := project.Load(repo); got.DeliveryGuide != "" {
+		t.Error("accepting the suggestion saved it")
+	}
+	d.button("Save")
+	if got, err := project.Load(repo); err != nil || got.DeliveryGuide != "En español, para QA." {
+		t.Errorf("guide = %q, %v", got.DeliveryGuide, err)
+	}
+
+	text, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Tell QA in Spanish.", "Be brief", `"permission":{"*":"deny"}`} {
+		if !strings.Contains(string(text), want) {
+			t.Errorf("the agent did not get %q", want)
+		}
+	}
+	for _, private := range []string{"not in Git", "source code"} {
+		if strings.Contains(string(text), private) {
+			t.Errorf("the agent got %q", private)
+		}
+	}
+}
