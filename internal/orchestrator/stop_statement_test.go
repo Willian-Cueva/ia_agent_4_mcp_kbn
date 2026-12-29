@@ -89,13 +89,13 @@ func TestStopStatement_PublicStatement(t *testing.T) {
 		},
 		{
 			name:      "text past the bound is cut to it with an ellipsis",
-			statement: workspace.StatusStatement{Text: strings.Repeat("a", 1030)},
-			want:      strings.Repeat("a", 1024) + "…",
+			statement: workspace.StatusStatement{Text: strings.Repeat("a", 4100)},
+			want:      strings.Repeat("a", 4096) + "…",
 		},
 		{
 			name:      "truncated statement at the bound keeps the bound",
-			statement: workspace.StatusStatement{Text: strings.Repeat("a", 1024), Truncated: true},
-			want:      strings.Repeat("a", 1024) + "…",
+			statement: workspace.StatusStatement{Text: strings.Repeat("a", 4096), Truncated: true},
+			want:      strings.Repeat("a", 4096) + "…",
 		},
 	}
 
@@ -470,7 +470,7 @@ func (s statusScenario) run(t *testing.T) WorkerResult {
 func TestStopStatement_RunWorkerAttemptCapturesTheStatementOfThePendingToken(t *testing.T) {
 	t.Parallel()
 
-	longReason := strings.Repeat("a", 1025-len("blocked\n"))
+	longReason := strings.Repeat("a", 4097-len("blocked\n"))
 	tests := []statusScenario{
 		{
 			name:       "coding turn blocked keeps the lines after the token",

@@ -192,7 +192,7 @@ func TestAdviseGuideChoosesAmongManyDocuments(t *testing.T) {
 	fakeOpenCode(t, `n=$(ls "$SEEN" | wc -l); printf '%s\n' "$@" > "$SEEN/$n"
 if [ "$n" -eq 0 ]; then printf '%s\n' "$ANSWER"; else echo '{"guide":"For the owner."}'; fi`)
 
-	got, err := adviseGuide(t.Context(), []string{api, web}, "", "")
+	got, err := adviseGuide(t.Context(), deliveryGuide, []string{api, web}, "", "")
 	if err != nil || got.Guide != "For the owner." {
 		t.Fatalf("advice = %+v, %v", got, err)
 	}
@@ -211,7 +211,7 @@ if [ "$n" -eq 0 ]; then printf '%s\n' "$ANSWER"; else echo '{"guide":"For the ow
 	}
 
 	fakeOpenCode(t, `echo '{"guide":" "}'`)
-	if _, err := adviseGuide(t.Context(), []string{web}, "", ""); err == nil {
+	if _, err := adviseGuide(t.Context(), deliveryGuide, []string{web}, "", ""); err == nil {
 		t.Error("an empty guide was taken as a suggestion")
 	}
 }

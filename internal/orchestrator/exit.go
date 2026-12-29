@@ -1970,7 +1970,7 @@ func declaredToken(softStop bool, reason string) string {
 }
 
 // maxPublicStatementRunes bounds the agent text a destination receives.
-const maxPublicStatementRunes = 1024
+const maxPublicStatementRunes = 4096
 
 // publicStatement returns the agent's stop statement in the form every
 // destination may show, or "" when nothing is left to show.

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -311,4 +313,38 @@ func (d *driver) saved() project.Settings {
 		d.t.Fatal(err)
 	}
 	return s
+}
+
+func TestSuggestTheQuestionGuide(t *testing.T) {
+	d := opened(t, &fakeLive{}, func(s *project.Settings) {
+		s.QuestionMode, s.Expert, s.Checks = config.QuestionsReview, "Willian Cueva", "make test"
+	})
+	repo := d.m.(model).repo
+	commitFiles(t, repo, map[string]string{"commands/ask.md": "One message, with usted."})
+	seen := filepath.Join(t.TempDir(), "seen")
+	t.Setenv("SEEN", seen)
+	fakeOpenCode(t, `printf '%s\n' "$@" > "$SEEN"
+printf '%s\n' '{"guide":"Un solo mensaje,\ncon usted.","reason":"From commands/ask.md."}'`)
+
+	d.choose(int(screenWork - screenBoard))
+	d.fill(keyQuestionGuide, "Be brief")
+	d.button("Suggest a question guide with AI")
+	d.shows("From commands/ask.md.", "QUESTION GUIDE", "Be brief", "Un solo mensaje, con usted.")
+	d.hides("DELIVERY GUIDE", "SHARED BRANCH", "CHECKS")
+	d.press(tea.KeyEnter)
+	if stored, _ := project.Load(repo); stored.QuestionGuide != "" {
+		t.Error("accepting the suggestion saved it")
+	}
+	if s := d.saved(); s.QuestionGuide != "Un solo mensaje, con usted." || s.DeliveryGuide != "" || s.Checks != "make test" {
+		t.Errorf("saved %+v", s)
+	}
+	text, _ := os.ReadFile(seen)
+	for _, want := range []string{"One message, with usted.", "Be brief", "leaves a question"} {
+		if !strings.Contains(string(text), want) {
+			t.Errorf("the agent did not get %q", want)
+		}
+	}
+	if strings.Contains(string(text), "When an issue is done") {
+		t.Error("the agent was asked for a delivery guide")
+	}
 }

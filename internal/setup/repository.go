@@ -307,7 +307,7 @@ type Advice struct {
 	Reason  string `json:"reason"`
 	Confirm string `json:"confirm"` // adviceCI, adviceChecks, or empty for no opinion
 	CI      string `json:"ci"`      // a GitHub Actions workflow, for a branch without a CI
-	Guide   string `json:"guide"`   // how to tell the team what was done; adviseGuide alone gives it
+	Guide   string `json:"guide"`   // how the agents write a text for people; adviseGuide alone gives it
 }
 
 const (

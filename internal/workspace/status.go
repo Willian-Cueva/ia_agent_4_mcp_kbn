@@ -71,10 +71,9 @@ type StatusFile struct {
 }
 
 // statusFileMaxBytes is the maximum number of bytes of the status file
-// that token and statement are taken from. Legitimate tokens are under
-// 30 bytes; 1 KiB provides headroom for a short reason while bounding
-// memory usage.
-const statusFileMaxBytes = 1024
+// that token and statement are taken from. 4 KiB holds one message with
+// several questions while bounding memory usage.
+const statusFileMaxBytes = 4096
 
 // ReadStatusFile reads the A2O status file from the workspace
 // directory and returns the parsed status signal and, for a recognized

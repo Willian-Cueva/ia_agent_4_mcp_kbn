@@ -122,43 +122,45 @@ var sectionNames = map[screen]string{
 }
 
 const (
-	keyFolder       = "folder"
-	keyKind         = "kind"
-	keyEndpoint     = "endpoint"
-	keyProject      = "project"
-	keyTokenVar     = "token-var"
-	keyEmail        = "email"
-	keyToken        = "token"
-	keyExpert       = "expert"
-	keyQuestions    = "questions"
-	keyMinor        = "minor"
-	keyOnlyMine     = "only-mine"
-	keyExclude      = "exclude"
-	keyFilter       = "filter"
-	keyBranch       = "branch"
-	keyInstall      = "install"
-	keyChecks       = "checks"
-	keyVariables    = "variables"
-	keyOrchestrator = "orchestrator"
-	keyModel        = "model"
-	keyAtOnce       = "at-once"
-	keyInstructions = "instructions"
-	keyPublish      = "publish"
-	keyConfirm      = "confirm"
-	keyCI           = "ci"
-	keyRepository   = "repository"
-	keyUse          = "use"
-	keyTokenCommand = "token-command"
-	keyComment      = "comment"
-	keyFailure      = "failure"
-	keyGuide        = "guide"
-	keyHours        = "hours"
-	keyDays         = "days"
-	keyFrom         = "from"
-	keyTo           = "to"
-	keyTimezone     = "timezone"
-	keySuggest      = "suggest"
-	keyAdvanced     = "advanced"
+	keyFolder               = "folder"
+	keyKind                 = "kind"
+	keyEndpoint             = "endpoint"
+	keyProject              = "project"
+	keyTokenVar             = "token-var"
+	keyEmail                = "email"
+	keyToken                = "token"
+	keyExpert               = "expert"
+	keyQuestions            = "questions"
+	keyMinor                = "minor"
+	keyOnlyMine             = "only-mine"
+	keyExclude              = "exclude"
+	keyFilter               = "filter"
+	keyBranch               = "branch"
+	keyInstall              = "install"
+	keyChecks               = "checks"
+	keyVariables            = "variables"
+	keyOrchestrator         = "orchestrator"
+	keyModel                = "model"
+	keyAtOnce               = "at-once"
+	keyInstructions         = "instructions"
+	keyPublish              = "publish"
+	keyConfirm              = "confirm"
+	keyCI                   = "ci"
+	keyRepository           = "repository"
+	keyUse                  = "use"
+	keyTokenCommand         = "token-command"
+	keyComment              = "comment"
+	keyFailure              = "failure"
+	keyGuide                = "guide"
+	keyQuestionGuide        = "question-guide"
+	keyHours                = "hours"
+	keyDays                 = "days"
+	keyFrom                 = "from"
+	keyTo                   = "to"
+	keyTimezone             = "timezone"
+	keySuggest              = "suggest"
+	keySuggestQuestionGuide = "suggest-question-guide"
+	keyAdvanced             = "advanced"
 )
 
 var yesNo = []string{"yes", "no"}
@@ -216,6 +218,7 @@ type model struct {
 	help                  bool   // the keys are being explained
 	advice                Advice
 	advised               screen         // the one the advice is for
+	advisedGuide          string         // the question the advice is a guide for; empty for the commands
 	scroll                int            // first line shown of the advice or the help
 	ready                 []domain.Issue // what switching on would start
 
@@ -622,6 +625,8 @@ func questionFields(s project.Settings) []field {
 		mode,
 		{key: keyExpert, group: "Questions", on: keyQuestions, when: []string{"", questionModeName(config.QuestionsReview), questionModeName(config.QuestionsDirect)}, label: "Expert", value: s.Expert, help: "Full name of the person who answers business questions, or their email or username."},
 		{key: keyMinor, group: "Questions", label: "Small technical doubts", value: minorDoubts(s.MinorDoubts), choices: []string{minorAsk, minorSettle}, help: "the agent decides: it settles the ones that are easy to undo by itself, and notes what it decided at the end of its run."},
+		{key: keyQuestionGuide, group: "Questions", label: "Question guide", value: s.QuestionGuide, optional: true, help: "How to prepare and write a question for the person who answers it: what to check first, how to group several, and in which language and tone. Write it here, or name a file of the repository that explains it. Technical questions, which come only to you, do not follow it. Empty leaves the standard instructions."},
+		{key: keySuggestQuestionGuide, group: "Questions", label: "Suggest a question guide with AI", button: true, optional: true, help: "An agent reads the documents of the project, such as its commands, templates, and rules, and suggests a guide. What you wrote above counts too. It can take some minutes. You compare it with yours, and nothing changes until you accept."},
 	}
 }
 
@@ -813,6 +818,7 @@ func (m *model) answer() error {
 		s.OnlyMine = f.value(keyOnlyMine) == "yes"
 		if project.StateFor(s.States, project.RoleQuestion) != "" {
 			s.QuestionMode, s.Expert, s.MinorDoubts = "", f.value(keyExpert), f.value(keyMinor) == minorSettle
+			s.QuestionGuide = f.value(keyQuestionGuide)
 			for _, m := range questionModes {
 				if m.name == f.value(keyQuestions) {
 					s.QuestionMode = m.mode
@@ -1262,8 +1268,10 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case key == "enter" && m.inForm():
 		switch field := m.form.fields[m.form.at]; {
+		case field.key == keySuggestQuestionGuide:
+			return m.askAdvice(keyQuestionGuide)
 		case field.key == keySuggest:
-			return m.askAdvice()
+			return m.suggest()
 		case field.button:
 			m.form.open = !m.form.open
 			return nil
@@ -1303,7 +1311,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "ctrl+a":
 		if slices.ContainsFunc(m.form.fields, func(f field) bool { return f.key == keySuggest && m.form.shown(f) }) {
-			return m.askAdvice()
+			return m.suggest()
 		}
 		return nil
 	}
@@ -1442,21 +1450,33 @@ func (m *model) switchOn() tea.Cmd {
 	})
 }
 
-// askAdvice asks an agent for the commands of the open repository, or in
-// Publish for the delivery guide. Nothing
-// changes until the person accepts them, and Esc stops the wait.
-func (m *model) askAdvice() tea.Cmd {
+// suggest asks for what the open section has a suggestion for: the delivery
+// guide in Publish, and the commands elsewhere.
+func (m *model) suggest() tea.Cmd {
+	if m.screen == screenPublish {
+		return m.askAdvice(keyGuide)
+	}
+	return m.askAdvice("")
+}
+
+// askAdvice asks an agent for the guide that answers the question guide, or
+// for the commands of the open repository when it is empty. Nothing changes
+// until the person accepts them, and Esc stops the wait.
+func (m *model) askAdvice(guide string) tea.Cmd {
 	repo, branch, provider, chosen := m.adviceRepo(), m.form.value(keyBranch), m.draft.CI, m.draft.Model
-	guide, repos, current := m.screen == screenPublish, m.guideRepos(), m.form.value(keyGuide)
-	m.advised = m.screen
+	repos, current := m.guideRepos(), m.form.value(guide)
+	m.advised, m.advisedGuide = m.screen, guide
 	ctx, cancel := context.WithCancel(m.ctx)
 	ask := m.do("Waiting for the suggestion...", func() (func(*model) tea.Cmd, error) {
 		defer cancel()
 		var advice Advice
 		var err error
-		if guide {
-			advice, err = adviseGuide(ctx, repos, current, chosen)
-		} else {
+		switch guide {
+		case keyGuide:
+			advice, err = adviseGuide(ctx, deliveryGuide, repos, current, chosen)
+		case keyQuestionGuide:
+			advice, err = adviseGuide(ctx, questionGuide, repos, current, chosen)
+		default:
 			advice, err = advise(ctx, repo, branch, provider, chosen)
 		}
 		if err != nil {
@@ -1487,8 +1507,7 @@ func (m *model) adviceRepo() string {
 	return m.repo
 }
 
-// guideRepos are the repositories whose documents say how to tell the team
-// what was done.
+// guideRepos are the repositories whose documents say how the team writes.
 func (m *model) guideRepos() []string {
 	var repos []string
 	for _, r := range m.draft.Repositories {
@@ -1557,7 +1576,7 @@ func (m *model) adviceKey(key string) tea.Cmd {
 		m.notice = "Your answers were kept."
 		return nil
 	}
-	for key, value := range map[string]string{keyBranch: m.advice.Branch, keyInstall: m.advice.Install, keyChecks: m.advice.Checks, keyGuide: m.advice.Guide} {
+	for key, value := range map[string]string{keyBranch: m.advice.Branch, keyInstall: m.advice.Install, keyChecks: m.advice.Checks, m.advisedGuide: m.advice.Guide} {
 		if value != "" {
 			m.form.set(key, value)
 		}

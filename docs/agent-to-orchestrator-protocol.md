@@ -97,9 +97,9 @@ Relative to the agent's working directory (which MUST equal the per-issue worksp
 
 ### 2.2 File format
 
-The status file is a UTF-8 encoded plain-text file. The whole file has a budget of 1024 bytes, the status token line included. The parsing algorithm is:
+The status file is a UTF-8 encoded plain-text file. The whole file has a budget of 4096 bytes, the status token line included. The parsing algorithm is:
 
-1. Read the file contents as a byte sequence, at most the first 1024 bytes. A file longer than that is read to the bound and no further, and the reader records that it was cut.
+1. Read the file contents as a byte sequence, at most the first 4096 bytes. A file longer than that is read to the bound and no further, and the reader records that it was cut.
 2. Split on the first newline character (`0x0A`).
 3. Take the first line.
 4. Trim leading and trailing ASCII whitespace (`0x09`, `0x0A`, `0x0D`, `0x20`).
@@ -233,15 +233,15 @@ The kept statement is therefore empty whenever the run's soft-stop token is empt
 
 Before publication the orchestrator normalizes the kept statement in this order:
 
-1. When the file was longer than 1024 bytes, drop a trailing incomplete UTF-8 sequence left by the cut.
-2. Mask every registered secret (Section 7.4) in the text as written. When the file was longer than 1024 bytes, the masking also removes a trailing fragment that is a prefix of a registered secret, so the cut cannot leave the start of a secret behind; the fragment is found before any secret inside it is masked.
+1. When the file was longer than 4096 bytes, drop a trailing incomplete UTF-8 sequence left by the cut.
+2. Mask every registered secret (Section 7.4) in the text as written. When the file was longer than 4096 bytes, the masking also removes a trailing fragment that is a prefix of a registered secret, so the cut cannot leave the start of a secret behind; the fragment is found before any secret inside it is masked.
 3. Convert CRLF and lone CR to LF.
 4. Delete every C0 control character except tab and line feed, and delete DEL.
 5. Replace each invalid UTF-8 sequence with U+FFFD.
 6. Mask every registered secret again, removing a trailing fragment as in step 2.
 7. Trim leading and trailing whitespace.
-8. When the file was longer than 1024 bytes, append an ellipsis (U+2026).
-9. When the result holds more than 1024 characters, keep its first 1024 and append an ellipsis.
+8. When the file was longer than 4096 bytes, append an ellipsis (U+2026).
+9. When the result holds more than 4096 characters, keep its first 4096 and append an ellipsis.
 
 Masking runs on both sides of steps 3 to 5: before them so that a secret which itself holds a byte they rewrite is still recognized, and after them so that removing a byte cannot assemble a registered secret once masking has run. A statement that is empty after step 7 is absent.
 
@@ -484,7 +484,7 @@ had to change; for "needs-human-review", what the reviewer should check. For exa
 Sortie may publish the reason in its comment on the issue and in operator
 notifications, so write it for the people who read the issue, name files by their
 path in the repository, never include credentials or other secrets, and keep the
-whole file under 1024 bytes.
+whole file under 4096 bytes.
 ```
 
 ### 4.2 Prompt injection safety
@@ -615,7 +615,7 @@ The orchestrator reader is a function called within the worker turn loop. It MUS
 
 1. Construct the status file path from the workspace path.
 2. Validate that the constructed path is contained within the workspace root.
-3. Attempt to read the file, up to 1024 bytes and one byte more to detect a longer file. On any error (including "not found"), return an empty status.
+3. Attempt to read the file, up to 4096 bytes and one byte more to detect a longer file. On any error (including "not found"), return an empty status.
 4. Parse the first line per Section 2.2.
 5. Return the status token to the caller, together with the statement and whether the file was cut at the bound. The statement is empty unless the token is recognized.
 
@@ -626,7 +626,7 @@ The caller (worker turn loop) compares the token against recognized values and k
 Any agent runtime that wishes to participate in the protocol MUST:
 
 1. Create the `.sortie/` directory if it does not exist.
-2. Write the status token followed by a newline to `.sortie/status`. An agent that has a reason writes it on the lines after the token, and keeps the whole file under 1024 bytes.
+2. Write the status token followed by a newline to `.sortie/status`. An agent that has a reason writes it on the lines after the token, and keeps the whole file under 4096 bytes.
 3. Use atomic write semantics where available (write to temporary file, rename). This is recommended but not required, because the orchestrator reads only after the turn completes, at which point the agent is no longer writing.
 
 Minimal implementation:
@@ -665,7 +665,7 @@ An implementation conforms to this specification if it satisfies all of the foll
 8. A link, a wrong entry type, or an entry replaced while being opened, at the workspace directory, the `.sortie/` directory, or the status file, is treated as a read error per Section 7.2.
 9. Every removal named in item 5, not the pre-dispatch cleanup alone, applies the same rejection, and every one tolerates a failed removal without changing the run's control flow, per Section 3.4.
 10. The orchestrator parks the issue on `blocked` where the dispatch drives issue state, and holds it out of dispatch until it observes a release per Section 2.3.1 and Section 3.5.
-11. The orchestrator reads at most 1024 bytes of the file, keeps the statement of the token that ends the run, and publishes it only after the normalization and masking of Section 2.7.2, with `session.stopped` after the body in each rendering, and in the webhook's `agent_text` key (Section 2.7.4), and stores the same text with the run.
+11. The orchestrator reads at most 4096 bytes of the file, keeps the statement of the token that ends the run, and publishes it only after the normalization and masking of Section 2.7.2, with `session.stopped` after the body in each rendering, and in the webhook's `agent_text` key (Section 2.7.4), and stores the same text with the run.
 
 ## References
 

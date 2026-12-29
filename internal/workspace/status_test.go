@@ -198,11 +198,11 @@ func TestReadStatusFile(t *testing.T) {
 			wantLog: "",
 		},
 		{
-			name: "file larger than 1 KiB starting with blocked",
+			name: "file larger than the bound starting with blocked",
 			setup: func(t *testing.T, wsPath string) {
-				// Write 2 KiB: "blocked\n" + padding.
+				// Write 8 KiB: "blocked\n" + padding.
 				content := []byte("blocked\n")
-				padding := bytes.Repeat([]byte("x"), 2048)
+				padding := bytes.Repeat([]byte("x"), 8192)
 				writeStatusFile(t, wsPath, append(content, padding...))
 			},
 			want: StatusBlocked,
@@ -301,18 +301,18 @@ func TestReadStatusFile_Statement(t *testing.T) {
 		},
 		{
 			name:    "file of exactly the bound is not truncated",
-			content: head + strings.Repeat("a", 1024-len(head)),
+			content: head + strings.Repeat("a", 4096-len(head)),
 			want: StatusFile{
 				Signal:    StatusBlocked,
-				Statement: StatusStatement{Text: strings.Repeat("a", 1024-len(head))},
+				Statement: StatusStatement{Text: strings.Repeat("a", 4096-len(head))},
 			},
 		},
 		{
 			name:    "file one byte over the bound is cut at the bound and flagged",
-			content: head + strings.Repeat("a", 1025-len(head)),
+			content: head + strings.Repeat("a", 4097-len(head)),
 			want: StatusFile{
 				Signal:    StatusBlocked,
-				Statement: StatusStatement{Text: strings.Repeat("a", 1024-len(head)), Truncated: true},
+				Statement: StatusStatement{Text: strings.Repeat("a", 4096-len(head)), Truncated: true},
 			},
 		},
 		{

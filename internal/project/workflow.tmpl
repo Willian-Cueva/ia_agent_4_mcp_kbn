@@ -263,3 +263,9 @@ A `business` question is about what the product must do for its users. A `techni
 
 If you need a business decision to continue, do not guess and change no files. Instead run mkdir -p .sortie[[if .Places]] in the directory you started in[[end]], write `blocked` on the first line of .sortie/status and your question on the next lines, in the language of the issue, then stop.
 [[- end]]
+[[- if and .Question .S.QuestionGuide]]
+
+This is the project's guide for [[if .Classifies]]a `business` question[[else]]the question[[end]]. Follow it before you ask: when it shows that nothing is left to ask, go on with the work. When it names a file, read that file and follow only what it says about finding and writing the question. Do not post, send, or show the question anywhere but in .sortie/status, and keep to the lines and the limits given for that file:
+
+[[prompt .S.QuestionGuide]]
+[[- end]]

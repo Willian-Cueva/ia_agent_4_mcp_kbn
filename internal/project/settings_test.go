@@ -356,3 +356,49 @@ func TestRenderDeliveryGuide(t *testing.T) {
 		t.Error("a project that publishes nothing asks for a note")
 	}
 }
+
+// The guide says how to write the questions other people read, and changes
+// neither who gets which question nor what a running Sortie has to load again.
+func TestRenderQuestionGuide(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ mode, applies string }{
+		{config.QuestionsReview, "a `business` question"},
+		{config.QuestionsDirect, "a `business` question"},
+		{config.QuestionsOwner, "the question"},
+		{"", "the question"},
+	} {
+		s := fullSettings()
+		s.QuestionMode = tt.mode
+		before, without := frontMatter(t, s)
+		old := s
+		s.QuestionGuide = "Sigue docs/preguntas.md, con {{usted}}."
+		after, prompt := frontMatter(t, s)
+		if !reflect.DeepEqual(before, after) || s.NeedsRestart(old) {
+			t.Errorf("%q: the guide changed more than the prompt", tt.mode)
+		}
+		var rendered strings.Builder
+		parsed, err := template.New("").Parse(prompt)
+		if err == nil {
+			err = parsed.Execute(&rendered, map[string]any{"issue": map[string]any{"identifier": "KAN-1", "title": "t", "description": "d"}, "park": nil})
+		}
+		for _, want := range []string{"guide for " + tt.applies, s.QuestionGuide} {
+			if err != nil || !strings.Contains(rendered.String(), want) {
+				t.Errorf("%q: prompt lacks %q (%v)", tt.mode, want, err)
+			}
+		}
+		if strings.Contains(without, "guide for") {
+			t.Errorf("%q: a project without a guide names one", tt.mode)
+		}
+	}
+	s := fullSettings()
+	s.QuestionGuide = "Be polite"
+	for i := range s.States {
+		if s.States[i].Role == RoleQuestion {
+			s.States[i].Role = RoleNone
+		}
+	}
+	if _, prompt := frontMatter(t, s); strings.Contains(prompt, "Be polite") {
+		t.Error("a project whose agents ask nothing has a guide for it")
+	}
+}

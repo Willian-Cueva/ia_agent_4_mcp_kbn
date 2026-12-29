@@ -462,7 +462,7 @@ func helpPage(width int) page {
 func (m model) waitPage(width int) page {
 	p := page{title: "Suggest with AI", keys: "Esc cancel"}
 	reading, repository := "how the repository is built", filepath.Base(m.adviceRepo())
-	if m.advised == screenPublish {
+	if m.advisedGuide != "" {
 		reading = "the documents of the project"
 		var names []string
 		for _, repo := range m.guideRepos() {
@@ -793,8 +793,11 @@ func (m model) advicePage(width int) page {
 	}
 	type answer struct{ key, label, value string }
 	answers := []answer{{keyBranch, "Shared branch", m.advice.Branch}, {keyInstall, "Install", m.advice.Install}, {keyChecks, "Checks", m.advice.Checks}}
-	if m.advised == screenPublish {
+	switch m.advisedGuide {
+	case keyGuide:
 		answers = []answer{{keyGuide, "Delivery guide", m.advice.Guide}}
+	case keyQuestionGuide:
+		answers = []answer{{keyQuestionGuide, "Question guide", m.advice.Guide}}
 	}
 	for _, q := range answers {
 		p.heading(q.label)

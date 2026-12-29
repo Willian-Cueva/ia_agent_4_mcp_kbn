@@ -50,7 +50,7 @@ had to change; for "needs-human-review", what the reviewer should check. For exa
 Sortie may publish the reason in its comment on the issue and in operator
 notifications, so write it for the people who read the issue, name files by their
 path in the repository, never include credentials or other secrets, and keep the
-whole file under 1024 bytes.`
+whole file under 4096 bytes.`
 
 // BuildTurnPrompt returns the rendered prompt for a single turn within a
 // worker session. turnNumber 1 is the initial turn; turnNumber 2 and above

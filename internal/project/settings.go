@@ -108,17 +108,20 @@ type Settings struct {
 	ExtraFilter  string      `json:"extra_filter,omitempty"` // in the tracker's own syntax
 	QueryFilter  string      `json:"query_filter"`           // the tracker's filter for the three above
 
-	Expert       string            `json:"expert,omitempty"`
-	QuestionMode string            `json:"question_mode,omitempty"` // who answers, as in the workflow; empty asks Expert everything
-	MinorDoubts  bool              `json:"minor_doubts,omitempty"`  // the agent settles small technical ones itself
-	Branch       string            `json:"branch"`                  // shared branch on origin
-	Install      string            `json:"install,omitempty"`       // shell command run in every new worktree
-	Checks       string            `json:"checks"`                  // shell command run before a publish
-	Variables    map[string]string `json:"variables,omitempty"`     // for the agent, Install, Checks, and the hooks of the repository
-	Orchestrator string            `json:"orchestrator,omitempty"`
-	Model        string            `json:"model,omitempty"` // of the orchestrator; empty for its own
-	Instructions string            `json:"instructions,omitempty"`
-	AtOnce       int               `json:"at_once"`
+	Expert       string `json:"expert,omitempty"`
+	QuestionMode string `json:"question_mode,omitempty"` // who answers, as in the workflow; empty asks Expert everything
+	MinorDoubts  bool   `json:"minor_doubts,omitempty"`  // the agent settles small technical ones itself
+	// QuestionGuide says how to prepare and write a question for the person
+	// who answers it, or names the file of the repository that does.
+	QuestionGuide string            `json:"question_guide,omitempty"`
+	Branch        string            `json:"branch"`              // shared branch on origin
+	Install       string            `json:"install,omitempty"`   // shell command run in every new worktree
+	Checks        string            `json:"checks"`              // shell command run before a publish
+	Variables     map[string]string `json:"variables,omitempty"` // for the agent, Install, Checks, and the hooks of the repository
+	Orchestrator  string            `json:"orchestrator,omitempty"`
+	Model         string            `json:"model,omitempty"` // of the orchestrator; empty for its own
+	Instructions  string            `json:"instructions,omitempty"`
+	AtOnce        int               `json:"at_once"`
 
 	Publish        string `json:"publish"`
 	CI             string `json:"ci,omitempty"`
@@ -264,7 +267,7 @@ func (s Settings) TokenReference() string {
 // old. It picks up by itself what is left out of the comparison.
 func (s Settings) NeedsRestart(old Settings) bool {
 	old.Orchestrator, old.Model, old.Instructions = s.Orchestrator, s.Model, s.Instructions
-	old.AtOnce, old.Schedule = s.AtOnce, s.Schedule
+	old.AtOnce, old.Schedule, old.QuestionGuide = s.AtOnce, s.Schedule, s.QuestionGuide
 	if (s.DeliveryGuide == "") == (old.DeliveryGuide == "") {
 		old.DeliveryGuide = s.DeliveryGuide // only the prompt has its text
 	}

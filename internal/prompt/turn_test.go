@@ -43,7 +43,7 @@ func TestRuntimeStatusSuffixContent(t *testing.T) {
 		"Give your reason on the lines after the value",
 		"path in the repository",
 		"never include credentials or other secrets",
-		"under 1024 bytes",
+		"under 4096 bytes",
 	} {
 		if !strings.Contains(appended, want) {
 			t.Errorf("appended paragraphs missing %q:\n%s", want, appended)

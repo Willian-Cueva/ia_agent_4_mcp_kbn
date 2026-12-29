@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Each project can say how its questions for the expert are written. **Question guide**, in the Work section of the interface, tells the agents what to check before asking, how to group several questions, and in which language and tone, or names a file of the repository that explains it. **Suggest a question guide with AI** proposes one from the documents of the project. Who gets each question, and your approval, stay as they were.
+- An agent can leave up to 4096 bytes in `.sortie/status` instead of 1024, so one message can hold several questions.
 - **Suggest a guide with AI**, beside **Delivery guide** in Publish, reads the documents of the project and proposes how to tell your team what was done. You compare it with yours, and nothing changes until you accept.
 - An issue can work in a repository and in others that lie inside it at the same time, such as a main project and its modules. Each is published by itself, and the outer one never takes the files of an inner one. Before, one of the two had to be left out.
 - An agent that leaves work unfinished says so by writing `incomplete` to `.sortie/status`, with what is missing on the next lines. Sortie does not publish that work or move the issue: it stops it under the parking label and shows what is missing in the interface and the dashboard, never to the expert. Before, the only words an agent had were "blocked" and "ready for review", and work it called unfinished could be published.
