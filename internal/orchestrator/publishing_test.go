@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -541,6 +542,66 @@ func TestSecondIssueWaitsForTheFirstIssuesCI(t *testing.T) {
 	s.want("after a person closed it", "Done", "")
 	if want := []string{pubFirst + " ", pubSecond + " "}; !slices.Equal(s.publisher.pushes, want) {
 		t.Errorf("pushes = %q, want %q", s.publisher.pushes, want)
+	}
+}
+
+func TestWaitingPublishNamesTheIssueThatHoldsIt(t *testing.T) {
+	t.Parallel()
+
+	s := newPublishScene(t, pubFirst, pubSecond)
+	s.finishWork(pubFirst)
+	s.finishWork(pubSecond)
+	want := func(when string, wants *SnapshotPublishBlocker) {
+		t.Helper()
+		for _, row := range RuntimeSnapshot(s.orch.state, time.Now()).Parked {
+			if row.IssueID == pubSecond && !reflect.DeepEqual(row.PublishBlockedBy, wants) {
+				t.Errorf("%s: PublishBlockedBy = %+v, want %+v", when, row.PublishBlockedBy, wants)
+			}
+			if row.IssueID == pubFirst && row.PublishBlockedBy != nil {
+				t.Errorf("%s: the first issue waits for %+v, want nothing", when, row.PublishBlockedBy)
+			}
+		}
+		if s.orch.state.Parked[pubSecond] == nil {
+			t.Fatalf("%s: %s is not parked", when, pubSecond)
+		}
+	}
+	s.tick()
+	want("while CI runs", &SnapshotPublishBlocker{IssueID: pubFirst, Identifier: pubFirst})
+
+	// CI gives no result in time, which leaves the first issue to a person.
+	s.orch.publishing.CITimeout = 0
+	s.tick()
+	s.tick()
+	s.want("after the publish stopped", "To Do", parkReasonPublishFailed)
+	s.tick()
+	want("after the publish stopped", &SnapshotPublishBlocker{IssueID: pubFirst, Identifier: pubFirst, Failed: true})
+
+	s.orch.publishing.CITimeout = time.Hour
+	if err := s.board.TransitionIssue(t.Context(), pubFirst, "Done"); err != nil {
+		t.Fatal(err)
+	}
+	s.tick()
+	s.tick()
+	want("after a person closed the first", nil)
+}
+
+func TestPublishBlockerNamesAnIssueBackWithItsAgent(t *testing.T) {
+	t.Parallel()
+
+	state := NewState(1000, 2, 0, nil, AgentTotals{})
+	state.ParkReleases["released"] = &ParkedEntry{Identifier: "MT-1", DisplayID: "a/b#1", Reason: parkReasonPublishFailed}
+	state.Running["running"] = &RunningEntry{Identifier: "MT-2", Issue: domain.Issue{DisplayID: "a/b#2"}}
+	state.RetryAttempts["retrying"] = &RetryEntry{Identifier: "MT-3", DisplayID: "a/b#3"}
+	for id, want := range map[string]*SnapshotPublishBlocker{
+		"":         nil,
+		"released": {IssueID: "released", Identifier: "MT-1", DisplayID: "a/b#1"},
+		"running":  {IssueID: "running", Identifier: "MT-2", DisplayID: "a/b#2"},
+		"retrying": {IssueID: "retrying", Identifier: "MT-3", DisplayID: "a/b#3"},
+		"unknown":  {IssueID: "unknown"},
+	} {
+		if got := publishBlocker(state, &ParkedEntry{publishBlockedBy: id}); !reflect.DeepEqual(got, want) {
+			t.Errorf("publishBlocker(%q) = %+v, want %+v", id, got, want)
+		}
 	}
 }
 

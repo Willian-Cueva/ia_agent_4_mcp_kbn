@@ -1206,10 +1206,18 @@ func TestEntryResponses_KeysJSON(t *testing.T) {
 			},
 		},
 		{
+			name: "publish that waits for another issue",
+			body: toParkedEntryResponse(orchestrator.SnapshotParkedEntry{
+				IssueID: "id-8", Reason: "publishing",
+				PublishBlockedBy: &orchestrator.SnapshotPublishBlocker{IssueID: "id-7", Identifier: "PROJ-7", Failed: true},
+			}),
+			want: map[string]any{"publish_blocked_by": map[string]any{"issue_id": "id-7", "issue_identifier": "PROJ-7", "failed": true}},
+		},
+		{
 			name:   "parked record without a run or a read serves null and omits the rest",
 			body:   toParkedEntryResponse(orchestrator.SnapshotParkedEntry{IssueID: "id-8", Identifier: "PROJ-8"}),
 			want:   map[string]any{"dispatched_at": nil, "stage_position": nil},
-			absent: []string{"issue_type", "issue_labels", "state", "rule_name", "agent_kind", "configured_model"},
+			absent: []string{"issue_type", "issue_labels", "state", "rule_name", "agent_kind", "configured_model", "publish_blocked_by"},
 		},
 		{
 			name: "pending reaction",

@@ -234,6 +234,15 @@ type stageHopResponse struct {
 	StatusTextFull string `json:"status_text_full"`
 }
 
+// publishBlockerResponse is the JSON wire format for the issue whose publish
+// holds back a parked one.
+type publishBlockerResponse struct {
+	IssueID           string `json:"issue_id"`
+	IssueIdentifier   string `json:"issue_identifier"`
+	DisplayIdentifier string `json:"display_identifier,omitempty"`
+	Failed            bool   `json:"failed"`
+}
+
 // holdBlockerResponse is the JSON wire format for one blocker that holds a
 // candidate.
 type holdBlockerResponse struct {
@@ -335,6 +344,8 @@ type parkedEntryResponse struct {
 	SetupError        string     `json:"setup_error,omitempty"`
 	Missing           string     `json:"missing,omitempty"`
 	ParkedAt          time.Time  `json:"parked_at"`
+
+	PublishBlockedBy *publishBlockerResponse `json:"publish_blocked_by,omitempty"`
 
 	RuleName        string                 `json:"rule_name,omitempty"`
 	StagePosition   *stagePositionResponse `json:"stage_position"`
@@ -917,6 +928,13 @@ func toRetryEntryResponse(e orchestrator.SnapshotRetryEntry) retryEntryResponse 
 	}
 }
 
+func toPublishBlockerResponse(b *orchestrator.SnapshotPublishBlocker) *publishBlockerResponse {
+	if b == nil {
+		return nil
+	}
+	return &publishBlockerResponse{IssueID: b.IssueID, IssueIdentifier: b.Identifier, DisplayIdentifier: b.DisplayID, Failed: b.Failed}
+}
+
 func toParkedEntryResponse(e orchestrator.SnapshotParkedEntry) parkedEntryResponse {
 	return parkedEntryResponse{
 		IssueID:           e.IssueID,
@@ -935,6 +953,8 @@ func toParkedEntryResponse(e orchestrator.SnapshotParkedEntry) parkedEntryRespon
 		SetupError:        e.SetupError,
 		Missing:           e.Missing,
 		ParkedAt:          e.ParkedAt.UTC(),
+
+		PublishBlockedBy: toPublishBlockerResponse(e.PublishBlockedBy),
 
 		RuleName:        e.RuleName,
 		StagePosition:   toStagePositionResponse(e.StagePosition),

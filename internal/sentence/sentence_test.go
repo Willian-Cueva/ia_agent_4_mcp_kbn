@@ -58,6 +58,9 @@ func TestFor(t *testing.T) {
 	parked := func(reason string) Entry {
 		return Entry{Parked: &orchestrator.SnapshotParkedEntry{Identifier: key, Reason: reason, Label: "sortie-parked"}}
 	}
+	publishBehind := func(by orchestrator.SnapshotPublishBlocker) Entry {
+		return Entry{Parked: &orchestrator.SnapshotParkedEntry{Identifier: key, Reason: "publishing", PublishBlockedBy: &by}}
+	}
 	finished := func(f Finished) Entry {
 		f.Identifier = key
 		return Entry{Finished: &f}
@@ -159,6 +162,26 @@ func TestFor(t *testing.T) {
 			"Waiting for an answer: the agent left a question. Read and answer it under Questions in `sortie ui`.",
 		},
 		{"parked without evidence of work", parked("handoff_absence"), "Parked: no evidence of work", ""},
+
+		{"publishing", parked("publishing"), "Publishing", "The work is finished. Sortie publishes it and hands the issue off once the publish is confirmed."},
+		{
+			"publish behind another issue's CI",
+			publishBehind(orchestrator.SnapshotPublishBlocker{IssueID: "1", Identifier: "MT-9"}),
+			"Waiting to publish: MT-9 is first",
+			"The work is finished. Sortie publishes it once the publish of MT-9 is confirmed.",
+		},
+		{
+			"publish behind another issue's failure",
+			publishBehind(orchestrator.SnapshotPublishBlocker{IssueID: "1", Identifier: "9", DisplayID: "acme/site#9", Failed: true}),
+			"Waiting to publish: acme/site#9 failed",
+			"The work is finished, but the publish of acme/site#9 failed. Sortie publishes this issue once acme/site#9 is published or leaves the active states.",
+		},
+		{
+			"publish behind an issue without a known name",
+			publishBehind(orchestrator.SnapshotPublishBlocker{IssueID: "1", Failed: true}),
+			"Waiting to publish: another issue failed",
+			"",
+		},
 
 		{
 			"parked before the workspace was ready",

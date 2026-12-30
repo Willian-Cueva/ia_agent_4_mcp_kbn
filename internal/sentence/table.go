@@ -204,6 +204,14 @@ var table = map[string]parts{
 		short: "Publishing",
 		long:  "The work is finished. Sortie publishes it and hands the issue off once the publish is confirmed.",
 	},
+	"parked_publish_waits": {
+		short: "Waiting to publish: {{.Blocker}} is first",
+		long:  "The work is finished. Sortie publishes it once the publish of {{.Blocker}} is confirmed.",
+	},
+	"parked_publish_behind_failure": {
+		short: "Waiting to publish: {{.Blocker}} failed",
+		long:  "The work is finished, but the publish of {{.Blocker}} failed. Sortie publishes this issue once {{.Blocker}} is published or leaves the active states.",
+	},
 	"parked_publish_failed": {
 		short: "Parked: not published",
 		long:  "Parked: Sortie could not publish the finished work and needs a person. " + parkingLabel,

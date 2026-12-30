@@ -482,7 +482,15 @@ func selectParked(e *orchestrator.SnapshotParkedEntry) (string, map[string]any) 
 	case parkReasonHandoffAbsence:
 		return "parked_handoff_absence", data
 	case parkReasonPublishing:
-		return "parked_publishing", data
+		by := e.PublishBlockedBy
+		if by == nil {
+			return "parked_publishing", data
+		}
+		data["Blocker"] = cmp.Or(by.DisplayID, by.Identifier, "another issue")
+		if by.Failed {
+			return "parked_publish_behind_failure", data
+		}
+		return "parked_publish_waits", data
 	case parkReasonPublishFailed:
 		return "parked_publish_failed", data
 	case parkReasonSetupBlocked:

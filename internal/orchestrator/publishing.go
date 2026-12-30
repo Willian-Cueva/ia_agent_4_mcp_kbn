@@ -53,8 +53,9 @@ type publishing struct {
 	pass    sync.Mutex               // held while a pass runs
 	trouble map[publishKey]time.Time // since when a park's steps fail for reasons not the work's own; owned by the pass
 
-	mu    sync.Mutex
-	ended []endedPublish // decided by a pass and not applied yet
+	mu       sync.Mutex
+	ended    []endedPublish        // decided by a pass and not applied yet
+	blockers map[publishKey]string // issue whose merge each waiting park found in its way
 }
 
 // publishingIssue is what a pass needs of a park with reason publishing. The
@@ -93,6 +94,7 @@ func (o *Orchestrator) advancePublishes(ctx context.Context) {
 			Title: entry.IssueIdentity.Title, URL: entry.IssueIdentity.URL, State: entry.ParkedState,
 		}})
 	}
+	o.applyPublishBlockers(waiting)
 	if len(waiting) == 0 {
 		return
 	}
@@ -173,8 +175,8 @@ func (o *Orchestrator) publishStep(ctx context.Context, p publishingIssue, recor
 		if err != nil {
 			return err
 		}
+		o.notePublishBlocker(p, by)
 		if by != "" {
-			logging.WithIssue(o.logger, p.issue.ID, p.issue.Identifier).Debug("publish waits for another issue's CI", slog.String("blocking_issue_id", by))
 			return nil
 		}
 		merge, err := o.publishing.Publisher.Push(ctx, p.issue, record.Merge)
@@ -221,6 +223,41 @@ func (o *Orchestrator) publishStep(ctx context.Context, p publishingIssue, recor
 	}
 	o.endPublish(p, storage.IssuePublish{IssueID: p.issue.ID, Merge: record.Merge})
 	return nil
+}
+
+// notePublishBlocker keeps which issue the publish of p waits for, "" for none,
+// and asks for a poll when that changed, so that the event loop shows it.
+func (o *Orchestrator) notePublishBlocker(p publishingIssue, by string) {
+	o.publishing.mu.Lock()
+	changed := o.publishing.blockers[p.key()] != by
+	if by == "" {
+		delete(o.publishing.blockers, p.key())
+	} else {
+		o.publishing.blockers[p.key()] = by
+	}
+	o.publishing.mu.Unlock()
+	if !changed {
+		return
+	}
+	if by != "" {
+		logging.WithIssue(o.logger, p.issue.ID, p.issue.Identifier).Info("publish waits for another issue", slog.String("blocking_issue_id", by))
+	}
+	o.requestPoll()
+}
+
+// applyPublishBlockers copies what the passes found to the parks in waiting and
+// forgets the parks that ended. Must run on the event loop.
+func (o *Orchestrator) applyPublishBlockers(waiting []publishingIssue) {
+	o.publishing.mu.Lock()
+	defer o.publishing.mu.Unlock()
+	kept := make(map[publishKey]string)
+	for _, p := range waiting {
+		p.entry.publishBlockedBy = o.publishing.blockers[p.key()]
+		if p.entry.publishBlockedBy != "" {
+			kept[p.key()] = p.entry.publishBlockedBy
+		}
+	}
+	o.publishing.blockers = kept
 }
 
 // heldBy returns the issue whose merge must pass CI before record's issue may
@@ -305,6 +342,10 @@ func (o *Orchestrator) endPublish(p publishingIssue, record storage.IssuePublish
 	o.publishing.mu.Lock()
 	o.publishing.ended = append(o.publishing.ended, endedPublish{publishingIssue: p, record: record})
 	o.publishing.mu.Unlock()
+	o.requestPoll()
+}
+
+func (o *Orchestrator) requestPoll() {
 	select {
 	case o.refreshCh <- struct{}{}:
 	default:
@@ -477,6 +518,25 @@ func (o *Orchestrator) workLeftBehind(ctx context.Context, issue domain.Issue) b
 		return false
 	}
 	return left
+}
+
+// publishBlocker names the issue the publish of entry waits for, nil when it
+// waits for none. Its identifiers are empty when state no longer holds it.
+func publishBlocker(state *State, entry *ParkedEntry) *SnapshotPublishBlocker {
+	id := entry.publishBlockedBy
+	if id == "" {
+		return nil
+	}
+	blocker := &SnapshotPublishBlocker{IssueID: id}
+	if parked := cmp.Or(state.Parked[id], state.ParkReleases[id]); parked != nil {
+		blocker.Identifier, blocker.DisplayID = parked.Identifier, parked.DisplayID
+		blocker.Failed = state.Parked[id] != nil && parked.Reason == parkReasonPublishFailed
+	} else if running := state.Running[id]; running != nil {
+		blocker.Identifier, blocker.DisplayID = running.Identifier, running.Issue.DisplayID
+	} else if retry := state.RetryAttempts[id]; retry != nil {
+		blocker.Identifier, blocker.DisplayID = retry.Identifier, retry.DisplayID
+	}
+	return blocker
 }
 
 func firstLine(text string) string {

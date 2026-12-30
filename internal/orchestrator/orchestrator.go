@@ -557,6 +557,7 @@ func NewOrchestrator(params OrchestratorParams) *Orchestrator {
 	}
 	o.publishing.AutomaticPublish = params.Publish
 	o.publishing.trouble = make(map[publishKey]time.Time)
+	o.publishing.blockers = make(map[publishKey]string)
 	if params.SCMAdapter != nil || params.CIProvider != nil {
 		o.scmHealth = &healthRecord{}
 		o.scmProvider = params.SCMProvider

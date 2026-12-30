@@ -1136,6 +1136,11 @@ type ParkedEntry struct {
 	// Runtime-only, read and written on the event loop.
 	labelWriteStartedAt time.Time
 	labelWrites         int
+
+	// publishBlockedBy is the ID of the issue whose publish this one waits
+	// for; empty when it waits for none. Runtime-only, read and written on
+	// the event loop.
+	publishBlockedBy string
 }
 
 // IssueIdentity names an issue to a person beside its key: the tracker's
@@ -1891,6 +1896,16 @@ type SnapshotRetryEntry struct {
 	Paused            bool                   `json:"paused"`
 }
 
+// SnapshotPublishBlocker is the issue whose publish holds back another one.
+// Failed reports that its publish stopped and waits for a person. The
+// identifiers are empty when the orchestrator no longer holds the issue.
+type SnapshotPublishBlocker struct {
+	IssueID    string `json:"issue_id"`
+	Identifier string `json:"issue_identifier"`
+	DisplayID  string `json:"display_identifier,omitempty"`
+	Failed     bool   `json:"failed"`
+}
+
 // SnapshotParkedEntry is a read-only view of one parked issue, produced by
 // [RuntimeSnapshot]. IssueTitle, IssueURL, IssueType, IssueLabels, and
 // ParkedState are masked. IssueLabels is nil exactly when the entry holds no
@@ -1914,6 +1929,10 @@ type SnapshotParkedEntry struct {
 	Missing      string    `json:"missing,omitempty"`     // what the agent said its work still lacks
 	ParkedAt     time.Time `json:"parked_at"`
 	ChainID      string    `json:"-"`
+
+	// PublishBlockedBy is nil unless the park waits to be published behind
+	// another issue.
+	PublishBlockedBy *SnapshotPublishBlocker `json:"publish_blocked_by,omitempty"`
 
 	RuleName        string                 `json:"rule_name,omitempty"`
 	StagePosition   *SnapshotStagePosition `json:"stage_position"`
@@ -2498,6 +2517,8 @@ func captureSnapshot(state *State) *snapshotCapture {
 			Missing:      missing,
 			ParkedAt:     entry.ParkedAt,
 			ChainID:      entry.StageLineage.ChainID,
+
+			PublishBlockedBy: publishBlocker(state, entry),
 
 			RuleName:        entry.RuleName,
 			StagePosition:   stagePosition(state, id, entry.RuleName, entry.StageLineage.PreviousRule),

@@ -468,6 +468,7 @@ export interface ParkedEntryResponse {
   setup_error?: string;
   missing?: string;
   parked_at: string;
+  publish_blocked_by?: PublishBlockerResponse;
   rule_name?: string;
   stage_position: StagePositionResponse | null;
   agent_kind?: string;
@@ -531,6 +532,13 @@ export interface PricesResponse {
   fetched: TableSourceResponse;
   embedded: TableSourceResponse;
   models: ModelPriceResponse[] | null;
+}
+
+export interface PublishBlockerResponse {
+  issue_id: string;
+  issue_identifier: string;
+  display_identifier?: string;
+  failed: boolean;
 }
 
 export interface PullRequestResponse {
