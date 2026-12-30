@@ -62,7 +62,9 @@ func init() {
 		Launches: func(target agentcore.LaunchTarget) bool {
 			return commandNamesRuntime(target, opencodeExecutableName, opencodePackageNames...)
 		},
-		PromptError: opencodePromptError,
+		PromptError:      opencodePromptError,
+		InitializeMeta:   json.RawMessage(opencodeInitializeMeta),
+		TurnNotification: opencodeTurnNotification,
 	})
 }
 
@@ -152,7 +154,9 @@ func opencodeChildSession(sessionID string, update json.RawMessage) ChildSignal 
 		if status == "completed" || status == "failed" {
 			metadata := jsonMember(fields.RawOutput, "metadata")
 			if child, ok := jsonString(jsonMember(metadata, "sessionID")); ok && child != sessionID {
-				return ChildSignal{Call: call, Session: child, Completed: status == "completed"}
+				completed := status == "completed"
+				state, _ := jsonString(jsonMember(metadata, "status"))
+				return ChildSignal{Call: call, Session: child, Completed: completed, Background: completed && state == "running"}
 			}
 		}
 	}
@@ -161,6 +165,40 @@ func opencodeChildSession(sessionID string, update json.RawMessage) ChildSignal 
 		return ChildSignal{Session: child}
 	}
 	return ChildSignal{}
+}
+
+// opencodeInitializeMeta subscribes to the updates of child sessions. A
+// subagent works in the background and the runtime answers the prompt without
+// waiting for it, so these updates are the only sign that it still runs.
+const opencodeInitializeMeta = `{"opencode/child-session-updates":true}`
+
+const opencodeChildUpdateMethod = "opencode/session/child_update"
+
+// opencodeTurnNotification reads an update of a child session, at any depth
+// below the session.
+func opencodeTurnNotification(sessionID, method string, params json.RawMessage) TurnSignal {
+	if method != opencodeChildUpdateMethod {
+		return TurnSignal{}
+	}
+	members, _ := jsonObject(params)
+	root, _ := jsonString(members["rootSessionId"])
+	child, _ := jsonString(members["childSessionId"])
+	if root != sessionID || child == "" || child == sessionID {
+		return TurnSignal{}
+	}
+	parent, _ := jsonString(members["parentSessionId"])
+	activity := &ChildActivity{Session: child, Direct: parent == sessionID}
+	if kind, _ := jsonString(members["type"]); kind == "status" {
+		switch status, _ := jsonString(members["status"]); status {
+		case "created", "running":
+			activity.State = ChildRunning
+		case "completed":
+			activity.State = ChildCompleted
+		case "failed", "interrupted":
+			activity.State = ChildFailed
+		}
+	}
+	return TurnSignal{Child: activity}
 }
 
 // jsonMember returns the raw member of a JSON object, nil when raw is not an

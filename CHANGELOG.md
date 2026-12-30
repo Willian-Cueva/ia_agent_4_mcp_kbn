@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tracker.env_file` names the `.env` file that `tracker.api_key` is read from, so each project can use its own credential without exporting it to the agents.
 
 ### Fixed
+- With OpenCode, a turn no longer ends while a subagent of the agent still works. Sortie waits for it and lets the agent read the result before it goes on or publishes. Before, it started the next turn at once, so an agent could call finished work incomplete, or have work published that was still being checked.
 - When a download of a CI log is redirected to another host, port, or subdomain, Sortie no longer sends the credential there. GitLab's token went to any host the server redirected to.
 - A question that waits for you no longer moves its issue. With **Review first**, the issue stays where it was until you approve the question; then the expert gets it in a comment, and only after that the issue moves to the waiting state. Technical questions never move it. Before, the issue moved at once, with nothing on it that said why. Issues left that way go back by themselves, and their questions keep waiting for you.
 - The interface finds the repositories of a project up to eight folders deep instead of three, so it no longer misses the ones kept further down. The ones not in use take one line each. It also proposes the branch of a repository that has only one, whatever its name.

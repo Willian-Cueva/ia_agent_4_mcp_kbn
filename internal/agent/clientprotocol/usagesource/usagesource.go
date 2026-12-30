@@ -162,6 +162,36 @@ type TurnSignal struct {
 	// Amounts are the amounts the notification reports, under the amounts
 	// Live.Spend declares. Nil when it reports none.
 	Amounts []usage.AmountReading
+
+	// Child is non-nil when the notification shows a child session of the
+	// session at work. A turn stays open while a child it saw start runs.
+	Child *ChildActivity
+}
+
+// ChildState is what one notification shows of the state of a child session.
+type ChildState uint8
+
+const (
+	// ChildActive is activity that changes no state.
+	ChildActive ChildState = iota
+	// ChildRunning is a child that started a round of work.
+	ChildRunning
+	// ChildCompleted is a child that finished its round of work.
+	ChildCompleted
+	// ChildFailed is a child whose round of work failed or was interrupted.
+	ChildFailed
+)
+
+// ChildActivity is what one notification shows of a child session.
+type ChildActivity struct {
+	// Session is the child's identifier, never empty.
+	Session string
+
+	// Direct is true when the session itself started the child, which is where
+	// the runtime then delivers the child's result.
+	Direct bool
+
+	State ChildState
 }
 
 // Records is what one read of a session's records returned.
@@ -205,8 +235,12 @@ type ChildSignal struct {
 	// Started is true when the update shows Call starting a child session.
 	Started bool
 
-	// Completed is true when the update shows Call's child session completed.
+	// Completed is true when the update shows Call completed.
 	Completed bool
+
+	// Background is true when Call returned while its child session went on, so
+	// Completed says nothing about the child.
+	Background bool
 
 	// Session is a child session identifier the update names. It is empty when
 	// the update names none.

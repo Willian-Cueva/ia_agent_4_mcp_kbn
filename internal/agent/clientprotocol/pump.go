@@ -99,6 +99,15 @@ type activeTurn struct {
 	// children is what the turn's updates showed of child sessions.
 	children childSessions
 
+	// awaitingBackground marks a turn whose prompt was answered while a child
+	// session still ran; no request is outstanding meanwhile.
+	awaitingBackground bool
+
+	// extraPrompts counts the answered prompts the turn went on after, and
+	// promptSpend is the sum of their live readings.
+	extraPrompts int
+	promptSpend  *usage.SpendReading
+
 	usageUpdateSeen bool
 
 	// refusal is the usage-limit refusal the turn's notifications or prompt
@@ -120,7 +129,7 @@ type childSessions struct {
 	startedUnnamed bool     // a start named no call, so no completion can match it
 	completedCalls []string // started calls that completed and named their session
 	sessions       []string // child sessions the turn named
-	settled        []string // sessions a completed call named
+	settled        []string // sessions whose work is known to have completed
 }
 
 // note folds one session update's child signal into the state.
@@ -138,7 +147,21 @@ func (c *childSessions) note(signal usagesource.ChildSignal) {
 	c.sessions = appendNew(c.sessions, signal.Session)
 	if signal.Completed && signal.Call != "" {
 		c.completedCalls = appendNew(c.completedCalls, signal.Call)
-		c.settled = appendNew(c.settled, signal.Session)
+		if !signal.Background {
+			c.settled = appendNew(c.settled, signal.Session)
+		}
+	}
+}
+
+// noteActivity folds one child status into the state. A child counts as
+// settled only while its last reported round of work completed.
+func (c *childSessions) noteActivity(child usagesource.ChildActivity) {
+	c.sessions = appendNew(c.sessions, child.Session)
+	switch child.State {
+	case usagesource.ChildRunning, usagesource.ChildFailed:
+		c.settled = without(c.settled, child.Session)
+	case usagesource.ChildCompleted:
+		c.settled = appendNew(c.settled, child.Session)
 	}
 }
 
@@ -250,6 +273,7 @@ type pumpState struct {
 	agentMessageAt time.Time
 
 	activeTurn *activeTurn
+	background backgroundWork
 
 	latchedHumanInput       bool
 	latchedHumanInputDetail string
@@ -688,7 +712,7 @@ func (p *pumpState) handleMessage(msg *jsonrpc.Message) {
 
 // handleTurnNotification lets the declaration read a notification, in a turn or
 // outside one, hands on the amounts it reports, and records what it shows of a
-// retry or refusal in the active turn. A notification that shows none of these
+// child session, or of a retry or refusal in the active turn. A notification that shows none of these
 // is only logged.
 func (p *pumpState) handleTurnNotification(msg *jsonrpc.Message) {
 	if !p.sessionIDKnown || p.declaration.TurnNotification == nil {
@@ -698,6 +722,10 @@ func (p *pumpState) handleTurnNotification(msg *jsonrpc.Message) {
 	signal := p.declaration.TurnNotification(p.sessionID, msg.Method, msg.Params)
 	applied := p.applyTurnSignal(signal)
 	p.observeAmounts(signal.Amounts)
+	if signal.Child != nil {
+		p.observeChildActivity(*signal.Child)
+		return
+	}
 	if !applied && len(signal.Amounts) == 0 {
 		p.state.logger.Debug("unhandled notification", slog.String("method", msg.Method))
 	}
@@ -742,11 +770,15 @@ func (p *pumpState) handleStreamEndMessage(msg *jsonrpc.Message) {
 }
 
 // handleResponse finalizes the active turn when msg answers its awaited request
-// id. A response matching no awaited id is recorded at debug and ignored.
+// id, unless work the agent left in the background keeps the turn open. A response matching no awaited id is recorded at debug and ignored.
 func (p *pumpState) handleResponse(msg *jsonrpc.Message) {
 	turn := p.activeTurn
 	if turn == nil || !turn.awaitedID.Present() || !msg.ID.Equal(turn.awaitedID) {
 		p.state.logger.Debug("unmatched response", slog.String("id", msg.ID.String()))
+		return
+	}
+
+	if p.holdForBackground(turn, msg) {
 		return
 	}
 
@@ -780,7 +812,7 @@ func (p *pumpState) handleResponse(msg *jsonrpc.Message) {
 	if p.ledger != nil {
 		var live *usage.SpendReading
 		if p.declaration.PromptSpend != nil {
-			live = p.declaration.PromptSpend(msg.Result)
+			live = p.turnSpend(turn, p.declaration.PromptSpend(msg.Result))
 		}
 		p.settleReply(turn, evidence, resp.StopReason == stopReasonCancelled, live)
 		return
@@ -951,8 +983,13 @@ func applyRecordedReset(turn *activeTurn, recorded usagesource.RecordedRefusal) 
 }
 
 // settleSpend runs the ledger over turn and applies the settlement to the turn's
-// spend evidence.
+// spend evidence. A turn of several prompts whose records could not be read
+// settles on the sum of their readings, as a lower bound.
 func (p *pumpState) settleSpend(turn *activeTurn, end usage.TurnEnd, live *usage.SpendReading, read usage.RecordsRead) *usageObserved {
+	if live == nil && !read.OK && turn.promptSpend != nil {
+		live = turn.promptSpend
+		end.Children, end.ChildrenSettled = true, false
+	}
 	settlement := p.ledger.Settle(end, live, read)
 	turn.recordsPending = false
 	turn.spendSettled = true
@@ -1134,6 +1171,11 @@ func (p *pumpState) handleSessionUpdateMessage(msg *jsonrpc.Message) {
 	}
 	p.observeChildSession(notif.Update.Remainder)
 	p.observeModelReached(sue.kind)
+	if sue.kind == updateToolCall {
+		// The request that follows a tool call carries every result that came
+		// in before it.
+		p.background.unread = nil
+	}
 	if sue.kind == updateUsage {
 		p.observeUsageUpdate()
 	}
@@ -1163,7 +1205,12 @@ func (p *pumpState) observeChildSession(update json.RawMessage) {
 	if turn == nil || !p.sessionIDKnown || p.declaration.ChildSession == nil {
 		return
 	}
-	turn.children.note(p.declaration.ChildSession(p.sessionID, update))
+	signal := p.declaration.ChildSession(p.sessionID, update)
+	turn.children.note(signal)
+	if signal.Completed && !signal.Background {
+		// The call itself returned the child's result.
+		p.background.unread = without(p.background.unread, signal.Session)
+	}
 }
 
 // observeSessionUpdateAmounts hands the amounts the declaration reads off a
@@ -1372,6 +1419,7 @@ func (p *pumpState) handleStartTurn(ts *turnStart) {
 		})
 		return
 	}
+	p.background.unread = nil
 	turn.awaitedID = id
 }
 
@@ -1448,7 +1496,8 @@ func (p *pumpState) recoverThenFinalize(ev agentcore.TurnEvidence) {
 }
 
 // beginEndAttempt marks the active turn as winding down toward kind, sends
-// session/cancel once, and arms the bounded wait for the prompt response.
+// session/cancel once, and arms the bounded wait for the prompt response. A turn
+// that waits for background work has no response to come and ends at once.
 func (p *pumpState) beginEndAttempt(kind turnEndKind, detail string) {
 	turn := p.activeTurn
 	if turn == nil {
@@ -1464,6 +1513,10 @@ func (p *pumpState) beginEndAttempt(kind turnEndKind, detail string) {
 	}
 	if turn.deadlineC == nil {
 		turn.deadlineC = time.After(agentcore.ReadTimeout(p.state.agentConfig))
+	}
+	if turn.awaitingBackground {
+		turn.awaitingBackground = false
+		p.recoverThenFinalize(turn.disposition(agentcore.TurnEvidence{}))
 	}
 }
 

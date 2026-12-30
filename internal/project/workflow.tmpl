@@ -240,6 +240,8 @@ When the work is done and you changed something, write a delivery note in the fi
 [[prompt .S.DeliveryGuide]]
 [[- end]]
 
+Write .sortie/status only when nothing you started is still running. If a subagent works in the background, end your turn without writing the file and go on when its result arrives. Run commands in the foreground: Sortie does not wait for one you leave in the background.
+
 When everything is done, run[[if .Places]] in the directory you started in[[end]]: mkdir -p .sortie && echo needs-human-review > .sortie/status
 
 If you must stop while something the issue asks for is still missing or does not work, write `incomplete` on the first line of that file instead, and what is missing on the next lines. Never write needs-human-review for unfinished work: it would be published as finished.

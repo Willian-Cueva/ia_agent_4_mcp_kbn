@@ -199,6 +199,16 @@ Gaps on the protocol route outside the capture:
 
 - The documentation site has no page for the protocol route of this runtime. The sample workflow points at the generic reference page.
 
+## Background subagents
+
+A subagent always works in the background. The `subagent` call returns at once with `status: running` in its metadata, the runtime answers `session/prompt` with `end_turn` while the subagent still runs, and its result later wakes the same session, which goes on working with no prompt outstanding. Observed on 2.6.7.
+
+The handshake therefore subscribes to `opencode/child-session-updates`. Each `opencode/session/child_update` notification names the root, parent and child sessions, and one of type `status` carries `created`, `running`, `completed`, `failed` or `interrupted`. A turn whose prompt ended with `end_turn` stays open while a child runs. Once none runs, the transport sends one more prompt, because the runtime reports no end for the work a result starts on its own; a prompt sent at that moment joins that work and is answered when it finishes. The updates also count as activity for `agent.stall_timeout_ms`, and `agent.turn_timeout_ms` bounds the whole turn.
+
+The live reading of a prompt leaves out what the session did between two prompts, so a turn of several prompts settles on the export. When the export cannot be read, the sum of the readings is a lower bound.
+
+A shell command run with `background: true` sends no such update. The turn does not wait for it, and the prompt the setup interface writes tells the agent to run commands in the foreground.
+
 ## Protocol-specific observations
 
 The handshake reports the agent's own name, `OpenCode`, and its version, which the gated suite's identity rule reads. It advertises `loadSession` true, `mcpCapabilities.http` true with `sse` false, and `sessionCapabilities` carrying `close`, `delete`, `fork`, `list`, and `resume`. `authMethods` names one login method, which points at `opencode auth login`.

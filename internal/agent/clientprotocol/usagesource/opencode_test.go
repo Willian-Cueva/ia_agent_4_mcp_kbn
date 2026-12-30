@@ -314,6 +314,7 @@ func TestOpenCodeChildSession(t *testing.T) {
 		{"child chunk forwarded", readFixture(t, "opencode-child-session-update-17.json"), ChildSignal{Session: "ses_e7a97a463ffeLUn2P96bFtM6MV"}},
 		{"subagent call completes", readFixture(t, "opencode-child-session-update-18.json"), ChildSignal{Call: "call_00_cxt443ul4ms1i2w2360sslz0", Session: "ses_e7a97a463ffeLUn2P96bFtM6MV", Completed: true}},
 		{"cancelled subagent call fails", readFixture(t, "opencode-child-cancel-update-19.json"), ChildSignal{Call: "call_00_k6e245re32391p6jwn5jo9ho", Session: "ses_e79773346ffeKVGj032T0Q7h9p"}},
+		{"background subagent call returns", `{"sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed","rawOutput":{"metadata":{"sessionID":"ses_child","status":"running"}}}`, ChildSignal{Call: "c", Session: "ses_child", Completed: true, Background: true}},
 		{"read call completes", readFixture(t, "opencode-flash-latest-read-15.json"), ChildSignal{}},
 		{"null agent names nothing", `{"sessionUpdate":"tool_call_update","toolCallId":"c","status":"in_progress","rawInput":{"agent":null}}`, ChildSignal{}},
 		{"the session's own chunk names nothing", `{"sessionUpdate":"agent_message_chunk","_meta":{"opencode/child-session":{"id":"` + parent + `"}}}`, ChildSignal{}},
@@ -327,6 +328,40 @@ func TestOpenCodeChildSession(t *testing.T) {
 
 			if got != tt.want {
 				t.Errorf("opencodeChildSession(%q, %.80s) = %+v, want %+v", parent, tt.update, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenCodeTurnNotification(t *testing.T) {
+	t.Parallel()
+
+	status := func(root, parent, value string) string {
+		return `{"rootSessionId":"` + root + `","childSessionId":"ses_child","parentSessionId":"` + parent + `","depth":1,"type":"status","status":"` + value + `"}`
+	}
+	tests := []struct {
+		name, method, params string
+		want                 *ChildActivity
+	}{
+		{"created", opencodeChildUpdateMethod, status("ses_root", "ses_root", "created"), &ChildActivity{Session: "ses_child", Direct: true, State: ChildRunning}},
+		{"running", opencodeChildUpdateMethod, status("ses_root", "ses_root", "running"), &ChildActivity{Session: "ses_child", Direct: true, State: ChildRunning}},
+		{"completed", opencodeChildUpdateMethod, status("ses_root", "ses_root", "completed"), &ChildActivity{Session: "ses_child", Direct: true, State: ChildCompleted}},
+		{"failed", opencodeChildUpdateMethod, status("ses_root", "ses_root", "failed"), &ChildActivity{Session: "ses_child", Direct: true, State: ChildFailed}},
+		{"interrupted", opencodeChildUpdateMethod, status("ses_root", "ses_root", "interrupted"), &ChildActivity{Session: "ses_child", Direct: true, State: ChildFailed}},
+		{"unknown status", opencodeChildUpdateMethod, status("ses_root", "ses_root", "paused"), &ChildActivity{Session: "ses_child", Direct: true}},
+		{"child of a child", opencodeChildUpdateMethod, status("ses_root", "ses_other", "running"), &ChildActivity{Session: "ses_child", State: ChildRunning}},
+		{"forwarded update", opencodeChildUpdateMethod, `{"rootSessionId":"ses_root","childSessionId":"ses_child","parentSessionId":"ses_root","type":"update","update":{}}`, &ChildActivity{Session: "ses_child", Direct: true}},
+		{"another session", opencodeChildUpdateMethod, status("ses_foreign", "ses_foreign", "running"), nil},
+		{"another method", "opencode/other", status("ses_root", "ses_root", "running"), nil},
+		{"not an object", opencodeChildUpdateMethod, `[]`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := opencodeTurnNotification("ses_root", tt.method, []byte(tt.params)).Child
+			if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
+				t.Errorf("opencodeTurnNotification(%q, %s).Child = %+v, want %+v", tt.method, tt.params, got, tt.want)
 			}
 		})
 	}
