@@ -2,9 +2,11 @@ package httpkit
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -700,5 +702,77 @@ func TestClient_GetStream_streamsWithoutBuffering(t *testing.T) {
 	}
 	if received != total {
 		t.Errorf("read received %d bytes, want all %d with no cap applied by the client", received, total)
+	}
+}
+
+func TestClient_GetStream_keepsCredentialOnItsHost(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		base, target string
+		want         string
+	}{
+		"same host":       {"http://site.example", "http://site.example/file", "Bearer secret"},
+		"upgrade to TLS":  {"http://site.example", "https://site.example/file", "Bearer secret"},
+		"downgrade":       {"https://site.example", "http://site.example/file", ""},
+		"subdomain":       {"http://site.example", "http://media.site.example/file", ""},
+		"other port":      {"http://site.example", "http://site.example:9999/file", ""},
+		"other host":      {"http://site.example", "http://elsewhere.example/file", ""},
+		"explicit port":   {"http://site.example", "http://site.example:80/file", "Bearer secret"},
+		"TLS, other port": {"http://site.example", "https://site.example:8443/file", ""},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var got, private string
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/file" {
+					got, private = r.Header.Get("Authorization"), r.Header.Get("PRIVATE-TOKEN")
+					return
+				}
+				http.Redirect(w, r, tt.target, http.StatusFound)
+			})
+			plain, secure := httptest.NewServer(handler), httptest.NewTLSServer(handler)
+			defer plain.Close()
+			defer secure.Close()
+
+			client := NewClient(ClientOptions{
+				BaseURL: tt.base,
+				Authorize: func(r *http.Request) {
+					r.Header.Set("Authorization", "Bearer secret")
+					r.Header.Set("PRIVATE-TOKEN", "Bearer secret")
+				},
+				ClassifyTransport: func(err error, _, _ string) error {
+					return err
+				},
+			})
+			transport := secure.Client().Transport.(*http.Transport).Clone()
+			transport.TLSClientConfig.InsecureSkipVerify = true
+			dialTo := func(srv *httptest.Server) func(context.Context, string, string) (net.Conn, error) {
+				return func(ctx context.Context, network, _ string) (net.Conn, error) {
+					var d net.Dialer
+					return d.DialContext(ctx, network, srv.Listener.Addr().String())
+				}
+			}
+			transport.DialContext = dialTo(plain)
+			tlsConfig := transport.TLSClientConfig.Clone()
+			transport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := dialTo(secure)(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				return tls.Client(conn, tlsConfig), nil
+			}
+			client.httpClient.Transport = transport
+			client.streamClient.Transport = transport
+
+			if err := client.GetStream(context.Background(), "/start", func(io.Reader) error { return nil }); err != nil {
+				t.Fatalf("GetStream: %v", err)
+			}
+			if got != tt.want || private != tt.want {
+				t.Errorf("credentials at %s = %q and %q, want %q", tt.target, got, private, tt.want)
+			}
+		})
 	}
 }

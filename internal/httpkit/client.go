@@ -6,6 +6,7 @@ package httpkit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,6 +28,8 @@ func ClassifyTransport(err error, method, path string) error {
 		Err:     err,
 	}
 }
+
+const maxRedirects = 10 // the limit of net/http
 
 // Authorizer mutates an outgoing request before dispatch.
 type Authorizer func(*http.Request)
@@ -58,6 +61,7 @@ type ClientOptions struct {
 // Client executes HTTP requests with caller-provided authorization and error mapping.
 type Client struct {
 	httpClient        *http.Client
+	streamClient      *http.Client // httpClient with the redirect rule of GetStream
 	baseURL           string
 	authorize         Authorizer
 	classifyError     ErrorClassifier
@@ -66,8 +70,12 @@ type Client struct {
 
 // NewClient constructs a [Client] from the provided options.
 func NewClient(opts ClientOptions) *Client {
+	httpClient := newHTTPClient(opts.Timeout)
+	streamClient := *httpClient
+	streamClient.CheckRedirect = keepCredentialOnItsHost
 	return &Client{
-		httpClient:        newHTTPClient(opts.Timeout),
+		httpClient:        httpClient,
+		streamClient:      &streamClient,
 		baseURL:           opts.BaseURL,
 		authorize:         opts.Authorize,
 		classifyError:     opts.ClassifyError,
@@ -81,6 +89,43 @@ func newHTTPClient(timeout time.Duration) *http.Client {
 		client.Transport = defaultTransport.Clone()
 	}
 	return client
+}
+
+// keepCredentialOnItsHost follows a redirect without the caller's headers
+// when it leaves the origin of the first request. The standard library keeps
+// Authorization for a subdomain or another port, and keeps any other header,
+// such as PRIVATE-TOKEN, for every host.
+func keepCredentialOnItsHost(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return errors.New("stopped after 10 redirects")
+	}
+	if !sameOrigin(via[0].URL, req.URL) {
+		clear(req.Header)
+	}
+	return nil
+}
+
+// sameOrigin reports whether to is the origin of from, or that host after an
+// upgrade from HTTP to HTTPS on the default ports.
+func sameOrigin(from, to *url.URL) bool {
+	if !strings.EqualFold(from.Hostname(), to.Hostname()) {
+		return false
+	}
+	fromPort, toPort := portOf(from), portOf(to)
+	if from.Scheme == to.Scheme {
+		return fromPort == toPort
+	}
+	return from.Scheme == "http" && to.Scheme == "https" && fromPort == "80" && toPort == "443"
+}
+
+func portOf(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 // Get issues a GET request against BaseURL plus path and returns the body and headers on HTTP 200.
@@ -151,10 +196,11 @@ func (c *Client) GetConditional(ctx context.Context, path, ifNoneMatch string, p
 // read's error is returned unchanged. A non-200 status, a request-construction
 // failure, or a transport failure is classified as [Client.Get] classifies it,
 // and read is not called. The client applies no size cap; the caller bounds
-// what it reads.
+// what it reads. A redirect to another origin is followed without the headers
+// that Authorize set, because services keep files on hosts of their own.
 func (c *Client) GetStream(ctx context.Context, path string, read func(body io.Reader) error) error {
 	reqURL := c.baseURL + path
-	resp, err := c.do(ctx, http.MethodGet, path, reqURL, nil, "", "")
+	resp, err := c.doWith(ctx, c.streamClient, http.MethodGet, path, reqURL, nil, "", "")
 	if err != nil {
 		return err
 	}
@@ -230,6 +276,10 @@ func (c *Client) SendNoBody(ctx context.Context, method, path string) error {
 }
 
 func (c *Client) do(ctx context.Context, method, path, reqURL string, body io.Reader, contentType, ifNoneMatch string) (*http.Response, error) {
+	return c.doWith(ctx, c.httpClient, method, path, reqURL, body, contentType, ifNoneMatch)
+}
+
+func (c *Client) doWith(ctx context.Context, client *http.Client, method, path, reqURL string, body io.Reader, contentType, ifNoneMatch string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
 	if err != nil {
 		return nil, c.classifyTransportFailure(ctx, err, method, path)
@@ -245,7 +295,7 @@ func (c *Client) do(ctx context.Context, method, path, reqURL string, body io.Re
 		c.authorize(req)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, c.classifyTransportFailure(ctx, err, method, path)
 	}
