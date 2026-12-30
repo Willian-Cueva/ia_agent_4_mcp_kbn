@@ -3,6 +3,7 @@ package trello
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/sortie-ai/sortie/internal/domain"
@@ -89,4 +90,43 @@ func (a *TrelloAdapter) CommentMentioning(ctx context.Context, issueID string, u
 		return "", err
 	}
 	return commentID, nil
+}
+
+// usernameMention matches an @username that is not part of an address.
+var usernameMention = regexp.MustCompile(`(?:^|[^\w@.])@(\w+)`)
+
+// readMentions sets the members each comment mentions. It reads the board's
+// members only when a comment has an @name this adapter has not resolved, and
+// skips names that no member carries, such as @board.
+func (a *TrelloAdapter) readMentions(ctx context.Context, comments []domain.Comment) error {
+	fetched := false
+	for i := range comments {
+		for _, match := range usernameMention.FindAllStringSubmatch(comments[i].Body, -1) {
+			id, ok := a.memberNamed(match[1])
+			if !ok && !fetched {
+				if _, err := a.fetchBoardMembers(ctx); err != nil { // remembers the usernames
+					return err
+				}
+				fetched = true
+				id, ok = a.memberNamed(match[1])
+			}
+			if ok {
+				comments[i].Mentions = append(comments[i].Mentions, id)
+			}
+		}
+	}
+	return nil
+}
+
+// memberNamed returns the ID of the remembered member with username, ignoring
+// letter case.
+func (a *TrelloAdapter) memberNamed(username string) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, name := range a.usernames {
+		if strings.EqualFold(name, username) {
+			return id, true
+		}
+	}
+	return "", false
 }

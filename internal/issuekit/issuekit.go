@@ -18,6 +18,7 @@ type SourceComment struct {
 	AuthorID   string
 	AuthorKind domain.CommentAuthorKind
 	Body       string
+	Mentions   []string
 	CreatedAt  string
 	UpdatedAt  string
 }
@@ -82,6 +83,7 @@ func NormalizeComments(in []SourceComment) []domain.Comment {
 			AuthorID:   comment.AuthorID,
 			AuthorKind: comment.AuthorKind,
 			Body:       comment.Body,
+			Mentions:   comment.Mentions,
 			CreatedAt:  comment.CreatedAt,
 			UpdatedAt:  comment.UpdatedAt,
 		}

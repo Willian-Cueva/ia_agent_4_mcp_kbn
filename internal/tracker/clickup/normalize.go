@@ -98,8 +98,9 @@ type clickupTask struct {
 }
 
 type clickupCommentSegment struct {
-	Text string `json:"text"`
-	Type string `json:"type"`
+	Text string       `json:"text"`
+	Type string       `json:"type"`
+	User *clickupUser `json:"user"` // the person a "tag" segment mentions
 }
 
 type clickupComment struct {
@@ -158,6 +159,11 @@ func normalizeComments(comments []clickupComment) []domain.Comment {
 			ID:        c.ID.String(),
 			Body:      body,
 			CreatedAt: millisToRFC3339(c.Date.String()),
+		}
+		for _, seg := range c.Comment {
+			if seg.Type == "tag" && seg.User != nil && seg.User.ID > 0 {
+				source[i].Mentions = append(source[i].Mentions, strconv.FormatInt(seg.User.ID, 10))
+			}
 		}
 		if c.User != nil {
 			source[i].Author = c.User.Username

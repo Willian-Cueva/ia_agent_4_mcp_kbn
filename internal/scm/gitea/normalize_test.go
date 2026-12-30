@@ -2,6 +2,7 @@ package gitea
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/sortie-ai/sortie/internal/adaptertest"
@@ -249,7 +250,7 @@ func TestNormalizeComments_NonEmpty(t *testing.T) {
 
 			got := normalizeComments([]giteaComment{raw})
 
-			if len(got) != 1 || got[0] != want {
+			if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 				t.Errorf("normalizeComments(type %q) = %+v, want [%+v]", tt.userType, got, want)
 			}
 		})

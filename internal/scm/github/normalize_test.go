@@ -3,6 +3,7 @@ package github
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -317,7 +318,7 @@ func TestNormalizeComments(t *testing.T) {
 				ID: "9001", Author: tt.wantID, AuthorID: tt.wantID, AuthorKind: tt.wantKind,
 				Body: "Looks good!", CreatedAt: "2026-01-15T10:00:00Z", UpdatedAt: "2026-01-15T10:05:00Z",
 			}
-			if len(got) != 1 || got[0] != want {
+			if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 				t.Errorf("normalizeComments(%s) = %+v, want [%+v]", payload, got, want)
 			}
 		})

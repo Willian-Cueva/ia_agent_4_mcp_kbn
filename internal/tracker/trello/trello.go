@@ -828,7 +828,11 @@ func (a *TrelloAdapter) fetchComments(ctx context.Context, ref string) ([]domain
 			break
 		}
 	}
-	return normalizeComments(all)
+	comments, err := normalizeComments(all)
+	if err != nil {
+		return nil, err
+	}
+	return comments, a.readMentions(ctx, comments)
 }
 
 // fetchBoardLabels reads the board's label catalog.

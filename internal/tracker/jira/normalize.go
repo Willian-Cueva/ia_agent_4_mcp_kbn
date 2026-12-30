@@ -2,6 +2,7 @@ package jira
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/sortie-ai/sortie/internal/domain"
@@ -189,6 +190,7 @@ func normalizeComments(apiVersion string, comments []jiraComment) []domain.Comme
 		source[i] = issuekit.SourceComment{
 			ID:        c.ID,
 			Body:      extractBody(apiVersion, c.Body),
+			Mentions:  mentionedAccounts(apiVersion, c.Body),
 			CreatedAt: c.Created,
 			UpdatedAt: c.Updated,
 		}
@@ -244,6 +246,38 @@ func extractBody(apiVersion string, raw json.RawMessage) string {
 		return s
 	}
 	return flattenADF(unmarshalADF(raw))
+}
+
+// wikiMention matches a mention in wiki markup: a username, or on Cloud an
+// account ID after its prefix.
+var wikiMention = regexp.MustCompile(`\[~(?:accountid:)?([^\]|]+)\]`)
+
+// mentionedAccounts returns the accounts a comment body mentions, in the form
+// [jiraCommentAuthor] identifies an author.
+func mentionedAccounts(apiVersion string, raw json.RawMessage) []string {
+	var ids []string
+	if apiVersion == "2" {
+		for _, match := range wikiMention.FindAllStringSubmatch(extractBody(apiVersion, raw), -1) {
+			ids = append(ids, match[1])
+		}
+		return ids
+	}
+	var walk func(node any)
+	walk = func(node any) {
+		m, _ := node.(map[string]any)
+		if m["type"] == "mention" {
+			attrs, _ := m["attrs"].(map[string]any)
+			if id, ok := attrs["id"].(string); ok && id != "" {
+				ids = append(ids, id)
+			}
+		}
+		content, _ := m["content"].([]any)
+		for _, child := range content {
+			walk(child)
+		}
+	}
+	walk(unmarshalADF(raw))
+	return ids
 }
 
 // unmarshalADF decodes a json.RawMessage into an any value suitable

@@ -46,7 +46,7 @@ The filter applies to candidate reads only. State reads, by-states reads, fetch-
 
 **Comments are actions.** A comment is an action of type `commentCard`: `data.text` is the body, `date` is the creation time, and `memberCreator` carries the author. Actions read newest first and are capped per read, so the adapter pages with the `before` cursor and re-sorts oldest first, dropping duplicates a page-boundary shift can produce. The author identity is the member's stable id — comparable with `TrackerUser.ID` — and the display author is the full name. Trello reports no account kind for a comment author, so `AuthorKind` is always the unknown value.
 
-**Mentions are `@username`.** A Trello comment notifies a person only through the `@username` form. `FindUser` matches a board member by full name or username, ignoring case; two members with the same full name are ambiguous (use the username), and a member id no board member carries cannot be mentioned. `CommentMentioning` prefixes `@<username>` to the text and sends one create request. The username is remembered from the member read that resolved the user.
+**Mentions are `@username`.** A Trello comment notifies a person only through the `@username` form. `FindUser` matches a board member by full name or username, ignoring case; two members with the same full name are ambiguous (use the username), and a member id no board member carries cannot be mentioned. `CommentMentioning` prefixes `@<username>` to the text and sends one create request. The username is remembered from the member read that resolved the user. A comment read back reports the members whose `@username` it contains; a name not seen before costs one read of the board's members, and a name no member carries is skipped.
 
 ## Writes
 

@@ -329,7 +329,9 @@ func (o *Orchestrator) followQuestion(ctx context.Context, questions config.Ques
 	return nil
 }
 
-// expertAnswered reports whether whom the question asks commented after it.
+// expertAnswered reports whether the question has an answer after it: a comment
+// by whom it asks, or by someone they forwarded it to. When any person can
+// answer, every comment by one is an answer.
 func (o *Orchestrator) expertAnswered(ctx context.Context, record storage.IssueQuestion) (bool, error) {
 	comments, err := o.trackerAdapter.FetchIssueComments(ctx, record.IssueID)
 	if err != nil {
@@ -341,13 +343,43 @@ func (o *Orchestrator) expertAnswered(ctx context.Context, record storage.IssueQ
 		return false, err
 	}
 	asked := slices.IndexFunc(comments, func(c domain.Comment) bool { return c.ID == record.CommentID })
-	return asked >= 0 && slices.ContainsFunc(comments[asked+1:], func(c domain.Comment) bool {
-		byAsked := c.AuthorID == record.ExpertID
-		if record.ExpertID == storage.AnyPerson {
-			byAsked = c.AuthorKind != domain.CommentAuthorBot && c.AuthorKind != domain.CommentAuthorApp
+	if asked < 0 {
+		return false, nil
+	}
+	replies := slices.DeleteFunc(comments[asked+1:], func(c domain.Comment) bool { return slices.Contains(posted, c.ID) })
+	if record.ExpertID == storage.AnyPerson {
+		return slices.ContainsFunc(replies, func(c domain.Comment) bool {
+			return c.AuthorKind != domain.CommentAuthorBot && c.AuthorKind != domain.CommentAuthorApp
+		}), nil
+	}
+	return answeredAfterForwards(comments[asked].AuthorID, record.ExpertID, replies), nil
+}
+
+// answeredAfterForwards reports whether replies, oldest first, answer what
+// asker asked expert. A reply that mentions people, and none the question came
+// through, forwards it to them instead.
+func answeredAfterForwards(asker, expert string, replies []domain.Comment) bool {
+	chain := []string{asker, expert}
+	for _, reply := range replies {
+		// The expert can be the asker's own account.
+		at := len(chain) - 1
+		for at > 0 && chain[at] != reply.AuthorID {
+			at--
 		}
-		return byAsked && !slices.Contains(posted, c.ID)
-	}), nil
+		if at == 0 {
+			continue
+		}
+		cameThrough := chain[:at]
+		if len(reply.Mentions) == 0 || slices.ContainsFunc(reply.Mentions, func(id string) bool { return slices.Contains(cameThrough, id) }) {
+			return true
+		}
+		for _, id := range reply.Mentions {
+			if !slices.Contains(chain, id) {
+				chain = append(chain, id)
+			}
+		}
+	}
+	return false
 }
 
 // questionSet holds questions by issue ID with the park each belongs to. It is

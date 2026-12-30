@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1446,7 +1447,7 @@ func TestFetchIssueComments(t *testing.T) {
 			Body:      "Started investigating the failure.",
 			CreatedAt: "2026-01-10T09:00:00.000Z", UpdatedAt: "2026-01-10T09:00:00.000Z",
 		}
-		if comments[0] != wantFirst {
+		if !reflect.DeepEqual(comments[0], wantFirst) {
 			t.Errorf("FetchIssueComments(%q)[0] = %+v, want %+v", "55", comments[0], wantFirst)
 		}
 	})
@@ -1621,7 +1622,7 @@ func TestFetchIssueCommentChanges(t *testing.T) {
 			}
 			for _, want := range tt.wantSpot {
 				i := slices.Index(gotIDs, want.ID)
-				if i < 0 || changes.Comments[i] != want {
+				if i < 0 || !reflect.DeepEqual(changes.Comments[i], want) {
 					t.Errorf("FetchIssueCommentChanges(%q) comment %q = %+v, want %+v", tt.since, want.ID, changes.Comments, want)
 				}
 			}

@@ -2,7 +2,7 @@ package issuekit
 
 import (
 	"encoding/json"
-	"slices"
+	"reflect"
 	"testing"
 
 	"github.com/sortie-ai/sortie/internal/domain"
@@ -220,17 +220,17 @@ func TestNormalizeComments_order(t *testing.T) {
 	t.Parallel()
 
 	in := []SourceComment{
-		{ID: "1", Author: "Alice", AuthorID: "alice", AuthorKind: domain.CommentAuthorBot, Body: "first", CreatedAt: "2025-01-01", UpdatedAt: "2025-01-03"},
+		{ID: "1", Author: "Alice", AuthorID: "alice", AuthorKind: domain.CommentAuthorBot, Body: "first", Mentions: []string{"bob"}, CreatedAt: "2025-01-01", UpdatedAt: "2025-01-03"},
 		{ID: "2", Author: "Bob", Body: "second", CreatedAt: "2025-01-02"},
 	}
 	want := []domain.Comment{
-		{ID: "1", Author: "Alice", AuthorID: "alice", AuthorKind: domain.CommentAuthorBot, Body: "first", CreatedAt: "2025-01-01", UpdatedAt: "2025-01-03"},
+		{ID: "1", Author: "Alice", AuthorID: "alice", AuthorKind: domain.CommentAuthorBot, Body: "first", Mentions: []string{"bob"}, CreatedAt: "2025-01-01", UpdatedAt: "2025-01-03"},
 		{ID: "2", Author: "Bob", Body: "second", CreatedAt: "2025-01-02"},
 	}
 
 	got := NormalizeComments(in)
 
-	if !slices.Equal(got, want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("NormalizeComments(%+v) = %+v, want %+v", in, got, want)
 	}
 }

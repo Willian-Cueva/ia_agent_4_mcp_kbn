@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1371,7 +1372,7 @@ func TestFetchIssueCommentChanges(t *testing.T) {
 			if err != nil {
 				t.Fatalf("FetchIssueCommentChanges(%q): %v", tt.since, err)
 			}
-			if got.Comments == nil || !slices.Equal(got.Comments, tt.wantComments) {
+			if got.Comments == nil || !reflect.DeepEqual(got.Comments, tt.wantComments) {
 				t.Errorf("FetchIssueCommentChanges(%q).Comments = %+v, want %+v", tt.since, got.Comments, tt.wantComments)
 			}
 			if got.Next != tt.wantNext {

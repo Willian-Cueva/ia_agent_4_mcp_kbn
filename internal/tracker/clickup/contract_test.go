@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -76,6 +77,22 @@ func TestCommentsIncludeThreadReplies(t *testing.T) {
 	}
 	if got[1].Body != "answer" || got[1].AuthorID != "812" {
 		t.Errorf("reply = %+v, want the answer of 812", got[1])
+	}
+}
+
+func TestCommentMentions(t *testing.T) {
+	t.Parallel()
+	a := mustAdapter(t, validConfig(serve(t, map[string]string{
+		"GET /v2/task/9hx/comment": `{"comments":[
+			{"id":"1","comment_text":"@Ana please","comment":[{"type":"tag","user":{"id":812,"username":"Ana"}},{"text":" please"}],"user":{"id":1},"date":"1000"},
+			{"id":"2","comment_text":"plain","comment":[{"text":"plain"}],"user":{"id":1},"date":"2000"}]}`,
+	})))
+	got, err := a.FetchIssueComments(t.Context(), "9hx")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("comments = %+v, %v, want two", got, err)
+	}
+	if !slices.Equal(got[0].Mentions, []string{"812"}) || len(got[1].Mentions) != 0 {
+		t.Errorf("mentions = %q and %q, want 812 and none", got[0].Mentions, got[1].Mentions)
 	}
 }
 

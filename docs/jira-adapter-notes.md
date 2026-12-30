@@ -42,7 +42,7 @@ Transitions need none of this, because they match the displayed name in the issu
 
 ## Mentions need an account, not a name
 
-Writing `@Name` as text notifies nobody. On Cloud a mention is its own ADF node carrying the account ID; on Server it is `[~username]` in the markup. The adapter finds the account among the people assignable in the project and refuses a name that several share. The body flattener drops mention nodes, so a comment read back does not show who was mentioned.
+Writing `@Name` as text notifies nobody. On Cloud a mention is its own ADF node carrying the account ID; on Server it is `[~username]` in the markup. The adapter finds the account among the people assignable in the project and refuses a name that several share. The body flattener drops mention nodes, so the text of a comment read back does not show who was mentioned; the comment's `Mentions` lists the accounts.
 
 ## The reconciliation queries ignore query_filter on purpose
 

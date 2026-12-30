@@ -93,12 +93,12 @@ func (b *boardTracker) CommentMentioning(_ context.Context, _ string, user domai
 	return id, nil
 }
 
-func (b *boardTracker) say(authorID, body string) string {
+func (b *boardTracker) say(authorID, body string, mentions ...string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	id := "c-" + strconv.Itoa(len(b.comments)+1)
 	b.comments = append(b.comments, domain.Comment{
-		ID: id, AuthorID: authorID, AuthorKind: domain.CommentAuthorPerson, Body: body, CreatedAt: "2026-12-23T20:00:00Z",
+		ID: id, AuthorID: authorID, AuthorKind: domain.CommentAuthorPerson, Body: body, Mentions: mentions, CreatedAt: "2026-12-23T20:00:00Z",
 	})
 	return id
 }
@@ -217,6 +217,50 @@ func TestQuestionReachesExpertAndAnswerResumesSession(t *testing.T) {
 	s.tick()
 	if got := waittest.Receive(t, s.resumes, "session start"); got != "sess-1" {
 		t.Errorf("resumed session = %q, want sess-1", got)
+	}
+}
+
+func TestForwardedQuestionWaitsForWhomItWasForwardedTo(t *testing.T) {
+	t.Parallel()
+
+	type comment struct {
+		author   string
+		mentions []string
+	}
+	forward := comment{"expert-id", []string{"client-id"}}
+	tests := []struct {
+		name     string
+		comments []comment
+		answered bool
+	}{
+		{"forwarded", []comment{forward}, false},
+		{"answered by whom it was forwarded to", []comment{forward, {"client-id", nil}}, true},
+		{"answered to whoever asked", []comment{forward, {"client-id", []string{"sortie-id"}}}, true},
+		{"forwarded twice", []comment{forward, {"client-id", []string{"lawyer-id"}}}, false},
+		{"answered by the second", []comment{forward, {"client-id", []string{"lawyer-id"}}, {"lawyer-id", nil}}, true},
+		{"answered by the expert after all", []comment{forward, {"expert-id", nil}}, true},
+		{"comment by someone else", []comment{forward, {"other-id", nil}}, false},
+		{"reminder to whom it was forwarded to", []comment{forward, forward}, false},
+		{"answered to whoever forwarded it", []comment{forward, {"client-id", []string{"expert-id"}}}, true},
+		{"answer that also tells someone else", []comment{{"expert-id", []string{"client-id", "sortie-id"}}}, true},
+		{"comment before it was forwarded", []comment{{"client-id", nil}, forward}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := newQuestionScene(t, askWillian)
+			s.exitBlocked("Is VAT included?")
+			for _, c := range tt.comments {
+				s.board.say(c.author, "text", c.mentions...)
+			}
+			s.tick()
+			state := "Blocked"
+			if tt.answered {
+				state = "To Do"
+			}
+			s.board.want(t, "after the comments", state, 1+len(tt.comments))
+		})
 	}
 }
 

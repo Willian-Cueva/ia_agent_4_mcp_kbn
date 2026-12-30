@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1536,7 +1537,7 @@ func TestFetchIssueCommentChanges(t *testing.T) {
 			if q := queries[0]; q.Get("since") != tt.wantSince || len(q) > 1 {
 				t.Errorf("FetchIssueCommentChanges(%q) query = %v, want only since=%q", tt.since, q, tt.wantSince)
 			}
-			if !slices.Equal(got.Comments, tt.want) || got.Next != tt.wantNext {
+			if !reflect.DeepEqual(got.Comments, tt.want) || got.Next != tt.wantNext {
 				t.Errorf("FetchIssueCommentChanges(%q) = %+v, want {%+v %q}", tt.since, got, tt.want, tt.wantNext)
 			}
 			adaptertest.AssertCommentsAscending(t, got.Comments)

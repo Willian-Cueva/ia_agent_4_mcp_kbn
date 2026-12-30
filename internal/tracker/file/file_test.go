@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -642,12 +643,12 @@ func TestFetchIssueCommentChanges(t *testing.T) {
 		t.Fatalf("FetchIssueCommentChanges: %v", err)
 	}
 
-	if len(listed) != 5 || !slices.Equal(issue.Comments, listed) {
+	if len(listed) != 5 || !reflect.DeepEqual(issue.Comments, listed) {
 		t.Fatalf("FetchIssueByID comments %v, want FetchIssueComments %v (5 comments)", issue.Comments, listed)
 	}
 	// The two identical 10:05 comments swap: equal creation times order by ID.
 	wantOrder := []domain.Comment{listed[0], listed[2], listed[1], listed[3], listed[4]}
-	if !slices.Equal(changes.Comments, wantOrder) {
+	if !reflect.DeepEqual(changes.Comments, wantOrder) {
 		t.Errorf("FetchIssueCommentChanges comments = %v, want oldest first with ties by ID %v", changes.Comments, wantOrder)
 	}
 	if changes.Next != "" {

@@ -121,6 +121,7 @@ the dispatch gate reads as not finished, never as finished.
 - `AuthorID` is the numeric user id as text, so it compares exactly
   with `TrackerUser.ID`; `AuthorKind` is person when a user id is
   present, unknown otherwise.
+- `Mentions` are the user ids of the `tag` segments in `comment`.
 - Dates are milliseconds-since-epoch and are converted to RFC3339 so
   they parse exactly.
 - `CommentIssue` sends exactly one create request

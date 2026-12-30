@@ -165,6 +165,11 @@ type Comment struct {
 	// Body is the comment text content.
 	Body string
 
+	// Mentions holds the account identities the comment mentions, in the form
+	// of AuthorID and in the order of the text. It is empty when there are
+	// none and when the tracker adapter does not read them.
+	Mentions []string
+
 	// CreatedAt is the tracker's timestamp text, passed through unchanged.
 	// It is RFC 3339 with fractional seconds optional and a "Z" or "±hh:mm"
 	// offset, or the same with a "±hhmm" offset. [Comment.CreatedTime]

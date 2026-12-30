@@ -416,3 +416,21 @@ func TestProjectURL(t *testing.T) {
 		t.Errorf("ProjectURL from a board URL = %q, want https://trello.com/b/AbCd1234", got)
 	}
 }
+
+func TestCommentMentions(t *testing.T) {
+	t.Parallel()
+	_, endpoint := newFakeServer(t)
+	ctx := context.Background()
+	id, err := mustTrelloAdapter(t, validTrelloConfig(endpoint)).CommentIssue(ctx, hexID(0x12), "(@Other), not a@other.com nor @nobody")
+	if err != nil {
+		t.Fatalf("CommentIssue: %v", err)
+	}
+	// A new adapter knows no username yet.
+	comments, err := mustTrelloAdapter(t, validTrelloConfig(endpoint)).FetchIssueComments(ctx, hexID(0x12))
+	if err != nil || len(comments) != 1 || comments[0].ID != id {
+		t.Fatalf("comments = %+v, %v, want the one posted", comments, err)
+	}
+	if want := []string{hexID(0x32)}; !slices.Equal(comments[0].Mentions, want) {
+		t.Errorf("mentions = %q, want %q", comments[0].Mentions, want)
+	}
+}

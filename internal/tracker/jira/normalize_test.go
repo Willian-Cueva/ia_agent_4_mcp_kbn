@@ -2,6 +2,8 @@ package jira
 
 import (
 	"encoding/json"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/sortie-ai/sortie/internal/adaptertest"
@@ -243,6 +245,25 @@ func TestNormalizeComments(t *testing.T) {
 		}
 	})
 
+	t.Run("mentions", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tt := range []struct {
+			version, body string
+			want          []string
+		}{
+			{"3", `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"mention","attrs":{"id":"acc-1","text":"@Ana"}},{"type":"text","text":" hi "},{"type":"mention","attrs":{"id":"acc-2"}}]}]}`, []string{"acc-1", "acc-2"}},
+			{"3", `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"[~ana] @Ana"}]}]}`, nil},
+			{"2", `"[~ana.b] and [~accountid:557058:f1-2], not [link|~x]"`, []string{"ana.b", "557058:f1-2"}},
+			{"2", `"nobody"`, nil},
+		} {
+			got := normalizeComments(tt.version, []jiraComment{{ID: "1", Body: json.RawMessage(tt.body)}})
+			if !slices.Equal(got[0].Mentions, tt.want) {
+				t.Errorf("version %s, %s: mentions = %q, want %q", tt.version, tt.body, got[0].Mentions, tt.want)
+			}
+		}
+	})
+
 	t.Run("author identity and kind", func(t *testing.T) {
 		t.Parallel()
 
@@ -283,7 +304,7 @@ func TestNormalizeComments(t *testing.T) {
 					ID: "100", Author: wantAuthor, AuthorID: tt.wantID, AuthorKind: tt.wantKind,
 					CreatedAt: "2025-01-01T00:00:00.000+0000", UpdatedAt: "2025-01-02T00:00:00.000+0000",
 				}
-				if got != want {
+				if !reflect.DeepEqual(got, want) {
 					t.Errorf("normalizeComments(%+v) = %+v, want %+v", tt.author, got, want)
 				}
 			})
