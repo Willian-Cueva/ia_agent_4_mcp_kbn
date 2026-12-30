@@ -201,7 +201,7 @@ Gaps on the protocol route outside the capture:
 
 ## Background subagents
 
-A subagent always works in the background. The `subagent` call returns at once with `status: running` in its metadata, the runtime answers `session/prompt` with `end_turn` while the subagent still runs, and its result later wakes the same session, which goes on working with no prompt outstanding. Observed on 2.6.7.
+A subagent always works in the background. The `subagent` call returns at once with `status: running` in its metadata, the runtime answers `session/prompt` with `end_turn` while the subagent still runs, and its result later wakes the same session, which goes on working with no prompt outstanding.
 
 The handshake therefore subscribes to `opencode/child-session-updates`. Each `opencode/session/child_update` notification names the root, parent and child sessions, and one of type `status` carries `created`, `running`, `completed`, `failed` or `interrupted`. A turn whose prompt ended with `end_turn` stays open while a child runs. Once none runs, the transport sends one more prompt, because the runtime reports no end for the work a result starts on its own; a prompt sent at that moment joins that work and is answered when it finishes. The updates also count as activity for `agent.stall_timeout_ms`, and `agent.turn_timeout_ms` bounds the whole turn.
 
