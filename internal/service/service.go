@@ -93,7 +93,7 @@ func (m Manager) On(ctx context.Context, repo string) (note string, err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, []byte(m.unitText(repo)), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(m.unitText(ctx, repo)), 0o600); err != nil {
 		return "", err
 	}
 	for _, args := range [][]string{
@@ -174,7 +174,7 @@ func unitPath(repo string) (string, error) {
 
 // unitText returns the unit file. A service gets none of the shell's settings,
 // so the unit carries the PATH that agents, checks, and hooks need.
-func (m Manager) unitText(repo string) string {
+func (m Manager) unitText(ctx context.Context, repo string) string {
 	return fmt.Sprintf(`# Written by Sortie. Change it with the command sortie.
 [Unit]
 Description=Sortie for %s
@@ -192,13 +192,15 @@ TimeoutStopSec=60
 
 [Install]
 WantedBy=default.target
-`, specifiers(repo), argument(m.Program), argument(project.WorkflowPath(repo)), specifiers(repo), quoted("PATH="+searchPath()))
+`, specifiers(repo), argument(m.Program), argument(project.WorkflowPath(repo)), specifiers(repo), quoted("PATH="+m.searchPath(ctx)))
 }
 
-// searchPath is the PATH of the terminal the project was switched on from,
-// with the places OpenCode and gentle-ai install themselves in.
-func searchPath() string {
-	dirs := filepath.SplitList(os.Getenv("PATH"))
+// searchPath is the PATH of the user's login shell, followed by that of the
+// terminal the project was switched on from and the places OpenCode and
+// gentle-ai install themselves in. A terminal can lack what the shell sets up,
+// for example when a command over SSH opened it.
+func (m Manager) searchPath(ctx context.Context) string {
+	dirs := append(m.shellPath(ctx), filepath.SplitList(os.Getenv("PATH"))...)
 	if home, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(home, ".opencode", "bin"), filepath.Join(home, ".local", "bin"))
 	}
@@ -209,6 +211,28 @@ func searchPath() string {
 		}
 	}
 	return strings.Join(unique, string(filepath.ListSeparator))
+}
+
+// shellPath returns the PATH that a new login shell of the user sets up, or
+// nothing when it does not say. systemd runs it, so that it inherits nothing
+// from this terminal, cannot take it over, and ends with all it started.
+func (m Manager) shellPath(ctx context.Context) []string {
+	const mark = "SORTIE_PATH="
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		return nil
+	}
+	out, err := m.command(ctx, "systemd-run", "--user", "--pipe", "--wait", "--collect", "--quiet", "--property=RuntimeMaxSec=20",
+		shell, "-lic", `printf "\n`+mark+`%s\n" "$PATH"`)
+	if err != nil {
+		return nil
+	}
+	for line := range strings.Lines(out) {
+		if path, ok := strings.CutPrefix(strings.TrimSpace(line), mark); ok {
+			return filepath.SplitList(path)
+		}
+	}
+	return nil
 }
 
 func specifiers(text string) string { return strings.ReplaceAll(text, "%", "%%") }

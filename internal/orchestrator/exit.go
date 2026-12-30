@@ -63,6 +63,11 @@ type HandleWorkerExitParams struct {
 
 	MaxRetryBackoffMS int
 
+	// ResumeSessions makes the retry of a run whose turn ran out of time
+	// continue its session, which holds the work so far, instead of starting a
+	// new one.
+	ResumeSessions bool
+
 	// ReleaseHeld releases the claim of a run refused by a usage limit
 	// instead of scheduling its retry; the persisted hold stays for a later
 	// process.
@@ -1605,6 +1610,10 @@ func HandleWorkerExit(state *State, workerResult WorkerResult, params HandleWork
 					UsageLimitNotified: usageRefused,
 					SessionID:          workerResult.UnstartedResumeID,
 				}
+				if params.ResumeSessions && workerResult.StartupError == nil && timedOutTurn(workerResult.Error) &&
+					dispatchPostureForReactionKind(entry.ReactionKind).DrivesIssueState() {
+					retry.SessionID = sessionID
+				}
 				if usageWaits {
 					retry.DelayMS = 0
 					retry.DueAtMS = usageLimitRetryDue(usageHold, now, delayMS).UnixMilli()
@@ -1782,6 +1791,12 @@ func setupBlockerOf(err error) string {
 		return ""
 	}
 	return redact.Mask(hookErr.Blocked())
+}
+
+// timedOutTurn reports whether err ended a run because its turn ran out of time.
+func timedOutTurn(err error) bool {
+	agentErr, ok := errors.AsType[*domain.AgentError](err)
+	return ok && agentErr.Kind == domain.ErrTurnTimeout
 }
 
 // classifyWorkerError extracts the retry classification from a worker error,

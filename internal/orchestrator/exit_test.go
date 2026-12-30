@@ -7079,6 +7079,54 @@ func TestHandleWorkerExit_ErrorRetry_NoSessionID(t *testing.T) {
 	}
 }
 
+func TestHandleWorkerExit_TurnTimeoutRetry_SessionID(t *testing.T) {
+	t.Parallel()
+
+	timedOut := &domain.AgentError{Kind: domain.ErrTurnTimeout, Message: "timed out"}
+	tests := []struct {
+		name         string
+		resume       bool
+		err          error
+		reactionKind string
+		want         string
+	}{
+		{"continues the session", true, timedOut, "", "sess-abc"},
+		{"resuming is off", false, timedOut, "", ""},
+		{"another failure", true, &domain.AgentError{Kind: domain.ErrTurnFailed, Message: "failed"}, "", ""},
+		{"read-only review", true, timedOut, ReactionKindLabelReview, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			state := exitState(t, "SESS-4", nil)
+			state.Running["SESS-4"].ReactionKind = tt.reactionKind
+			params := defaultExitParams(t, &mockExitStore{})
+			params.ResumeSessions = tt.resume
+
+			HandleWorkerExit(state, WorkerResult{
+				IssueID:      "SESS-4",
+				Identifier:   "SESS-4-ident",
+				ExitKind:     WorkerExitError,
+				AgentAdapter: "mock",
+				SessionID:    "sess-abc",
+				Error:        tt.err,
+			}, params)
+
+			entry, ok := state.RetryAttempts["SESS-4"]
+			if !ok {
+				t.Fatal("RetryAttempts[SESS-4] missing after error exit, want error retry")
+			}
+			if entry.TimerHandle != nil {
+				entry.TimerHandle.Stop()
+			}
+			if entry.SessionID != tt.want {
+				t.Errorf("RetryAttempts[SESS-4].SessionID = %q, want %q", entry.SessionID, tt.want)
+			}
+		})
+	}
+}
+
 func TestHandleWorkerExit_AutoMergeEnqueue_PopulatesPendingReaction(t *testing.T) {
 	t.Parallel()
 

@@ -177,3 +177,37 @@ func TestHandleWorkerExitForgetsRefusedIssueSession(t *testing.T) {
 		})
 	}
 }
+
+// TestHandleWorkerExitResumesTimedOutTurn checks that the setting in force
+// reaches the retry of a run whose turn ran out of time.
+func TestHandleWorkerExitResumesTimedOutTurn(t *testing.T) {
+	t.Parallel()
+
+	for enabled, want := range map[bool]string{true: "sess-1", false: ""} {
+		wm := &stubWorkflowManager{config: defaultWorkerConfig(t.TempDir()), template: mustParseTemplate(t, "work")}
+		wm.config.Agent.ResumeSessions = enabled
+		state := NewState(1000, 10, 0, nil, AgentTotals{})
+		state.Running["1"] = &RunningEntry{AgentKind: "mock", SessionID: "sess-1", StartedAt: time.Now()}
+		tracker := &mockTrackerAdapter{}
+		o := NewOrchestrator(OrchestratorParams{
+			State: state, Logger: discardLogger(), TrackerAdapter: tracker, Router: route.NewRouter(tracker, nil, nil, nil),
+			AgentAdapter: &mockAgentAdapter{}, WorkflowManager: wm, Store: openParkStore(t),
+		})
+
+		o.handleWorkerExit(context.Background(), WorkerResult{
+			IssueID: "1", Identifier: "PROJ-1", SessionID: "sess-1",
+			ExitKind: WorkerExitError, Error: &domain.AgentError{Kind: domain.ErrTurnTimeout, Message: "timed out"},
+		})
+
+		retry := state.RetryAttempts["1"]
+		if retry == nil {
+			t.Fatalf("resume_sessions %v: no retry scheduled", enabled)
+		}
+		if retry.TimerHandle != nil {
+			retry.TimerHandle.Stop()
+		}
+		if retry.SessionID != want {
+			t.Errorf("resume_sessions %v: retry session = %q, want %q", enabled, retry.SessionID, want)
+		}
+	}
+}

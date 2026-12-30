@@ -290,7 +290,7 @@ Fields:
   - The separate `max_sessions` governs the total per-issue session budget.
 - `resume_sessions` (boolean)
   - Default: `false` (a poll-tick dispatch starts a new agent session, unless it follows a released park whose session can be resumed).
-  - When `true`, a poll-tick dispatch passes the session recorded in `issue_sessions` (Section 19.2) as the resume identifier, provided its agent kind and template are the ones in force. A released park's own session takes precedence. A non-retryable failure after the session started deletes the record, so the next dispatch does not fail on the same conversation; the error-retry lane is unchanged and starts a new session.
+  - When `true`, a poll-tick dispatch passes the session recorded in `issue_sessions` (Section 19.2) as the resume identifier, provided its agent kind and template are the ones in force. A released park's own session takes precedence. A non-retryable failure after the session started deletes the record, so the next dispatch does not fail on the same conversation; an error retry starts a new session, except after a `turn_timeout` failure of a run that drives issue state, whose retry resumes the session that ran out of time.
   - Overridable through `SORTIE_AGENT_RESUME_SESSIONS`. Changes are re-applied at runtime and affect later session records and dispatches.
 - `stop_grace_ms` (integer)
   - Default: `5000`.

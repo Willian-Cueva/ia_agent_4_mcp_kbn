@@ -1435,7 +1435,10 @@ on_worker_exit(issue_id, reason, worker_result, state):
       state = schedule_retry(state, issue_id, next_attempt_from(running_entry), {
         identifier: running_entry.identifier,
         error: format("worker exited: %reason"),
-        session_id: worker_result.unstarted_resume_id,
+        // A turn that ran out of time continues where it was cut off.
+        session_id: worker_result.session_id
+          if config.agent.resume_sessions and worker_result.error.kind == "turn_timeout" and running_entry.drives_issue_state
+          else worker_result.unstarted_resume_id,
         usage_limit_notified: refused                  // a refusal with no usable reset keeps the ordinary backoff
       })
     # else: the retry slot (Section 7.5) is occupied, so this exit defers

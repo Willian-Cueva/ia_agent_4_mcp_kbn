@@ -36,6 +36,7 @@ func TestOnAndOff(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("HOME", "/home/me")
+	t.Setenv("SHELL", "")
 	t.Setenv("PATH", "/usr/bin:relative:/opt/100%/bin:/usr/bin")
 	repo := `/srv/a "b" $c`
 	name := "sortie-" + project.ID(repo) + ".service"
@@ -88,6 +89,41 @@ func TestOnAndOff(t *testing.T) {
 	system.fail = "systemctl --user restart"
 	if _, err := m.On(t.Context(), repo); err == nil {
 		t.Error("On that cannot start = nil error")
+	}
+}
+
+func TestOnTakesThePathOfTheLoginShell(t *testing.T) {
+	const shell = "systemd-run --user"
+	tests := []struct {
+		name, answer, fail, want string
+	}{
+		{"shell first", "welcome\nSORTIE_PATH=/home/me/tools:/usr/bin\nbye\n", "", "/home/me/tools:/usr/bin:/opt/terminal"},
+		{"no answer", "welcome\n", "", "/usr/bin:/opt/terminal"},
+		{"shell fails", "", shell, "/usr/bin:/opt/terminal"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			t.Setenv("HOME", "/home/me")
+			t.Setenv("SHELL", "/bin/zsh")
+			t.Setenv("PATH", "/usr/bin:/opt/terminal")
+			system := &fakeSystem{answers: map[string]string{shell: tt.answer}, fail: tt.fail}
+			if _, err := (Manager{Program: "/bin/sortie", run: system.run}).On(t.Context(), "/srv/app"); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(system.calls[0], " /bin/zsh -lic ") {
+				t.Errorf("first command = %q, want the login shell", system.calls[0])
+			}
+			path, err := unitPath("/srv/app")
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := os.ReadFile(path)
+			want := `Environment="PATH=` + tt.want + `:/home/me/.opencode/bin:/home/me/.local/bin"`
+			if err != nil || !strings.Contains(string(text), want+"\n") {
+				t.Errorf("unit lacks %q (%v):\n%s", want, err, text)
+			}
+		})
 	}
 }
 
