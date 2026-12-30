@@ -245,3 +245,35 @@ func TestTurnOfSeveralPromptsSettlesOnRecords(t *testing.T) {
 		})
 	}
 }
+
+// The caller bounds a turn with the deadline of its context, which is what ends
+// the wait for a child that never reports its end.
+func TestDeadlineEndsHeldTurn(t *testing.T) {
+	t.Parallel()
+
+	for _, stage := range []string{"child still runs", "follow-up unanswered"} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, expire := context.WithCancelCause(t.Context())
+			defer expire(nil)
+			b, id := startBackgroundTurn(ctx, t)
+			sendLine(t, b.in, childStatusLine("running"))
+			respondLine(t, b.in, id, promptResponse{StopReason: stopReasonEndTurn})
+			b.awaitHold(t)
+			if stage == "follow-up unanswered" {
+				sendLine(t, b.in, childStatusLine("completed"))
+				id = b.out.awaitMethod(t, methodSessionPrompt)
+			}
+
+			expire(context.DeadlineExceeded)
+			b.out.awaitMethod(t, methodSessionCancel)
+			if stage == "follow-up unanswered" {
+				respondLine(t, b.in, id, promptResponse{StopReason: "cancelled"})
+			}
+			if got := waittest.Receive(t, b.outcomeCh, "turn outcome"); got.result.ExitReason == domain.EventTurnCompleted {
+				t.Errorf("ExitReason = %q, want the turn cut short", got.result.ExitReason)
+			}
+		})
+	}
+}
