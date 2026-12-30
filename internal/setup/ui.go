@@ -132,6 +132,7 @@ const (
 	keyExpert               = "expert"
 	keyQuestions            = "questions"
 	keyMinor                = "minor"
+	keyWhenToAsk            = "when-to-ask"
 	keyOnlyMine             = "only-mine"
 	keyExclude              = "exclude"
 	keyFilter               = "filter"
@@ -624,7 +625,8 @@ func questionFields(s project.Settings) []field {
 	return []field{
 		mode,
 		{key: keyExpert, group: "Questions", on: keyQuestions, when: []string{"", questionModeName(config.QuestionsReview), questionModeName(config.QuestionsDirect)}, label: "Expert", value: s.Expert, help: "Full name of the person who answers business questions, or their email or username."},
-		{key: keyMinor, group: "Questions", label: "Small technical doubts", value: minorDoubts(s.MinorDoubts), choices: []string{minorAsk, minorSettle}, help: "the agent decides: it settles the ones that are easy to undo by itself, and notes what it decided at the end of its run."},
+		{key: keyWhenToAsk, group: "Questions", label: "When to ask", value: whenToAsk(s.AskOnlyStuck), choices: []string{askMatters, askStuck}, help: askMatters + ": an agent works without asking while the issue is clear. When it finds no answer to a doubt and a wrong guess would matter, it stops and asks, also halfway; it settles the rest and notes what it chose. " + askStuck + ": it asks less and guesses more."},
+		{key: keyMinor, group: "Questions", on: keyWhenToAsk, when: []string{askStuck}, label: "Small technical doubts", value: minorDoubts(s.MinorDoubts), choices: []string{minorAsk, minorSettle}, help: "the agent decides: it settles the ones that are easy to undo by itself, and notes what it decided at the end of its run."},
 		{key: keyQuestionGuide, group: "Questions", label: "Question guide", value: s.QuestionGuide, optional: true, help: "How to prepare and write a question for the person who answers it: what to check first, how to group several, and in which language and tone. Write it here, or name a file of the repository that explains it. Technical questions, which come only to you, do not follow it. Empty leaves the standard instructions."},
 		{key: keySuggestQuestionGuide, group: "Questions", label: "Suggest a question guide with AI", button: true, optional: true, help: "An agent reads the documents of the project, such as its commands, templates, and rules, and suggests a guide. What you wrote above counts too. It can take some minutes. You compare it with yours, and nothing changes until you accept."},
 	}
@@ -634,6 +636,19 @@ const (
 	minorAsk    = "ask me"
 	minorSettle = "the agent decides"
 )
+
+// Answers to when an agent asks.
+const (
+	askMatters = "When the answer matters"
+	askStuck   = "Only when it cannot continue"
+)
+
+func whenToAsk(onlyStuck bool) string {
+	if onlyStuck {
+		return askStuck
+	}
+	return askMatters
+}
 
 func minorDoubts(settles bool) string {
 	if settles {
@@ -818,7 +833,7 @@ func (m *model) answer() error {
 		s.OnlyMine = f.value(keyOnlyMine) == "yes"
 		if project.StateFor(s.States, project.RoleQuestion) != "" {
 			s.QuestionMode, s.Expert, s.MinorDoubts = "", f.value(keyExpert), f.value(keyMinor) == minorSettle
-			s.QuestionGuide = f.value(keyQuestionGuide)
+			s.QuestionGuide, s.AskOnlyStuck = f.value(keyQuestionGuide), f.value(keyWhenToAsk) == askStuck
 			for _, m := range questionModes {
 				if m.name == f.value(keyQuestions) {
 					s.QuestionMode = m.mode

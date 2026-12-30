@@ -283,14 +283,16 @@ func TestAProjectChoosesWhoAnswers(t *testing.T) {
 	work := int(screenWork - screenBoard)
 	d.choose(work)
 	d.shows("not chosen", "Willian Cueva")
-	if s := d.saved(); s.QuestionMode != "" || s.Expert != "Willian Cueva" || s.MinorDoubts {
+	if s := d.saved(); s.QuestionMode != "" || s.Expert != "Willian Cueva" || s.MinorDoubts || s.AskOnlyStuck {
 		t.Errorf("saved without a choice: %+v", s)
 	}
 
 	d.choose(work)
 	d.pick(keyQuestions, "Send directly")
+	d.shows("When to ask", askMatters)
+	d.pick(keyWhenToAsk, askStuck)
 	d.pick(keyMinor, minorSettle)
-	if s := d.saved(); s.QuestionMode != config.QuestionsDirect || s.Expert != "Willian Cueva" || !s.MinorDoubts {
+	if s := d.saved(); s.QuestionMode != config.QuestionsDirect || s.Expert != "Willian Cueva" || !s.MinorDoubts || !s.AskOnlyStuck {
 		t.Errorf("saved %+v", s)
 	}
 	d.shows("business questions to Willian Cueva, directly")

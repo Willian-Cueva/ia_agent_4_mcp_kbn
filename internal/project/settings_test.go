@@ -296,7 +296,7 @@ func TestRenderQuestionModes(t *testing.T) {
 		{config.QuestionsOwner, "map[mode:owner state:Bloqueado]", false, []string{"first line: `blocked`", denied}, []string{"`technical`", "small technical doubts"}},
 	} {
 		s := fullSettings()
-		s.Kind, s.QuestionMode, s.MinorDoubts = "test", tt.mode, tt.minor
+		s.Kind, s.QuestionMode, s.MinorDoubts, s.AskOnlyStuck = "test", tt.mode, tt.minor, true
 		got, _ := frontMatter(t, s)
 		if text := fmt.Sprint(got["questions"]); text != tt.questions {
 			t.Errorf("%q: questions = %s", tt.mode, text)
@@ -312,6 +312,48 @@ func TestRenderQuestionModes(t *testing.T) {
 				t.Errorf("%q: workflow has %q", tt.mode, other)
 			}
 		}
+	}
+}
+
+// Unless a project says otherwise, its agents weigh whether to ask.
+func TestRenderWhenToAsk(t *testing.T) {
+	t.Parallel()
+
+	const weighs, stuck = "only when all of these hold", "change no files"
+	for _, mode := range []string{"", config.QuestionsReview, config.QuestionsDirect, config.QuestionsOwner} {
+		s := fullSettings()
+		s.QuestionMode, s.MinorDoubts = mode, true
+		before, prompt := frontMatter(t, s)
+		for _, want := range []string{weighs, "ask nothing", "keep the files you already changed", "`blocked`"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%q: prompt lacks %q", mode, want)
+			}
+		}
+		for _, other := range []string{stuck, "small technical doubts"} {
+			if strings.Contains(prompt, other) {
+				t.Errorf("%q: prompt has %q", mode, other)
+			}
+		}
+
+		old := s
+		s.AskOnlyStuck = true
+		after, prompt := frontMatter(t, s)
+		if strings.Contains(prompt, weighs) || !strings.Contains(prompt, stuck) {
+			t.Errorf("%q: agents that ask only when stuck weigh it", mode)
+		}
+		if !reflect.DeepEqual(before, after) || s.NeedsRestart(old) {
+			t.Errorf("%q: the choice changed more than the prompt", mode)
+		}
+	}
+
+	s := fullSettings()
+	for i := range s.States {
+		if s.States[i].Role == RoleQuestion {
+			s.States[i].Role = RoleNone
+		}
+	}
+	if _, prompt := frontMatter(t, s); strings.Contains(prompt, weighs) {
+		t.Error("agents without a state for questions are told to ask")
 	}
 }
 

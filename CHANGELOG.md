@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Agents ask when the answer matters, not only when they cannot continue. While an issue is clear they work without asking; when they find no answer to a doubt and a wrong guess would change what users get, money, data, or permissions, they stop and ask, also halfway, and go on from there with the answer. They settle the rest and note what they chose. **When to ask**, in the Work section, returns to the earlier behavior. An existing project starts with it the next time you save it.
 - Each project can say how its questions for the expert are written. **Question guide**, in the Work section of the interface, tells the agents what to check before asking, how to group several questions, and in which language and tone, or names a file of the repository that explains it. **Suggest a question guide with AI** proposes one from the documents of the project. Who gets each question, and your approval, stay as they were.
 - An agent can leave up to 4096 bytes in `.sortie/status` instead of 1024, so one message can hold several questions.
 - **Suggest a guide with AI**, beside **Delivery guide** in Publish, reads the documents of the project and proposes how to tell your team what was done. You compare it with yours, and nothing changes until you accept.

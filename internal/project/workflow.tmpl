@@ -243,13 +243,24 @@ When the work is done and you changed something, write a delivery note in the fi
 When everything is done, run[[if .Places]] in the directory you started in[[end]]: mkdir -p .sortie && echo needs-human-review > .sortie/status
 
 If you must stop while something the issue asks for is still missing or does not work, write `incomplete` on the first line of that file instead, and what is missing on the next lines. Never write needs-human-review for unfinished work: it would be published as finished.
-[[- if and .Question .S.MinorDoubts]]
+[[- if and .Question (not .S.AskOnlyStuck)]]
+
+When the issue, its comments, the code, and the documents of the project make clear what is wanted, do the work and ask nothing. Most issues need no question, so do not look for one.
+
+When something is not clear, at the start or at any moment until you finish, look for the answer there first. What the project or its platform already does in such a case is an answer. Ask a person only when all of these hold:
+- you did not find the answer, and nobody gave it before;
+- the issue contradicts itself, lacks something it needs, or can reasonably be read in more than one way;
+- a wrong choice would matter to the people who asked for the work: it changes what users can do or are told, money, data, or permissions, or a good part of the work would have to be done again.
+
+Then ask, even if you could go on by guessing. Settle every other doubt yourself with the simplest choice that fits the project, go on, and write what you chose, and why, on the lines after needs-human-review in .sortie/status. Before you finish, read those lines: a choice there that a person has to confirm, and for which all of the above holds, is a question. Ask it instead of handing over the work.
+[[- end]]
+[[- if and .Question .S.AskOnlyStuck .S.MinorDoubts]]
 
 Settle small technical doubts yourself when the choice is easy to undo, following what the project already does, and do not ask about them. When you finish, write each decision you took that way, and why, on the lines after needs-human-review in .sortie/status.
 [[- end]]
 [[- if and .Question .S.QuestionMode]]
 
-If you cannot continue without a decision of a person, do not guess and change no files. Instead run mkdir -p .sortie[[if .Places]] in the directory you started in[[end]], write .sortie/status, and stop:
+[[if .S.AskOnlyStuck]]If you cannot continue without a decision of a person, do not guess and change no files. Instead run[[else]]To ask, do not guess, and keep the files you already changed as they are: you go on from there with the answer. Put everything you need to know in one message, with the options for each point and the one you recommend. Run[[end]] mkdir -p .sortie[[if .Places]] in the directory you started in[[end]], write .sortie/status, and stop:
 - first line: `blocked`
 [[- if .Classifies]]
 - second line: `business` or `technical`
@@ -261,7 +272,7 @@ A `business` question is about what the product must do for its users. A `techni
 [[- end]]
 [[- else if .Question]]
 
-If you need a business decision to continue, do not guess and change no files. Instead run mkdir -p .sortie[[if .Places]] in the directory you started in[[end]], write `blocked` on the first line of .sortie/status and your question on the next lines, in the language of the issue, then stop.
+[[if .S.AskOnlyStuck]]If you need a business decision to continue, do not guess and change no files. Instead run[[else]]To ask, do not guess, and keep the files you already changed as they are: you go on from there with the answer. Put everything you need to know in one message, with the options for each point and the one you recommend. Ask only for business decisions. Run[[end]] mkdir -p .sortie[[if .Places]] in the directory you started in[[end]], write `blocked` on the first line of .sortie/status and your question on the next lines, in the language of the issue, then stop.
 [[- end]]
 [[- if and .Question .S.QuestionGuide]]
 

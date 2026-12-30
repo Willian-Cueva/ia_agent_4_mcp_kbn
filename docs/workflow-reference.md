@@ -2117,7 +2117,8 @@ You see, approve, and answer questions in [`sortie ui`](#47-sortie-ui--set-up-an
 The agent asks by writing `blocked` on the first line of `.sortie/status`. With `review` or `direct`, the second line is `business` or `technical`, and the question follows; 4096 bytes in total. A question with any other second line is technical, so one that nobody classified never reaches the expert. Tell the agent so in the prompt template:
 
 ```
-If you cannot continue without a decision of a person, do not guess. Write
+When a doubt has no answer in the issue, the code, or the documents, and a wrong
+guess would matter, do not guess. Write
 `blocked` on the first line of .sortie/status, `business` or `technical` on the
 second, and your question on the next lines, then stop. When in doubt, it is
 `technical`. Write business questions without technical terms.
@@ -5693,7 +5694,18 @@ The interface only reads the tracker. A model you choose applies to the orchestr
 | Review first | A business question waits until you approve it, and only then goes to the expert and moves the issue. Technical ones come only to you, in the interface. |
 | Send directly | Business questions go to the expert at once. Technical ones come only to you, in the interface. |
 
-A project from an earlier version keeps sending every question to its expert until you choose one. With **Small technical doubts** set to `the agent decides`, the agent settles the ones that are easy to undo by itself and notes what it decided at the end of its run, which the history of the issue shows.
+A project from an earlier version keeps sending every question to its expert until you choose one.
+
+**When to ask**, in the Work section, says how much an agent settles by itself:
+
+| When to ask | What the agent does |
+| --- | --- |
+| When the answer matters | It works without asking while the issue is clear. When it finds no answer to a doubt in the issue, the code, or the documents, and a wrong guess would matter, it stops and asks, also halfway or at the end; its work is kept and goes on with the answer. It settles every other doubt and notes what it chose. This is the default. |
+| Only when it cannot continue | It asks when it cannot go on without a decision, and otherwise guesses. |
+
+A project from an earlier version starts with the first one the next time you save it. The agents follow a change from their next run, without a restart. It is an instruction to a model, so it lowers wrong guesses and does not rule them out.
+
+With `Only when it cannot continue` and **Small technical doubts** set to `the agent decides`, the agent settles the ones that are easy to undo by itself and notes what it decided at the end of its run, which the history of the issue shows.
 
 **Question guide**, in the Work section, says how to prepare and write a question for the person who answers it: what to check before asking, how to group several questions in one message, and in which language and tone. Write it there, or name a file of the repository that explains it. With **Review first** and **Send directly** it applies to business questions only. It changes how a question reads, not who gets it: with **Review first**, you still approve each one. The agents follow it from their next run, without a restart.
 

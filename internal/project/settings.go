@@ -111,6 +111,9 @@ type Settings struct {
 	Expert       string `json:"expert,omitempty"`
 	QuestionMode string `json:"question_mode,omitempty"` // who answers, as in the workflow; empty asks Expert everything
 	MinorDoubts  bool   `json:"minor_doubts,omitempty"`  // the agent settles small technical ones itself
+	// AskOnlyStuck leaves questions for when an agent cannot continue. Unset,
+	// it also asks when a wrong guess would matter, and settles the rest.
+	AskOnlyStuck bool `json:"ask_only_stuck,omitempty"`
 	// QuestionGuide says how to prepare and write a question for the person
 	// who answers it, or names the file of the repository that does.
 	QuestionGuide string            `json:"question_guide,omitempty"`
@@ -268,6 +271,7 @@ func (s Settings) TokenReference() string {
 func (s Settings) NeedsRestart(old Settings) bool {
 	old.Orchestrator, old.Model, old.Instructions = s.Orchestrator, s.Model, s.Instructions
 	old.AtOnce, old.Schedule, old.QuestionGuide = s.AtOnce, s.Schedule, s.QuestionGuide
+	old.AskOnlyStuck, old.MinorDoubts = s.AskOnlyStuck, s.MinorDoubts
 	if (s.DeliveryGuide == "") == (old.DeliveryGuide == "") {
 		old.DeliveryGuide = s.DeliveryGuide // only the prompt has its text
 	}
