@@ -123,7 +123,7 @@ The linter config in [.golangci.yml](.golangci.yml) catches most issues. Beyond 
 - Failure format: `FuncName(input) = got, want expected`.
 - Standard library only - no third-party assertion frameworks.
 - Fixtures live in `testdata/` within each package.
-- A test that only a macOS host can run lives in a `_darwin_test.go` file and never skips: the macOS CI job selects tests by that suffix and fails on a skip. An env-gated integration test skips by design, so none lives in such a file.
+- A test that only a macOS host can run lives in a `_darwin_test.go` file and never skips: the macOS CI job selects tests by that suffix and fails on a skip. That job runs only when the repository variable `MACOS_TESTS` is `true`; while it is off, run `make test-darwin` on a macOS host. An env-gated integration test skips by design, so none lives in such a file.
 
 ## Commits and PRs
 
@@ -135,7 +135,7 @@ fix(workspace): reject symlinks escaping workspace root
 test(tracker): cover pagination edge cases in Jira adapter
 ```
 
-PRs use the [template](.github/pull_request_template.md). One logical change per PR. CI lints, tests (including on Windows, and the darwin-only tests on macOS), and builds the binary - all must pass.
+PRs use the [template](.github/pull_request_template.md). One logical change per PR. CI lints, tests (including on Windows, and the darwin-only tests on macOS when `MACOS_TESTS` is on), and builds the binary - all must pass.
 
 ## What will not be merged
 

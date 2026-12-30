@@ -178,6 +178,9 @@ jobs:
 
   test-darwin:
     name: Test (macOS)
+    # Off while hosted macOS runners are scarce. To turn it on, set the
+    # repository variable MACOS_TESTS to true.
+    if: vars.MACOS_TESTS == 'true'
     runs-on: macos-latest
 
     steps:
