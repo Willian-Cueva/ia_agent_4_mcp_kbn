@@ -105,6 +105,12 @@ Comments on this issue you have not been given yet, oldest first. Each comment b
 
 The `comment_feed` front matter section states the author fallback and the edit mark.
 
+**Attached files.** With the feed on, a local workspace, and a tracker that lists attached files (Section 11.1), the worker saves the files that the run was not told about in `.sortie/attachments/<id>-<name>` before each turn and appends a list of them to the rendered prompt, after the feed. It is not a template variable. The rules are:
+
+- The author rules of `comment_feed` select the files. The newest 50 are considered, each up to 20 MB, and one turn waits at most 2 minutes for them.
+- A name is untrusted: characters that could leave the directory or end a line are replaced. Files are written through the verified `.sortie` handle (Invariant 7), and `.sortie/.gitignore` keeps them out of commits.
+- A file that is too large or could not be downloaded is listed as not saved. No failure ends the turn.
+
 ### 12.2 Rendering Rules
 
 - Render with strict variable checking.

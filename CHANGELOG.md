@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- With Jira, agents see the images and files that people attach to an issue or to its comments. Sortie saves them in `.sortie/attachments` of the workspace, outside of the commits, and names them in the prompt, also when they arrive while an agent works. A comment that is only an image no longer reaches the agent empty. Files over 20 MB are named and not saved.
 - Agents ask when the answer matters, not only when they cannot continue. While an issue is clear they work without asking; when they find no answer to a doubt and a wrong guess would change what users get, money, data, or permissions, they stop and ask, also halfway, and go on from there with the answer. They settle the rest and note what they chose. **When to ask**, in the Work section, returns to the earlier behavior. An existing project starts with it the next time you save it.
 - Each project can say how its questions for the expert are written. **Question guide**, in the Work section of the interface, tells the agents what to check before asking, how to group several questions, and in which language and tone, or names a file of the repository that explains it. **Suggest a question guide with AI** proposes one from the documents of the project. Who gets each question, and your approval, stay as they were.
 - An agent can leave up to 4096 bytes in `.sortie/status` instead of 1024, so one message can hold several questions.
@@ -40,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tracker.env_file` names the `.env` file that `tracker.api_key` is read from, so each project can use its own credential without exporting it to the agents.
 
 ### Fixed
+- When a download of a CI log is redirected to another host, port, or subdomain, Sortie no longer sends the credential there. GitLab's token went to any host the server redirected to.
 - A question that waits for you no longer moves its issue. With **Review first**, the issue stays where it was until you approve the question; then the expert gets it in a comment, and only after that the issue moves to the waiting state. Technical questions never move it. Before, the issue moved at once, with nothing on it that said why. Issues left that way go back by themselves, and their questions keep waiting for you.
 - The interface finds the repositories of a project up to eight folders deep instead of three, so it no longer misses the ones kept further down. The ones not in use take one line each. It also proposes the branch of a repository that has only one, whatever its name.
 - Finished work that interrupted runs left behind is published. When a restart cut a run short and the next one rightly found nothing more to change, Sortie took it for an absence of work and stopped the issue with `needs-human`. Now it accepts the work once the agent reports it as finished.

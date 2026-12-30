@@ -2989,6 +2989,7 @@ var contractAnchorSortieDirSites = []contractSiteEntry{
 	{importPath: "github.com/sortie-ai/sortie/internal/project", name: "WorkspaceRoot", reason: "folder of the user"},
 	{importPath: "github.com/sortie-ai/sortie/internal/workspace", name: "inspectNestedRepositories", reason: "name comparison"},
 	{importPath: "github.com/sortie-ai/sortie/internal/orchestrator", name: "GenerateMCPConfig", reason: "returned path"},
+	{importPath: "github.com/sortie-ai/sortie/internal/orchestrator", name: "attachedFiles.next", reason: "path named in the prompt"},
 	{importPath: "github.com/sortie-ai/sortie/internal/agent/mcpconfig", name: "Parse", reason: "location check"},
 	{importPath: "github.com/sortie-ai/sortie/internal/orchestrator", name: "RunWorkerAttempt", reason: "exported summary path"},
 	{importPath: "github.com/sortie-ai/sortie/tools/qualify/probe", name: "writeToolServerMCPConfig", reason: "fixture path"},

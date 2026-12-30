@@ -1,6 +1,9 @@
 package jira
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // blockLevelTypes is the set of ADF node types that produce a trailing
 // newline when flattened to plain text. This covers structural blocks
@@ -14,8 +17,6 @@ var blockLevelTypes = map[string]bool{
 	"blockquote":   true,
 	"codeBlock":    true,
 	"rule":         true,
-	"mediaSingle":  true,
-	"mediaGroup":   true,
 	"table":        true,
 	"tableRow":     true,
 	"tableCell":    true,
@@ -30,7 +31,9 @@ var blockLevelTypes = map[string]bool{
 // flattenADF recursively extracts plain text from an Atlassian
 // Document Format node tree. The node parameter is the result of
 // unmarshaling ADF JSON into any via [encoding/json]. Block-level
-// nodes receive a trailing newline; text nodes yield their text value.
+// nodes receive a trailing newline; text nodes yield their text value, and
+// a file yields a mark with its name, so that a body that is only an image
+// is not empty.
 // Nil or non-map input returns an empty string. Trailing whitespace
 // is trimmed from the final result.
 func flattenADF(node any) string {
@@ -50,6 +53,30 @@ func flattenADFNode(b *strings.Builder, node any) {
 	if nodeType == "text" {
 		text, _ := m["text"].(string)
 		b.WriteString(text)
+		return
+	}
+
+	if nodeType == "media" || nodeType == "mediaInline" {
+		attrs, _ := m["attrs"].(map[string]any)
+		name, _ := attrs["alt"].(string)
+		if name == "" {
+			name, _ = attrs["url"].(string)
+		}
+		if name != "" {
+			name = ": " + strings.Map(func(r rune) rune {
+				if r == ']' || !unicode.IsPrint(r) {
+					return '_'
+				}
+				return r
+			}, name)
+		}
+		b.WriteString("[attached file")
+		b.WriteString(name)
+		b.WriteByte(']')
+		// Several files of one group would otherwise share a line.
+		if nodeType == "media" {
+			b.WriteByte('\n')
+		}
 		return
 	}
 

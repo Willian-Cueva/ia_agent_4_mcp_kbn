@@ -82,6 +82,12 @@ A tracker adapter must support these operations:
    - Error kinds are those of Section 11.4.
    - Caller: the terminal interface. The orchestrator never calls them.
 
+16. `list_attachments(issue_id)` and `read_attachment(file, read)`
+   - Return the files attached to an issue and to its comments, oldest first, each with its identity, name, media type, size, creation time, and author; and give the content of one of them to a reader that bounds it. The operations are optional, and an adapter implements both or neither. The Jira adapter implements them.
+   - The tracker's credential is sent to the configured endpoint only, never to a host that a redirect or a file address names.
+   - Error kinds are those of `fetch_issue_by_id`. The adapter counts each call as one tracker operation, `fetch_attachments`.
+   - Caller: the worker, before each turn, with the issue comment feed on and the workspace on this host (Section 12.1).
+
 Both label operations share one matching rule and one visibility guarantee.
 
 - A stored label names the requested label when the two compare equal ignoring letter case, the comparison dispatch stage selection applies to the normalized label set. An issue that carries `Stage-Plan` and `stage-plan` carries neither after `remove_label("stage-plan")`. The adapter matches and confirms the requested label as given, without trimming. A label with no character other than white space returns `tracker_payload_error` before any request.

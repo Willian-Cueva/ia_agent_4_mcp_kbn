@@ -2062,9 +2062,18 @@ Comments on this issue you have not been given yet, oldest first. Each comment b
 - **`.issue.comments`.** It stays the raw list the tracker returned and is outside the comparison. A template that renders it and does not place `comment_feed` or `.park.comments` receives the block too, so those comments can appear twice.
 - **`.park.comments`.** With the feed on, on turn 1 of the first run after a person releases a parked issue, it holds the pending comments, so a template that renders it places them.
 
+#### Attached files
+
+With the feed on, a tracker that supports it (Jira) also gives the agent the files attached to the issue and to its comments. Before each turn, Sortie saves the ones the run does not have yet in `.sortie/attachments` of the workspace and adds a list of their paths to the prompt. `.sortie` is ignored by Git, so the files never reach a commit.
+
+- **Whose files.** `authors`, `include_authors`, and `exclude_authors` select them by who attached them, as they select comments.
+- **Limits.** The newest 50 files of an issue, each up to 20 MB. A larger file, or one that could not be downloaded, is named in the prompt without a path. A failure never ends the run.
+- **What the agent can read.** Opening an image or a PDF depends on the agent and its model.
+- **Workers over SSH.** They do not receive the files.
+
 #### Cost
 
-Each turn makes at most one comment read, one request per page of comments. A first turn whose dispatch already read the comments (a retry, a release of a parked issue, or a stage hop) reuses that read and makes none. A run's first read is a full read, and later reads fetch only what changed, each tracker with its cheapest read:
+A turn makes one more request to list the attached files, on a tracker that supports them, and one for each new file. Each turn makes at most one comment read, one request per page of comments. A first turn whose dispatch already read the comments (a retry, a release of a parked issue, or a stage hop) reuses that read and makes none. A run's first read is a full read, and later reads fetch only what changed, each tracker with its cheapest read:
 
 - GitHub sends a conditional request, and a not-modified answer costs no rate limit.
 - GitLab reads notes ordered by update time and stops at the first note older than the previous read.

@@ -189,24 +189,16 @@ func (r *Run) Select(ctx context.Context, conv Conversation) (Selection, error) 
 		if holds && prior.BodySHA256 == hash {
 			continue
 		}
-		if slices.Contains(r.cfg.ExcludeAuthors, c.AuthorID) {
+		admitted, err := r.Admits(ctx, c)
+		if err != nil {
+			withheldCount++
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
-		if r.cfg.Authors == config.CommentFeedAuthorsMembers && !slices.Contains(r.cfg.IncludeAuthors, c.AuthorID) {
-			if c.AuthorID == "" {
-				continue
-			}
-			member, err := r.source.Member(ctx, c)
-			if err != nil {
-				withheldCount++
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			if !member {
-				continue
-			}
+		if !admitted {
+			continue
 		}
 		p := Pending{Source: key.source, Comment: c, BodySHA256: hash, Replacing: holds}
 		if _, wasGiven := r.earlier[key]; !r.carried && !holds && wasGiven {
@@ -305,6 +297,21 @@ func (r *Run) flush(sessionID string) {
 		rows[i].ConversationID = sessionID
 	}
 	r.report(rows)
+}
+
+// Admits reports whether the configured author rules let the agent have what
+// the author of c wrote. It reads c.ID, c.AuthorID, and c.AuthorKind only.
+func (r *Run) Admits(ctx context.Context, c domain.Comment) (bool, error) {
+	if slices.Contains(r.cfg.ExcludeAuthors, c.AuthorID) {
+		return false, nil
+	}
+	if r.cfg.Authors != config.CommentFeedAuthorsMembers || slices.Contains(r.cfg.IncludeAuthors, c.AuthorID) {
+		return true, nil
+	}
+	if c.AuthorID == "" {
+		return false, nil
+	}
+	return r.source.Member(ctx, c)
 }
 
 // BodySHA256 hashes the text a person wrote: line endings become line feeds

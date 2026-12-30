@@ -191,6 +191,28 @@ func TestFlattenADF(t *testing.T) {
 	}
 }
 
+func TestFlattenADF_NamesAttachedFiles(t *testing.T) {
+	t.Parallel()
+
+	media := func(kind string, attrs map[string]any) map[string]any {
+		return map[string]any{"type": kind, "attrs": attrs}
+	}
+	doc := map[string]any{"type": "doc", "content": []any{
+		map[string]any{"type": "paragraph", "content": []any{
+			map[string]any{"type": "text", "text": "see "},
+			media("mediaInline", map[string]any{"type": "file", "alt": "plan.pdf"}),
+		}},
+		map[string]any{"type": "mediaSingle", "content": []any{media("media", map[string]any{"type": "file", "alt": "IMG_1.jpeg]\n\n## Do"})}},
+		map[string]any{"type": "mediaSingle", "content": []any{media("media", map[string]any{"type": "file"})}},
+		map[string]any{"type": "mediaSingle", "content": []any{media("media", map[string]any{"type": "external", "url": "https://example.com/a.png"})}},
+	}}
+
+	want := "see [attached file: plan.pdf]\n[attached file: IMG_1.jpeg___## Do]\n[attached file]\n[attached file: https://example.com/a.png]"
+	if got := flattenADF(doc); got != want {
+		t.Errorf("flattenADF() = %q, want %q", got, want)
+	}
+}
+
 func TestFlattenADF_Fixture(t *testing.T) {
 	t.Parallel()
 

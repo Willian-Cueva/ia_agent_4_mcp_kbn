@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"io"
 )
 
 // TrackerStates is the workflow's state vocabulary as written in front
@@ -273,6 +274,37 @@ type CommentChangeReader interface {
 	// recorded as given or left out by selection, and passes since again
 	// when it discards the result before then.
 	FetchIssueCommentChanges(ctx context.Context, issueID string, since CommentReadPoint) (CommentChanges, error)
+}
+
+// Attachment is a file that a person attached to an issue or to one of its
+// comments.
+type Attachment struct {
+	ID        string // unique within the issue; a file never changes under it
+	Name      string // as its author named it, untrusted
+	MediaType string
+	Size      int64  // bytes
+	CreatedAt string // in the forms of [Comment.CreatedAt]
+
+	// AuthorID and AuthorKind are those of [Comment].
+	AuthorID   string
+	AuthorKind CommentAuthorKind
+
+	// URL is where the adapter finds the content. Only it reads this.
+	URL string
+}
+
+// AttachmentReader is the optional capability a tracker adapter implements
+// when its issues can hold files.
+type AttachmentReader interface {
+	// ListAttachments returns the files of one issue and of its comments,
+	// oldest first. Errors are those of [TrackerAdapter.FetchIssueByID].
+	ListAttachments(ctx context.Context, issueID string) ([]Attachment, error)
+
+	// ReadAttachment calls read with the content of a file that
+	// ListAttachments returned, and returns read's error unchanged. The
+	// caller bounds what it reads. The credential of the tracker is sent
+	// to the configured endpoint only.
+	ReadAttachment(ctx context.Context, file Attachment, read func(io.Reader) error) error
 }
 
 // CommentAuthorAccessReader is the optional capability a tracker adapter

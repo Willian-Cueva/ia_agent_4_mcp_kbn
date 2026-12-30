@@ -1415,6 +1415,7 @@ func RunWorkerAttempt(ctx context.Context, issue domain.Issue, attempt *int, dep
 	}
 
 	var presentedComments map[string][]string
+	attached := newAttachedFiles(issue.ID, wsResult.Path, feed, deps, logger)
 
 	continuation := deps.ContinuationContext
 	if continuation == nil {
@@ -1504,6 +1505,8 @@ func RunWorkerAttempt(ctx context.Context, issue domain.Issue, attempt *int, dep
 			})
 			return
 		}
+
+		rendered += attached.next(ctx)
 
 		if turnNumber == 1 {
 			switch {

@@ -55,6 +55,7 @@ var (
 	_ domain.TrackerAdapter      = (*JiraAdapter)(nil)
 	_ domain.CommentChangeReader = (*JiraAdapter)(nil)
 	_ domain.ProjectLinker       = (*JiraAdapter)(nil)
+	_ domain.AttachmentReader    = (*JiraAdapter)(nil)
 )
 
 // searchFields is the comma-separated list of Jira fields requested

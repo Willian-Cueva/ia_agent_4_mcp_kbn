@@ -72,11 +72,17 @@ The comparison is exact and against a compile-time constant. Rename that link ty
 
 On Cloud, descriptions and comment bodies are Atlassian Document Format node trees, and the adapter flattens them to text. Skip the flattening and raw JSON travels straight into an agent prompt.
 
-The flattener emits only `text` nodes and appends a newline after block-level ones. A node that carries its content somewhere other than a `text` child (mentions, inline cards, emoji, and whatever Atlassian adds next) contributes nothing and reports nothing. Content loss here is silent and it lands in a prompt, so if an agent seems to be missing part of a description, compare the flattened output against the rendered issue before looking anywhere else.
+The flattener emits `text` nodes, a mark such as `[attached file: photo.png]` for each file, and a newline after block-level nodes. Any other node that carries its content somewhere other than a `text` child (mentions, inline cards, emoji, and whatever Atlassian adds next) contributes nothing and reports nothing. Content loss here is silent and it lands in a prompt, so if an agent seems to be missing part of a description, compare the flattened output against the rendered issue before looking anywhere else.
 
 On Server the same fields are plain strings carrying wiki markup, passed through verbatim with no translation, so agents see the raw markup tokens rather than clean prose. That is deliberate: translating a markup dialect is not the adapter's job, and the rendered-HTML expansion is not requested.
 
 Comment creation mirrors the split. On Cloud the text is split on newlines into one paragraph node per line, because a single node with embedded newlines does not render as line breaks.
+
+## Attached files
+
+One list, the `attachment` field of the issue, holds the files of the description and of every comment. A document node names its file only through `attrs.alt`, which can be absent, and its `attrs.id` belongs to the media service, not to that list, so nothing links a mark to its file except the name.
+
+Cloud serves the content at `/attachment/content/{id}` and redirects to a media host. `httpkit.Client.GetStream` leaves the credential out of a request to another host, subdomains and other ports included; keep it that way. Data Center has no such resource, so the adapter follows the `content` address of the file, only when it is under `tracker.endpoint`.
 
 ## Label writes
 
