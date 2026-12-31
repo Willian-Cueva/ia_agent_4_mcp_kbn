@@ -42,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tracker.env_file` names the `.env` file that `tracker.api_key` is read from, so each project can use its own credential without exporting it to the agents.
 
 ### Fixed
+- With Jira, agents see the links in the text of an issue and in its comments. Before, a link shown as a card, such as one to another issue, left a gap in the sentence, and linked words lost their address.
 - An expert who forwards a question no longer counts as having answered it. When their comment mentions other people and not whoever asked, the issue keeps waiting until one of those people answers. Before, any comment by the expert sent the agent back to work without the answer.
 - A turn that ran out of time no longer loses its conversation. With `agent.resume_sessions`, which project setup turns on, the retry continues the same agent session instead of starting over.
 - Projects set up in the interface give a turn 60 minutes instead of 30, so large issues are cut off less often. A project set up before gets it the next time it is saved.

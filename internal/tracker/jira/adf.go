@@ -33,7 +33,8 @@ var blockLevelTypes = map[string]bool{
 // unmarshaling ADF JSON into any via [encoding/json]. Block-level
 // nodes receive a trailing newline; text nodes yield their text value, and
 // a file yields a mark with its name, so that a body that is only an image
-// is not empty.
+// is not empty. A link keeps its address, which can be all that a sentence
+// says about the issue or page it names.
 // Nil or non-map input returns an empty string. Trailing whitespace
 // is trimmed from the final result.
 func flattenADF(node any) string {
@@ -80,15 +81,81 @@ func flattenADFNode(b *strings.Builder, node any) {
 		return
 	}
 
-	if content, ok := m["content"].([]any); ok {
-		for _, child := range content {
-			flattenADFNode(b, child)
+	if nodeType == "inlineCard" || nodeType == "blockCard" || nodeType == "embedCard" {
+		b.WriteString(cardAddress(m))
+		if nodeType != "inlineCard" {
+			b.WriteByte('\n')
 		}
+		return
+	}
+
+	// Words of one link that differ in style are separate text nodes, so the
+	// address follows the last of them.
+	content, _ := m["content"].([]any)
+	var linked strings.Builder
+	for i, child := range content {
+		flattenADFNode(b, child)
+		address := linkAddress(child)
+		if address == "" {
+			continue
+		}
+		flattenADFNode(&linked, child)
+		if i+1 < len(content) && linkAddress(content[i+1]) == address {
+			continue
+		}
+		if !namesAddress(linked.String(), address) {
+			b.WriteString(" (")
+			b.WriteString(address)
+			b.WriteByte(')')
+		}
+		linked.Reset()
 	}
 
 	if blockLevelTypes[nodeType] {
 		b.WriteByte('\n')
 	}
+}
+
+// cardAddress returns the address a link card shows, or the empty string.
+func cardAddress(card map[string]any) string {
+	attrs, _ := card["attrs"].(map[string]any)
+	if address, _ := attrs["url"].(string); address != "" {
+		return address
+	}
+	data, _ := attrs["data"].(map[string]any)
+	address, _ := data["url"].(string)
+	return address
+}
+
+// linkAddress returns the address a text node links to, or the empty string.
+func linkAddress(node any) string {
+	m, _ := node.(map[string]any)
+	if m["type"] != "text" {
+		return ""
+	}
+	marks, _ := m["marks"].([]any)
+	for _, mark := range marks {
+		mark, _ := mark.(map[string]any)
+		if mark["type"] == "link" {
+			attrs, _ := mark["attrs"].(map[string]any)
+			address, _ := attrs["href"].(string)
+			return address
+		}
+	}
+	return ""
+}
+
+// namesAddress reports whether text already shows address, with or without its
+// scheme.
+func namesAddress(text, address string) bool {
+	bare := func(s string) string {
+		s = strings.TrimPrefix(strings.TrimSpace(s), "mailto:")
+		if _, rest, found := strings.Cut(s, "://"); found {
+			s = rest
+		}
+		return strings.TrimSuffix(s, "/")
+	}
+	return bare(text) == bare(address)
 }
 
 // buildADFComment wraps plain text in an ADF document suitable for

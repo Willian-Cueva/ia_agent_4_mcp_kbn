@@ -213,6 +213,41 @@ func TestFlattenADF_NamesAttachedFiles(t *testing.T) {
 	}
 }
 
+func TestFlattenADF_KeepsLinks(t *testing.T) {
+	t.Parallel()
+
+	const issue = "https://example.atlassian.net/browse/PROJ-30"
+	text := func(text, href string) string {
+		return `{"type":"text","text":"` + text + `","marks":[{"type":"strong"},{"type":"link","attrs":{"href":"` + href + `"}}]}`
+	}
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"card inside a sentence", `{"type":"text","text":"set up in "},{"type":"inlineCard","attrs":{"url":"` + issue + `"}},{"type":"text","text":" today"}`, "set up in " + issue + " today"},
+		{"card with embedded data", `{"type":"inlineCard","attrs":{"data":{"@type":"Document","url":"` + issue + `"}}}`, issue},
+		{"card without an address", `{"type":"text","text":"a"},{"type":"inlineCard"},{"type":"text","text":"b"}`, "ab"},
+		{"block cards", `{"type":"blockCard","attrs":{"url":"` + issue + `"}},{"type":"embedCard","attrs":{"url":"https://example.com/a"}}`, issue + "\nhttps://example.com/a"},
+		{"linked words", text("this issue", issue) + `,{"type":"text","text":"."}`, "this issue (" + issue + ")."},
+		{"linked words in several styles", text("this ", issue) + "," + text("issue", issue), "this issue (" + issue + ")"},
+		{"adjacent links", text("a", "https://example.com/a") + "," + text("b", "https://example.com/b"), "a (https://example.com/a)b (https://example.com/b)"},
+		{"text that is the address", text(issue, issue), issue},
+		{"address without its scheme", text("example.com", "http://example.com/"), "example.com"},
+		{"mail address", text("ana@example.com", "mailto:ana@example.com"), "ana@example.com"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			raw := `{"type":"doc","content":[{"type":"paragraph","content":[` + tt.content + `]}]}`
+			if got := extractBody("3", json.RawMessage(raw)); got != tt.want {
+				t.Errorf("extractBody() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestFlattenADF_Fixture(t *testing.T) {
 	t.Parallel()
 
